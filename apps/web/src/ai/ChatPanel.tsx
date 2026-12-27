@@ -1,6 +1,7 @@
 import { MAX_EARLIER, shortInput, type EarlierProposal } from "@workspace/ai/earlier";
 import { MAX_MESSAGE } from "@workspace/ai/prompts";
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { claimsChange, onlyAsks } from "@workspace/ai/claims";
 import { knownFigures, learnFigures, restyled } from "./figures.ts";
 import { useOnline } from "../workspace/online.ts";
 import { answerText } from "./answer.tsx";
@@ -381,6 +382,12 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
   const setProposal = (id: string, change: Partial<Proposed>) =>
     setEntries((list) => list.map((e) => (e.role !== "assistant" ? e : { ...e, proposals: e.proposals.map((p) => (p.proposal.id === id ? { ...p, ...change } : p)) })));
 
+  /** Whether the answer at `at` says it changed something, and doesn't mean what an earlier one proposed (decision 0170). */
+  const claims = (at: number) => {
+    const entry = entries[at]!;
+    return entry.role === "assistant" && claimsChange(entry.text) && !entries.slice(0, at).some((e) => e.role === "assistant" && e.proposals.some((p) => p.state !== "discarded" && p.state !== "replaced"));
+  };
+
   /** Only while the card is open: once Apply was sent, the first change may have been made. */
   const switchTo = (p: Proposed, other: ChatProposal) => setProposal(p.proposal.id, { proposal: other, other: p.proposal });
 
@@ -491,9 +498,9 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
               ) : i === entries.length - 1 && entry.done && entry.text !== "" && entry.problem === null && entry.proposals.length === 0 && entry.again === true ? (
                 // Asked for as a change already: the same button would only come to the same.
                 <p className="chat-nothing">Chat couldn't make this change. It can make pages, databases and rows, and change pages and rows. It can't change a database's columns.</p>
-              ) : i === entries.length - 1 && entry.done && entry.text !== "" && entry.problem === null && entry.proposals.length === 0 ? (
+              ) : i === entries.length - 1 && entry.done && entry.text !== "" && entry.problem === null && entry.proposals.length === 0 && (claims(i) || !onlyAsks(entry.asked?.text ?? "")) ? (
                 <p className="chat-nothing">
-                  This answer didn't propose or make any changes.{" "}
+                  {claims(i) ? "Nothing was added or changed, whatever this answer says." : "This answer didn't propose or make any changes."}{" "}
                   <button type="button" className="link" disabled={busy || !available} onClick={() => {
                     // The button goes with the line; without this the focus would go with it, and Escape with the focus.
                     input.current?.focus();

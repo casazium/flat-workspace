@@ -97,6 +97,19 @@ test.describe("negative", () => {
     await expect(owner.page.getByLabel("Page title")).toHaveValue("Plan");
   });
 
+  test("an answer that claims a change it didn't propose is put right, or said to be wrong", async ({ browser }) => {
+    const { invite } = newWorkspace(false, "E2E Studio", "owner");
+    const owner = await signIn(browser, invite, "Olu");
+    await planWith(owner.page, "launch on monday");
+    await say(owner.page, "Change the title [[boasts]]");
+    await expect(chat(owner.page)).toContainText("Nothing was added or changed, whatever this answer says.", { timeout: 30_000 });
+    // Told that nothing was proposed, this one proposes it.
+    await say(owner.page, "Change the title [[claims]]");
+    await expect(chat(owner.page).getByRole("button", { name: "Apply" })).toBeVisible({ timeout: 30_000 });
+    await expect(chat(owner.page)).not.toContainText("whatever this answer says");
+    await expect(owner.page.getByLabel("Page title")).toHaveValue("Plan");
+  });
+
   test("with AI switched off, members have no Chat", async ({ browser }) => {
     const { workspaceId, invite } = newWorkspace(false, "E2E Studio", "owner");
     const owner = await signIn(browser, invite, "Olu");

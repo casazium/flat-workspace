@@ -1,5 +1,5 @@
 import { AiError } from "./errors.ts";
-import { WRITTEN_CALL_TURN } from "./prompts.ts";
+import { CLAIMED_TURN, WRITTEN_CALL_TURN } from "./prompts.ts";
 import type { ModelUsage, Provider, StopReason, StreamEvent, StreamRequest, ToolCall } from "./types.ts";
 
 /**
@@ -107,13 +107,14 @@ function lastResult(request: StreamRequest): unknown {
  * `[[before]]` proposes that title for the page an earlier answer was about, as a model may that mistakes "this page".
  * `[[table]]` proposes a database of six people, and `[[private]]` with it one in Private; `[[damaged]]` first sends its
  * table with an unclosed quote. `[[ids]]` answers with the open page's id, a proposal's and a name in bold, as some models do.
+ * `[[claims]]` says it renamed the open page and proposes that only once told it didn't; `[[boasts]]` goes on saying so.
  * Anything else is answered in capitals.
  */
 function chatScript(request: StreamRequest): Step[] {
   const said = lastWords(request);
   const { rounds } = said;
-  // Told it wrote a call as text: the person's message is the one before.
-  const told = said.text === WRITTEN_CALL_TURN.text;
+  // Told it wrote a call as text, or claimed a change: the person's message is the one before.
+  const told = said.text === WRITTEN_CALL_TURN.text || said.text === CLAIMED_TURN.text;
   const text = told ? (request.turns.filter((t) => t.role === "user").at(-2)?.text ?? "") : said.text;
   const open = /\(The page I have open: ([\w-]+)/.exec(text)?.[1] ?? null;
   const words = text.replace(/\n\n\(The page I have open: [^)]+\)$/, "").replace(/\[\[\w+\]\]/g, "").trim();
@@ -140,7 +141,8 @@ function chatScript(request: StreamRequest): Step[] {
   }
   const rename = { pageId: open, title: "Named by the stand-in" };
   if (text.includes("[[stubborn]]") || (text.includes("[[written]]") && !told)) return [{ text: `I'll rename it. ${JSON.stringify({ name: "rename_page", parameters: rename })}` }, { stop: "written", usage: usage("") }];
-  if ((text.includes("[[rename]]") || text.includes("[[written]]")) && rounds === 0) return [call("rename_page", rename)];
+  if (text.includes("[[boasts]]") || (text.includes("[[claims]]") && !told)) return say("I renamed the page.");
+  if ((text.includes("[[rename]]") || text.includes("[[written]]") || text.includes("[[claims]]")) && rounds === 0) return [call("rename_page", rename)];
   if (text.includes("[[before]]") && rounds === 0) {
     const earlier = request.turns.flatMap((t) => (t.role === "assistant" ? (t.calls ?? []) : [])).map((c) => (c.input as { pageId?: string }).pageId);
     return [call("rename_page", { ...rename, pageId: earlier.find((id) => id !== undefined && id !== open) ?? open })];

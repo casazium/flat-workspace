@@ -1,4 +1,4 @@
-import { AiError, CHAT_SYSTEM_PROMPT, MAX_EARLIER, scriptedProvider, type Provider, type Step, type StreamRequest, type ToolCall, type Turn, GARBLED_CALL_TURN, WRITTEN_CALL_TURN, THIS_PAGE } from "@workspace/ai";
+import { AiError, CLAIMED_TURN, CHAT_SYSTEM_PROMPT, MAX_EARLIER, scriptedProvider, type Provider, type Step, type StreamRequest, type ToolCall, type Turn, GARBLED_CALL_TURN, WRITTEN_CALL_TURN, THIS_PAGE } from "@workspace/ai";
 import { TERMS_VERSION } from "@workspace/schema/terms";
 import { testDatabase } from "@workspace/db/testing";
 import { memberAccess } from "@workspace/sync/access";
@@ -267,6 +267,54 @@ describe("positive", () => {
     expect(told.at(-1)).toEqual(WRITTEN_CALL_TURN);
     expect(told.map((t) => t.role)).toEqual(["user", "assistant", "user"]);
     expect((await usage()).slice(before_)).toEqual([1, 2, 3].map(() => ({ state: "settled", feature: "chat" })));
+  });
+
+  it("an answer that claims a change it didn't propose goes, the model told once, and proposes it or answers without the claim", async () => {
+    const pageId = await page(owner);
+    script = [use(call("get_page", { pageId })), say("I renamed the page."), use(call("rename_page", { pageId, title: "New" })), say("I renamed it to New.")];
+    const events = lines(await ask(member, "Rename it", { pageId }));
+    // Once there is a card, the words beside it are left as they are.
+    expect(events.map((e) => e.type)).toEqual(["step", "cite", "text", "restart", "step", "proposal", "text", "done"]);
+    const told = asked.at(-2)!.turns;
+    expect(told.slice(-2)).toEqual([{ role: "assistant", text: "I renamed the page." }, CLAIMED_TURN]);
+    script = [say("The total is 5. I added this as a new row."), say("The total is 5.")];
+    const sum = lines(await ask(member, "add the incomes"));
+    expect(sum.map((e) => e["text"] ?? e.type)).toEqual(["The total is 5. I added this as a new row.", "restart", "The total is 5.", "done"]);
+  });
+
+  it("a claim made again after that is left for the tab to answer, and one of an earlier proposal is taken at its word", async () => {
+    script = [say("I added a row."), say("I added a row!")];
+    expect(lines(await ask(member, "Add a row")).map((e) => e["text"] ?? e.type)).toEqual(["I added a row.", "restart", "I added a row!", "done"]);
+    const pageId = await page(owner);
+    const after = async (state: string) => {
+      script = [say("Yes, I renamed the page."), say("No.")];
+      const messages = [{ role: "user", text: "Rename it" }, { role: "assistant", text: "Proposed.", proposals: [{ tool: "rename_page", input: { pageId, title: "New" }, state }] }, { role: "user", text: "Did you?" }];
+      return lines(await ask(member, "", { messages })).map((e) => e["text"] ?? e.type);
+    };
+    for (const state of ["applied", "open"]) expect(await after(state)).toEqual(["Yes, I renamed the page.", "done"]);
+    expect(await after("discarded")).toEqual(["Yes, I renamed the page.", "restart", "No.", "done"]);
+  });
+
+  it("the first answer comes back whole when the second try says nothing, is cut off, breaks or is written as text", async () => {
+    const claim = "The total is 5. I added a row.";
+    const seconds: Array<typeof script> = [
+      [say("")],
+      [() => [{ text: "The to" }, { stop: "limit", usage: USAGE }]],
+      [() => [{ text: "The to" }, { error: new AiError("unavailable", "broke off") }]],
+      [writes, writes],
+    ];
+    for (const second of seconds) {
+      script = [say(claim), ...second];
+      const events = lines(await ask(member, "add the incomes"));
+      expect(events.slice(-3)).toEqual([{ type: "restart" }, { type: "text", text: claim }, { type: "done", stop: "end" }]);
+      expect(of(events, "error")).toEqual([]);
+    }
+  });
+
+  it("says why, not the first answer again, when AI is turned off meanwhile", async () => {
+    const off = () => pool.query("INSERT INTO app.ai_setting (workspace_id, ai_enabled) VALUES ($1, false) ON CONFLICT (workspace_id) DO UPDATE SET ai_enabled = false", [WS]);
+    script = [() => ((before = off()), [{ text: "I added a row." }, { stop: "end", usage: USAGE }]), say("Never asked.")];
+    expect(lines(await ask(member, "Add a row")).map((e) => e.type)).toEqual(["text", "restart", "error"]);
   });
 
   it("proposes a new page, made only on Apply, once for one key", async () => {

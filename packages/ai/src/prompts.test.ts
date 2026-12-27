@@ -25,7 +25,7 @@ describe("positive", () => {
   });
 
   it("tells chat how a title is changed, never to ask for ids, and never to claim a change", () => {
-    for (const words of ["rename_page", "Never ask the person for an id or a hash", "Never say a change was made", "When the person asks for a change, call the tool that makes it", "card.to", "call rename_page once more", "call summarize_rows", "Never add up, average or count rows yourself", "Where a result has `written`, copy its figures from there", "To put a total from an earlier answer in a page or a row, call summarize_rows again first"]) expect(CHAT_SYSTEM_PROMPT).toContain(words);
+    for (const words of ["rename_page", "Never ask the person for an id or a hash", "Never say a change was made", "When the person asks for a change, call the tool that makes it", "card.to", "call rename_page once more", "call summarize_rows", "propose no row or page for it unless they say to put it somewhere", "Never add up, average or count rows yourself", "Where a result has `written`, copy its figures from there", "To put a total from an earlier answer in a page or a row, call summarize_rows again first"]) expect(CHAT_SYSTEM_PROMPT).toContain(words);
   });
 
   it("counts UTF-8 bytes of everything sent", () => {

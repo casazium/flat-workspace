@@ -6,7 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./prompts": "./src/prompts.ts",
-    "./earlier": "./src/earlier.ts"
+    "./earlier": "./src/earlier.ts",
+    "./claims": "./src/claims.ts"
   },
   "scripts": {
     "test": "vitest run --coverage",
