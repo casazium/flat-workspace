@@ -114,11 +114,14 @@ type Message = { role: "user" | "assistant"; text: string; /** What an answer pr
 type ChatBody = { chatId: string; pageId: string | null; messages: Message[] };
 type ApplyBody = { chatId: string; tool: string; input: Record<string, unknown>; idempotencyKey: string };
 
+/** Why chat can't be used any more: told even where the first answer could stand. */
+const TOLD = new Set(["off", "guest", "key", "key-broken", "plan", "not-set-up"]);
 /** What the tab is told while an answer is written, one JSON object a line. */
 export type ChatEvent =
   | { type: "text"; text: string }
   /** The model writing was declined and another starts this round again: drop the text since the round began. */
-  | { type: "restart" }
+  /** `claim`: this answer claims a change it didn't propose. It is asked for "again", or comes "back" as that failed (0170). */
+  | { type: "restart"; claim?: "again" | "back" }
   /** The model is using a tool. */
   | { type: "step"; tool: string }
   /** A page the answer read, to cite. */
@@ -198,6 +201,11 @@ const MAKES: ReadonlySet<string> = new Set(["create_page", "create_database"]);
 export const SHOWS_HEADER = "x-chat-shows";
 /** How the person's browser writes numbers, as a locale: a tab opened before this doesn't say (decision 0169). */
 export const NUMBERS_HEADER = "x-number-locale";
+/**
+ * "yes" when a change proposed earlier in the chat was applied, or still can be (decision 0170): the messages may not
+ * show it, for its input was too long to give back or the conversation was.
+ */
+export const STANDS_HEADER = "x-chat-stands";
 const showsDatabases = (header: unknown): boolean => typeof header === "string" && header.split(",").some((it) => it.trim() === "database");
 
 /** Whether two readings of a workspace's settings send requests to the same place, with the same key and model. */
@@ -398,7 +406,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
       }
       const provider = providerOf(providerDeps, caller.workspaceId, settings);
       if (provider === null) throw new AiRefusal(403, "key-broken", "the workspace's AI key can't be read on this server: an admin must save it again");
-      await answer(request, reply, { caller, settings, provider, turns, said: body.messages.at(-1)!.text, stands: body.messages.some((m) => m.proposals?.some((p) => p.state !== "discarded") ?? false), databases: showsDatabases(request.headers[SHOWS_HEADER]), numbers: styleNamed(request.headers[NUMBERS_HEADER]) });
+      await answer(request, reply, { caller, settings, provider, turns, said: body.messages.at(-1)!.text, stands: request.headers[STANDS_HEADER] === "yes" || body.messages.some((m) => m.proposals?.some((p) => p.state !== "discarded") ?? false), databases: showsDatabases(request.headers[SHOWS_HEADER]), numbers: styleNamed(request.headers[NUMBERS_HEADER]) });
     },
   );
 
@@ -427,8 +435,8 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     const line = (event: ChatEvent) => {
       if (event.type === "proposal") proposed = true;
       // The second try came to nothing: the first answer was whole, so it comes back, and the tab says what it didn't do.
-      const lost = claim !== null && !proposed && ((event.type === "error" && event.code !== "off" && event.code !== "guest") || (event.type === "done" && (event.stop !== "end" || words.trim() === "")));
-      const events: ChatEvent[] = lost ? [{ type: "restart" }, { type: "text", text: claim! }, { type: "done", stop: "end" }] : [event];
+      const lost = claim !== null && !proposed && ((event.type === "error" && !TOLD.has(event.code)) || (event.type === "done" && (event.stop !== "end" || words.trim() === "")));
+      const events: ChatEvent[] = lost ? [{ type: "restart", claim: "back" }, { type: "text", text: claim! }, { type: "done", stop: "end" }] : [event];
       if (!raw.destroyed) raw.write(events.map((e) => `${JSON.stringify(e)}\n`).join(""));
     };
     const model = modelOf(settings);
@@ -549,9 +557,9 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         if (stop !== "tools" || called === null) {
           // It says it changed something and proposed nothing: told once, it proposes it or says so no more (decision 0170).
           // Not where Private was refused: the tab says why nothing was proposed, and the page isn't to come back elsewhere.
-          if (stop === "end" && claim === null && !proposed && !stands && keep.refused === null && calls < MAX_CALLS && claimsChange(words)) {
+          if (stop === "end" && claim === null && !proposed && !stands && keep.refused === null && keep.tables.length === 0 && calls < MAX_CALLS && claimsChange(words)) {
             claim = words;
-            line({ type: "restart" });
+            line({ type: "restart", claim: "again" });
             turns = [...turns, { role: "assistant", text: words }, CLAIMED_TURN];
             continue;
           }

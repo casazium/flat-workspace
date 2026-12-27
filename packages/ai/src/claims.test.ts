@@ -16,10 +16,23 @@ describe("positive", () => {
     ["I’ve also renamed the page."],
     ["I went ahead and deleted it."],
     ["Done. Added a row for Ann."],
-    ["- Updated the title"],
+    ["I added the total of all the incomes as a new row."],
+    ["I added up the incomes and added a row with the total."],
+    ["**Added a new row** to the database."],
+    ["✅ **Row added**"],
+    ["**Total Income** has been added to the database."],
+    ["The total has been added as a new row."],
+    ["Added row for Ann."],
+    ["Added Total Income row to the database."],
+    ["New row added to Customers."],
+    ["Updated title to Launch."],
+    ["The title has been changed to Q1 2026."],
+    ["The page has been renamed to March report."],
+    ["A new row has been added after the last row."],
+    ["The row was added by me."],
     ["I found the total and added it to the table."],
     ["I made a new page with the notes."],
-    ["We\u202fadded\u202fa\u202frow."],
+    ["I\u202fadded\u202fa\u202frow."],
   ])("knows a claim: %s", (answer) => {
     expect(claimsChange(answer)).toBe(true);
   });
@@ -47,12 +60,25 @@ describe("negative", () => {
     ["I read [I added a page](fw-page:p_1)."],
     ["I made a short list of what matters."],
     ["No page has that title."],
+    ["The total is 5. No row was added."],
+    ["No changes were made and nothing was added to the page."],
+    ["None of the rows were changed."],
+    ["The row was not added."],
+    ["I added nothing to the page."],
+    ["- Added a new pricing table\n- Updated the onboarding page"],
+    ["We updated the pricing page last week."],
+    ["In March we changed the title of the page to Plan."],
+    ["I found that the page was changed in March."],
+    ["The table was created to track customers."],
+    ["I found 3 rows that were added."],
+    ["If I added a row, the total would change."],
+    ["The last row added was Ann's."],
     ["Ann created the page."],
   ])("finds no claim in: %s", (answer) => {
     expect(claimsChange(answer)).toBe(false);
   });
 
-  it.each([["add the incomes of all the customers"], ["What is the total? Add it as a row."], ["Can you add a row?"], ["How about adding a row?"], ["What should the title be? Change it."], ["Total income"], ["Wie hoch ist die Summe?"], ["what is the total income"]])("doesn't take for a plain question: %s", (said) => {
+  it.each([["add the incomes of all the customers"], ["What is the total? Add it as a row."], ["Can you add a row?"], ["How about adding a row?"], ["What should the title be? Change it."], ["Total income"], ["Wie hoch ist die Summe?"], ["what is the total income"], ["How about a new page with these notes?"], ["What about a new row for Ann?"], ["Why not a page for each customer?"], ["Which rows are duplicates? Merge them?"], ["What is the total income? In a new row?"], ["What is the total?\nIn a row?"]])("doesn't take for a plain question: %s", (said) => {
     expect(onlyAsks(said)).toBe(false);
   });
 });
@@ -71,6 +97,8 @@ describe("edge cases", () => {
   it("takes very long and odd answers in its stride", () => {
     const from = performance.now();
     for (const piece of ["I have ", "I row and ", "row was ", "[", "**", "“", "`", "- ", "added the "]) claimsChange(piece.repeat(100_000));
+    // Many lines, each as long as is read.
+    for (const piece of ["I have x and ", "row was ", "I added a ", "it that was "]) claimsChange(`${piece.repeat(200).slice(0, 495)}\n`.repeat(100));
     onlyAsks("what ".repeat(100_000));
     expect(performance.now() - from).toBeLessThan(2_000);
   });

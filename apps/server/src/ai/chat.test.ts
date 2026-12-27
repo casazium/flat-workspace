@@ -16,7 +16,7 @@ import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { memoryTransport } from "../mail.ts";
 import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
-import { fit, historyOf, MAX_CALLS, MAX_RESULT, NUMBERS_HEADER, PRIVATE_OFF, PRIVATE_ONLY, RENAME_AGAIN, RENAME_PROPOSED, RENAME_SETTLED, resultText, STOPPED_AFTER, WRITTEN_AFTER, WRITTEN_AGAIN, NO_TEXT_YET, GARBLED_AFTER, GARBLED_AGAIN, ONE_LINE, SHORT_LINE } from "./chat.ts";
+import { fit, historyOf, MAX_CALLS, MAX_RESULT, NUMBERS_HEADER, STANDS_HEADER, PRIVATE_OFF, PRIVATE_ONLY, RENAME_AGAIN, RENAME_PROPOSED, RENAME_SETTLED, resultText, STOPPED_AFTER, WRITTEN_AFTER, WRITTEN_AGAIN, NO_TEXT_YET, GARBLED_AFTER, GARBLED_AGAIN, ONE_LINE, SHORT_LINE } from "./chat.ts";
 
 /**
  * Chat (M6 PR 2c, decision 0082) against Postgres and a real page service, with a scripted model: the model reads the
@@ -282,6 +282,14 @@ describe("positive", () => {
     expect(sum.map((e) => e["text"] ?? e.type)).toEqual(["The total is 5. I added this as a new row.", "restart", "The total is 5.", "done"]);
   });
 
+  it("leaves a claim beside a real proposal, and one made when no tool call is left", async () => {
+    const pageId = await page(owner);
+    script = [use(call("rename_page", { pageId, title: "New" })), say("I renamed the page."), say("Never asked.")];
+    expect(lines(await ask(member, "Rename it", { pageId })).map((e) => e["text"] ?? e.type)).toEqual(["step", "proposal", "I renamed the page.", "done"]);
+    script = [use(...Array.from({ length: MAX_CALLS }, () => call("search", { query: "x" }))), say("I renamed the page."), say("Never asked.")];
+    expect(of(lines(await ask(member, "Rename it", { pageId })), "restart")).toEqual([]);
+  });
+
   it("a claim made again after that is left for the tab to answer, and one of an earlier proposal is taken at its word", async () => {
     script = [say("I added a row."), say("I added a row!")];
     expect(lines(await ask(member, "Add a row")).map((e) => e["text"] ?? e.type)).toEqual(["I added a row.", "restart", "I added a row!", "done"]);
@@ -293,6 +301,12 @@ describe("positive", () => {
     };
     for (const state of ["applied", "open"]) expect(await after(state)).toEqual(["Yes, I renamed the page.", "done"]);
     expect(await after("discarded")).toEqual(["Yes, I renamed the page.", "restart", "No.", "done"]);
+    // The tab says so where the messages can't show it.
+    const told = async (value: string) => {
+      script = [say("Yes, I added the row."), say("No.")];
+      return of(lines(await member.call("POST", "/api/ai/chat", { chatId: chatId(), pageId: null, messages: [{ role: "user", text: "Did you?" }] }, { [STANDS_HEADER]: value })), "restart").length;
+    };
+    expect([await told("yes"), await told("no")]).toEqual([0, 1]);
   });
 
   it("the first answer comes back whole when the second try says nothing, is cut off, breaks or is written as text", async () => {
@@ -302,13 +316,21 @@ describe("positive", () => {
       [() => [{ text: "The to" }, { stop: "limit", usage: USAGE }]],
       [() => [{ text: "The to" }, { error: new AiError("unavailable", "broke off") }]],
       [writes, writes],
+      // After a round of its own that used a tool.
+      [() => [{ text: "The total is 5." }, { stop: "end", usage: USAGE, calls: [call("search", { query: "x" })] }], say("")],
     ];
     for (const second of seconds) {
       script = [say(claim), ...second];
       const events = lines(await ask(member, "add the incomes"));
-      expect(events.slice(-3)).toEqual([{ type: "restart" }, { type: "text", text: claim }, { type: "done", stop: "end" }]);
+      expect(events.slice(-3)).toEqual([{ type: "restart", claim: "back" }, { type: "text", text: claim }, { type: "done", stop: "end" }]);
+      expect(of(events, "restart")[0]).toEqual({ type: "restart", claim: "again" });
       expect(of(events, "error")).toEqual([]);
     }
+  });
+
+  it("says why, not the first answer again, when the key is refused meanwhile", async () => {
+    script = [say("I added a row."), () => [{ error: new AiError("key", "refused") }]];
+    expect(lines(await ask(member, "Add a row")).at(-1)).toMatchObject({ type: "error", code: "key" });
   });
 
   it("says why, not the first answer again, when AI is turned off meanwhile", async () => {
@@ -1079,6 +1101,17 @@ describe("negative: a Private page refused isn't made elsewhere", () => {
   const ownAi = () =>
     pool.query("INSERT INTO app.ai_setting (workspace_id, mode, model, endpoint_url, updated_by) VALUES ($1, 'endpoint', 'small', 'https://ai.example.test/v1', $2)", [WS, owner.id]);
   const make = (over: Record<string, unknown>) => call("create_page", { title: "My notes", markdown: "Secret", ...over });
+
+  it("isn't asked for again when the answer claims it was made: the tab says why it wasn't", async () => {
+    await ownAi();
+    script = [use(make({ private: true })), say("I created the page."), use(make({}))];
+    const events = lines(await ask(member, "make a private page called My notes"));
+    expect(events.map((e) => e.type)).toEqual(["step", "private", "text", "done"]);
+    // Nor a database, which is refused in its own way.
+    script = [use(call("create_database", { title: "Pay", csv: "Name,Pay\nAda,5", private: true })), say("I created the database."), say("Never asked.")];
+    const table = lines(await member.call("POST", "/api/ai/chat", { chatId: chatId(), pageId: null, messages: [{ role: "user", text: "make a private database of pay" }] }, { "x-chat-shows": "database" }));
+    expect(table.map((e) => e.type)).toEqual(["step", "private", "text", "done"]);
+  });
 
   it("says how to allow it, and refuses the same page in the workspace afterwards, however it is asked for", async () => {
     await ownAi();
