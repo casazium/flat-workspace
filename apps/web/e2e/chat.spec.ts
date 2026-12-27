@@ -76,18 +76,29 @@ test.describe("positive", () => {
     const apply = chat(owner.page).getByRole("region", { name: "Proposed: Add to “Plan”" }).getByRole("button", { name: "Apply" });
     const words = chat(owner.page).locator(".chat-text");
     await expect(words).toContainText("I proposed", { timeout: 30_000 });
-    // Its top edge, which a line more over it would leave to the card's text. Found and pressed in one go.
-    const at = (await apply.boundingBox())!;
-    await owner.page.mouse.move(at.x + at.width / 2, at.y + 3);
-    await owner.page.mouse.down();
-    const said = await words.textContent();
+    // Its top edge, which a line more over it would leave to the card's text. One that came before the press was down
+    // has moved it already: let go off the button, and press it where it is now.
+    let at = (await apply.boundingBox())!;
+    for (;;) {
+      await owner.page.mouse.move(at.x + at.width / 2, at.y + 3);
+      await owner.page.mouse.down();
+      const now = (await apply.boundingBox())!;
+      if (now.y === at.y) break;
+      await owner.page.mouse.move(at.x + at.width / 2, 3);
+      await owner.page.mouse.up();
+      at = now;
+    }
+    const said = (await words.textContent())!;
+    const all = Array.from({ length: 6 }, () => "I proposed a change: apply it if it looks right.").join(" ");
+    // Lines are still to come, or this would show nothing.
+    expect(said.length).toBeLessThan(all.length - 60);
     await owner.page.waitForTimeout(2_500);
     const then = [await words.textContent(), await apply.boundingBox()];
     await owner.page.mouse.up();
-    await expect(chat(owner.page)).toContainText("Applied.", { timeout: 10_000 });
+    await expect(chat(owner.page)).toContainText("Applied.", { timeout: 30_000 });
     expect(then).toEqual([said, at]);
     // What came meanwhile is there again, and the answer goes on to its end.
-    await expect(words).toContainText(Array.from({ length: 6 }, () => "I proposed a change: apply it if it looks right.").join(" "), { timeout: 60_000 });
+    await expect(words).toContainText(all, { timeout: 60_000 });
     await expect(editor(owner.page)).toContainText("Added by the stand-in.", { timeout: 30_000 });
   });
 

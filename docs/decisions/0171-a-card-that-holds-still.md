@@ -7,7 +7,7 @@
 
 ## Context
 
-A press on **Apply** was lost once in a browser test. A proposal's card stands under the answer's words, and can be applied while the answer is still being written. Each line of words that came moved the card down, or scrolled it up in a full panel. When that happened during a press, the release landed beside the button, and the browser made no click. With words coming slowly, a held press lost its click in every browser tried.
+A press on **Apply** was lost once in a browser test. A proposal's card stands under the answer's words, and can be applied while the answer is still being written. Each line of words that came moved the card down, unless the panel was full and followed the end; then an earlier answer's card was scrolled up. When that happened during a press, the release landed beside the button, and the browser made no click. With words coming slowly, a held press lost its click in every browser tried.
 
 ## Decision
 
@@ -15,9 +15,11 @@ A press on **Apply** was lost once in a browser test. A proposal's card stands u
 
 This is for everything in the conversation, not only Apply: Discard, "Make it a new page instead", the pages read and links are missed the same way.
 
+**The second click of a double one does nothing on a card.** One that came during the first is drawn right after it, and in a full panel its Apply stands just where the first card's was.
+
 Not chosen: holding Apply back until the answer is finished, as is done for a new title, which makes people wait; and the card above the words, which would leave out the scroll.
 
 ## Consequences
 
 - Words pause while someone holds a press on the conversation, as when selecting text with a mouse.
-- A line that comes between aiming and pressing still moves the button. Nothing wrong is applied by that: the press lands on text or beside it.
+- What comes between aiming and pressing still moves the button. After a line of words, the press lands on text or beside it. After another card in a full panel, it can land on that card's Apply, as before; a new title is held back for this reason ([0133](0133-chat-corrects-a-title.md)).

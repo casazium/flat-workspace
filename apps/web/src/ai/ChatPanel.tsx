@@ -1,6 +1,6 @@
 import { MAX_EARLIER, shortInput, type EarlierProposal } from "@workspace/ai/earlier";
 import { MAX_MESSAGE } from "@workspace/ai/prompts";
-import { useEffect, useId, useReducer, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useReducer, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { claimsChange, onlyAsks } from "@workspace/ai/claims";
 import { useStill } from "../ui/still.ts";
 import { knownFigures, learnFigures, restyled } from "./figures.ts";
@@ -305,9 +305,10 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
   const consentNeeded = privatePage && privateHeld;
   const sentPage = consentNeeded ? null : pageId;
 
-  const latest = entries.at(-1);
+  // As shown: what it offers stands under the log, and would take room from it during a press.
+  const last = shown.at(-1);
   /** The latest answer couldn't make a Private page: allowing it is offered here, whichever page is open. */
-  const refusedPrivate = latest?.role === "assistant" && latest.done && latest.privateOff === true && status?.privateAsked === true && !status.privateAllowed;
+  const refusedPrivate = last?.role === "assistant" && last.done && last.privateOff === true && status?.privateAsked === true && !status.privateAllowed;
 
   /** Changes the answer being written: always the last entry. */
   const update = (change: (a: Answer) => Answer) =>
@@ -434,7 +435,6 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
   };
 
   const titles = titlesIn(shown);
-  const last = shown.at(-1);
   let notice: ReactNode = null;
   if (status === null) notice = <p role="status">Checking AI…</p>;
   else if (!status.available) notice = <p role="status">{UNAVAILABLE[status.reason ?? "off"] ?? UNAVAILABLE["off"]}</p>;
@@ -606,6 +606,10 @@ function ProposalCard({ p, asked, other, busy, writing, onApply, onDiscard, onSw
   // Until its answer is finished, a new title may still be replaced by a corrected one, whose Apply can land just where
   // this one's was: neither can be pressed before then (decision 0133).
   const held = writing && p.proposal.tool === "rename_page";
+  // The second click of a double one may land here on a card that came with the first, and hasn't been read.
+  const once = (act: () => void) => (e: MouseEvent) => {
+    if (e.detail < 2) act();
+  };
   return (
     <section className={`proposal ${p.state}`} aria-label={`Proposed: ${title}`}>
       <h3>{title}</h3>
@@ -643,14 +647,14 @@ function ProposalCard({ p, asked, other, busy, writing, onApply, onDiscard, onSw
       {p.state === "open" ? <p className="hint">{held ? "Nothing has changed. You can apply this once the answer is finished." : "Nothing changes until you press Apply."}</p> : null}
       {p.state === "open" || p.state === "failed" || p.state === "applying" ? (
         <div className="actions">
-          <button type="button" onClick={onApply} disabled={held || p.state === "applying"} aria-describedby={[warns ? warning : "", wrong === null ? "" : wrongId].join(" ").trim() || undefined}>
+          <button type="button" onClick={once(onApply)} disabled={held || p.state === "applying"} aria-describedby={[warns ? warning : "", wrong === null ? "" : wrongId].join(" ").trim() || undefined}>
             {p.state === "applying" ? "Applying…" : "Apply"}
           </button>
-          <button type="button" className="link" onClick={onDiscard} disabled={held || p.state === "applying"}>
+          <button type="button" className="link" onClick={once(onDiscard)} disabled={held || p.state === "applying"}>
             Discard
           </button>
           {p.state === "open" && p.other !== null ? (
-            <button type="button" className="link" onClick={() => onSwitch(p.other!)}>
+            <button type="button" className="link" onClick={once(() => onSwitch(p.other!))}>
               {switchLabel(p.other, p.proposal)}
             </button>
           ) : null}

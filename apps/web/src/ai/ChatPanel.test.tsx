@@ -1549,6 +1549,38 @@ describe("a card held still while it's pressed", () => {
     expect(words()).toBe("I proposed a change, and that is all.");
   });
 
+  it("positive: what the working line says waits too, and so does what stands under the log", async () => {
+    const t = setup({ status: { ...READY, privateAsked: true } });
+    t.send("Add a line");
+    t.line({ type: "proposal", proposal: EDIT });
+    t.line({ type: "private" });
+    t.line({ type: "text", text: "I proposed" });
+    const working = () => document.querySelector(".chat-working")?.textContent;
+    const said = working();
+    point("pointerdown", button("Apply"));
+    t.line({ type: "step", tool: "search" });
+    await t.end();
+    expect([working(), document.querySelector(".chat-private")]).toEqual([said, null]);
+    click("Apply");
+    await waitFor(() => expect(document.querySelector(".chat-private")).toBeTruthy());
+    expect([working(), t.applied.length]).toEqual([undefined, 1]);
+  });
+
+  it("negative: the second click of a double one does nothing to a card that came under it", async () => {
+    const t = pressed("Apply");
+    t.line({ type: "proposal", proposal: { ...EDIT, id: "pr_2", input: { ...EDIT.input, markdown: "Unread" } } });
+    click("Apply");
+    await waitFor(() => expect(screen.getByText(/Applied\./)).toBeTruthy());
+    for (const name of ["Apply", "Discard", "Make it a new page instead"]) {
+      const there = screen.queryByRole("button", { name });
+      if (there !== null) fireEvent.click(there, { detail: 2 });
+    }
+    expect(t.applied).toHaveLength(1);
+    expect(screen.queryByText("Discarded.")).toBeNull();
+    fireEvent.click(button("Apply"), { detail: 1 });
+    await waitFor(() => expect(t.applied).toHaveLength(2));
+  });
+
   it("positive: the same for Discard", async () => {
     pressed("Discard");
     expect(words()).toBe("I proposed");
