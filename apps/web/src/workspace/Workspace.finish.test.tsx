@@ -250,6 +250,23 @@ describe("edge cases", () => {
     expect(within(await screen.findByRole("list", { name: "Pages in the trash" })).getAllByRole("listitem").map((li) => li.querySelector("strong")!.textContent)).toEqual(["Inner"]);
   });
 
+  it("still leaves out what's inside a page put back, trashed again and brought back before the first restore has come back", async () => {
+    const { rows, go } = setup({ path: TRASH_PATH, pages: insidePages(SERVER, SERVER) });
+    fireEvent.click(await screen.findByRole("button", { name: "Restore Old" }));
+    await screen.findByText("The trash is empty.");
+    go("/p/p_old");
+    await titled("Old");
+    await pick("Move to trash");
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    await act(async () => void fireEvent.click(undo));
+    await waitFor(() => expect(rows.latest().queue).toHaveLength(3));
+    go(TRASH_PATH);
+    await screen.findByText("The trash is empty.");
+    const lines = seenLines();
+    await serverHas(rows.latest());
+    expect(lines()).toEqual([]);
+  });
+
   it("still knows when a page went if it's put back twice", async () => {
     const { rows, go } = setup({ path: "/p/p_old", pages: insidePages(null, null) });
     await titled("Old");

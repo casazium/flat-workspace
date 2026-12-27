@@ -967,7 +967,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   // Words typed for pages that haven't opened yet, by page.
   const earlyTexts = useRef(new Map<string, string>());
   // The pages put back since the app opened, with when each had gone: the trash leaves out what comes back with them.
-  const [restored, setRestored] = useState<ReadonlyMap<string, string>>(new Map());
+  const [restored, setRestored] = useState<ReadonlyMap<string, ReadonlySet<string>>>(new Map());
   // Those deleted for good since: gone from the trash at once, before the device's rows are.
   const [deleted, setDeleted] = useState<ReadonlySet<string>>(new Set());
   // The trash asks before it deletes: on a phone, over the whole screen.
@@ -984,9 +984,9 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   };
   const bringBack = async (id: string) => {
     const gone = (await rows?.writes.restore(id)) ?? null;
-    // Until the server has the restore, `restoring` holds it. A second restore finds it out of the trash, and mustn't
-    // forget when it went.
-    if (gone !== null) setRestored((all) => new Map(all).set(id, gone));
+    // Until the server has the restore, `restoring` holds it. Every time is kept: trashed and put back again before the
+    // first restore has come back, what is inside still has the time it went first.
+    if (gone !== null) setRestored((all) => new Map(all).set(id, new Set([...(all.get(id) ?? []), gone])));
   };
   const undoTrash = () => {
     if (trashed === null) return;

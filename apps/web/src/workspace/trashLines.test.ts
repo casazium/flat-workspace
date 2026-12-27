@@ -44,10 +44,12 @@ describe("edge cases", () => {
   it("leaves out what went with a page put back here until it's back too, and lists what had gone before it", () => {
     const at = "2026-12-01T10:00:00.000Z";
     const before = { ...gone("before", "top"), trashedAt: "2026-11-01T10:00:00.000Z" };
-    const lines = (restored: Map<string, string>) => trashLines([gone("in", "top"), before], [live("top")], new Set(), restored).map((l) => l.page.id);
-    expect(lines(new Map([["top", at]]))).toEqual(["before"]);
-    expect(lines(new Map([["other", at]]))).toEqual(["in", "before"]);
+    const lines = (restored: Map<string, Set<string>>) => trashLines([gone("in", "top"), before], [live("top")], new Set(), restored).map((l) => l.page.id);
+    expect(lines(new Map([["top", new Set([at])]]))).toEqual(["before"]);
+    expect(lines(new Map([["other", new Set([at])]]))).toEqual(["in", "before"]);
     expect(lines(new Map())).toEqual(["in", "before"]);
+    // Put back, trashed and put back again: what's inside may still have the first time.
+    expect(lines(new Map([["top", new Set([at, "2026-12-02T10:00:00.000Z"])]]))).toEqual(["before"]);
   });
 
   it("has no lines for an empty trash", () => {
