@@ -261,10 +261,11 @@ test.describe("a new database", () => {
     await rows.locator("td").first().evaluate((el) => (el.style.maxWidth = "none"));
     expect(await rows.evaluate(over)).toBeGreaterThan(100);
     expect(await chat(owner.page).locator(".chat-log").evaluate(over)).toBeLessThanOrEqual(1);
-    // With the keyboard, too, where there is one.
+    // With the keyboard, too, where there is one. Held as long as a person's press is: WebKit on a Mac scrolls while the
+    // key is down, and not at all for one let go at once.
     if (!phone()) {
       await rows.focus();
-      await owner.page.keyboard.press("ArrowRight");
+      await owner.page.keyboard.press("ArrowRight", { delay: 100 });
       await expect.poll(() => rows.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
     }
     expect(await pages(workspaceId)).toBe(before);
