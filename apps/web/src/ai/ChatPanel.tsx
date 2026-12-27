@@ -550,7 +550,7 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
                     outer={outerId(p.proposal) === null || outer?.made ? null : { title: proposalName(outer?.proposal), gone: outer === undefined || outer.state === "discarded" || outer.state === "changed" }}
                     inside={inside.length}
                     onApplyAll={() => void applyAll(p, inside, outer?.made ?? null)}
-                    other={entry.asked === undefined ? null : elsewhere(p.proposal, entry.asked)}
+                    other={entry.asked === undefined || entry.proposals.some((o) => o.made !== null && o.made === p.proposal.input["parentId"]) ? null : elsewhere(p.proposal, entry.asked)}
                     writing={!entry.done}
                     onApply={() => void applyOne(p, outer?.made ?? null)}
                     onDiscard={() => setProposal(p.proposal.id, { state: "discarded" })}
@@ -666,6 +666,7 @@ function ProposalCard({ p, outer, inside, onApplyAll, asked, other, busy, writin
   const wrong = "table" in v ? wrongCount(asked, v.table.count) : null;
   const wrongId = useId();
   const outerNote = useId();
+  const section = useRef<HTMLElement>(null);
   const warns = other !== null && (p.state === "open" || p.state === "applying" || p.state === "failed");
   // Until its answer is finished, a new title may still be replaced by a corrected one, whose Apply can land just where
   // this one's was: neither can be pressed before then (decision 0133).
@@ -675,7 +676,7 @@ function ProposalCard({ p, outer, inside, onApplyAll, asked, other, busy, writin
     if (e.detail < 2) act();
   };
   return (
-    <section className={`proposal ${p.state}`} aria-label={`Proposed: ${title}`}>
+    <section ref={section} tabIndex={-1} className={`proposal ${p.state}`} aria-label={`Proposed: ${title}`}>
       <h3>{title}</h3>
       {warns ? (
         <p id={warning} className="elsewhere">
@@ -716,11 +717,16 @@ function ProposalCard({ p, outer, inside, onApplyAll, asked, other, busy, writin
       ) : null}
       {p.state === "open" || p.state === "failed" || p.state === "applying" ? (
         <div className="actions">
-          <button type="button" onClick={once(onApply)} disabled={held || outer !== null || p.state === "applying"} aria-describedby={[warns ? warning : "", outer === null ? "" : outerNote, wrong === null ? "" : wrongId].join(" ").trim() || undefined}>
+          <button type="button" onClick={once(onApply)} disabled={held || outer !== null || p.state === "applying"} aria-describedby={[warns ? warning : "", outer !== null && waits(p) ? outerNote : "", wrong === null ? "" : wrongId].join(" ").trim() || undefined}>
             {p.state === "applying" ? "Applying…" : "Apply"}
           </button>
           {inside > 0 && outer === null && waits(p) ? (
-            <button type="button" onClick={once(onApplyAll)}>
+            <button type="button" onClick={once(() => {
+                // The button goes as the cards are applied, and the focus with it.
+                section.current?.focus({ preventScroll: true });
+                onApplyAll();
+              })}
+            >
               Apply all {inside + 1} pages
             </button>
           ) : null}

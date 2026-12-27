@@ -1826,3 +1826,25 @@ describe("edge cases: a page and the pages inside it", () => {
     await t.end();
   });
 });
+
+describe("edge cases: cards inside another, as they are applied", () => {
+  it("never say they are for another page than the open one, being applied or refused, and the focus stays in the card", async () => {
+    const t = setup();
+    t.setApply(async () => {
+      if (t.applied.length > 1) throw new ApiError(500, "no");
+      return { pageId: "p_made" };
+    });
+    // Named otherwise than it was asked for, so only where it goes tells.
+    t.send("write me something on pets");
+    for (const proposal of [ANIMALS, CATS]) t.line({ type: "proposal", proposal });
+    await t.end();
+    const all = page("Animals").getByRole("button", { name: "Apply all 2 pages" });
+    all.focus();
+    fireEvent.click(all);
+    expect(document.activeElement).toBe(screen.getByRole("region", { name: /^Proposed: New page “Animals”/ }));
+    expect(page("Cats").getByRole("button", { name: "Applying…" }).getAttribute("aria-describedby")).toBeNull();
+    await waitFor(() => expect(page("Cats").getByRole("alert")).toBeTruthy());
+    expect(t.applied[1]!.input["parentId"]).toBe("p_made");
+    expect(screen.queryByText(/Check the page/)).toBeNull();
+  });
+});

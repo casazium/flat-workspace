@@ -17,7 +17,7 @@ import { memoryTransport } from "../mail.ts";
 import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
-import { answerLimit, INSIDE_IT, ONE_COLUMN, OWN_ANSWER_MS, PRIVATE_OFF_TABLE, PRIVATE_ONLY, PRIVATE_TABLE_ONLY } from "./chat.ts";
+import { answerLimit, INSIDE_IT, ONE_COLUMN, OWN_ANSWER_MS, PROPOSE_FIRST, PRIVATE_OFF_TABLE, PRIVATE_ONLY, PRIVATE_TABLE_ONLY } from "./chat.ts";
 
 /**
  * A database asked for in chat (decision 0158), over the real routes with a scripted model: one card, nothing written
@@ -629,5 +629,46 @@ describe("edge cases: a slow answer from the workspace's own model (decision 017
     expect(lines(res).map((l) => l.type)).toEqual(["text", "done"]);
     script = [say("quick")];
     expect((await quickly({ stillHereMs: 5_000 })).res.body.split("\n").filter((l) => l === "")).toHaveLength(1);
+  });
+});
+
+describe("negative: a page meant to go inside a Private one isn't offered where others see it", () => {
+  const seen = (res: LightMyRequestResponse) => cards(res).map((c) => [c.preview.title, c.preview.private]);
+  const again = (title: string) => newPage(title);
+  const outer = (over: Record<string, unknown> = {}) => newPage("Plans", { private: true, ...over });
+  const inner = () => newPage("Salaries", { parentId: "Plans" });
+
+  it("when the one above came back for its text, whichever was written first", async () => {
+    for (const first of [() => [outer({ markdown: "" }), inner()], () => [inner(), outer({ markdown: "" })]]) {
+      script = [use(...first()), use(outer(), again("Salaries")), use(again("Salaries")), say("Done.")];
+      expect(seen(await ask(member, "a private page of plans with salaries in it", {}, FAMILY))).toEqual([["Plans", true]]);
+      expect(resultsSent().filter((r) => r.content === PRIVATE_ONLY)).toHaveLength(2);
+    }
+  });
+
+  it("when it is deeper down, and all were written in the wrong order", async () => {
+    script = [use(newPage("Bonuses", { parentId: "Salaries" }), inner(), outer()), use(again("Bonuses"), again("Salaries")), say("Done.")];
+    expect(seen(await ask(member, "private pages", {}, FAMILY))).toEqual([["Plans", true]]);
+  });
+
+  it("when two pages have the title it names, or it names none that is there", async () => {
+    script = [use(outer(), outer({ markdown: "Other plans\n\nand more" })), use(inner()), use(again("Salaries")), say("Done.")];
+    expect(seen(await ask(member, "private pages", {}, FAMILY))).toEqual([["Plans", true], ["Plans", true]]);
+    script = [use(outer()), use(newPage("Salaries", { parentId: "pr_misread" })), use(again("Salaries")), say("Done.")];
+    expect(seen(await ask(member, "private pages", {}, FAMILY))).toEqual([["Plans", true]]);
+  });
+
+  it("nor a database named for the same place", async () => {
+    script = [use(outer(), table({ parentId: "Plans" })), use(table()), say("Done.")];
+    expect(seen(await ask(member, "a private page with a table in it", {}, FAMILY))).toEqual([["Plans", true]]);
+  });
+
+  it("edge case: it is offered as Private once the one above is there, and pages for others go on as before", async () => {
+    script = [use(outer({ markdown: "" }), inner()), use(outer(), inner()), use(newPage("Ours")), say("Three.")];
+    expect(seen(await ask(member, "a private page of plans with salaries in it, and one for all", {}, FAMILY))).toEqual([["Plans", true], ["Salaries", true], ["Ours", false]]);
+    // With nothing Private asked for, a page above that isn't there is only explained.
+    script = [use(newPage("Child", { parentId: "Plans" }), newPage("Plans")), use(newPage("Child", { parentId: "Plans" })), say("Two.")];
+    expect(seen(await ask(member, "pages", {}, FAMILY))).toEqual([["Plans", false], ["Child", false]]);
+    expect(resultsSent()[0]).toMatchObject({ error: true, content: expect.stringContaining(PROPOSE_FIRST) });
   });
 });

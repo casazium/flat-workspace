@@ -18,7 +18,7 @@ Asked for a page with three pages inside it, chat on a team's own model proposed
 
 - **Apply all** on the outer page's card makes it and everything inside it, in order. If one can't be made, those inside it wait, and the others go on. Each card keeps its own key, so trying again makes nothing twice.
 - A card inside can't be applied before the one above it. If that one is discarded, the card says so and offers the top of the workspace, or of Private.
-- **Private holds all the way down.** A page inside a Private one is Private, whatever the model says. A Private page can't be put inside one others will see.
+- **Private holds all the way down.** A page inside a Private one is Private, whatever the model says, and whatever order the calls come in: one that couldn't be put there isn't offered to others when it comes back. A Private page can't be put inside one others will see.
 - A tab opened before this release says so by what it can show (`x-chat-shows`). Its model isn't told of any of this.
 - In later questions the model is told that such a page was to go inside another, without the card's id, which means nothing by then.
 

@@ -118,6 +118,8 @@ describe("negative: what chat can't do", () => {
   it.each([
     ["create a table with columns for name and city"], ["make a database with three columns: name, age and city"], ["add a paragraph about columns"], ["add a page about database views"], ["create a list of properties"], ["add a row for Ann"], ["add a line saying the column is new"],
     ["change the status column to Done for Ann"], ["add Ann to the notes column"], ["add a total row"], ["how do I add a column?"], ["what is in the right column?"], ["which column is on the right?"], ["add a view of the sea to the story"], ["remove the columns of text"], ["rename this page to Views"], ["bold the first line"], ["wrap up the notes"], [""], ["column"],
+    ["Create a database, columns: name and price"], ["Add a table: columns name, price"], ["Create a 3 column table of cities"], ["Create a property database"], ["Make a property listings table for our flats"],
+    ["Add property tax of 500 to the budget"], ["Delete the filter coffee row"], ["Add formula milk to the shopping list"], ["Make the Status column Done for every row"], ["Align the wording of this section with the policy"], ["resize the plan to two people"], ["add a line: view"],
   ])("leaves alone: %s", (said) => {
     expect(beyondChat(said)).toBe(false);
   });

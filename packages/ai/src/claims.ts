@@ -63,17 +63,23 @@ export function claimsChange(answer: string): boolean {
  */
 const START = "^(?:(?:can|could|would|will) you |please |now |then |and |also )*";
 const PART = "(?:calculated |computed |formula |number |date |text |new |extra |second |third )*(?:columns?|propert(?:y|ies)|views?|filters?|formulas?)";
-/** A word between "add a" and "column": not one that makes the column part of something else ("a table with columns"). */
-const BETWEEN = "(?!(?:with|about|of|on|in|into|to|from|for|and|saying)\\b)\\S+ ";
+/** A word between "add a" and "column": not one that makes the column part of something else ("a page with columns"). */
+const BETWEEN = "(?!(?:with|about|of|on|in|into|to|from|for|and|saying)\\b)[^\\s:,]+ ";
+/** What ends the thing asked for: "add a property." and "add a property called City", not "add property tax". */
+const ENDS = "(?=\\s*(?:$|[.!?;])| (?:to|from|in|called|named|by|after|before)\\b)";
+const LOOKS = "(?:numbers?|figures?|text|columns?|headings?|cells?|values?|rows?|table)";
 const BEYOND = [
-  any(`${START}(?:(?:left|right|cent(?:er|re))[- ]?(?:justif|align)|align|cent(?:er|re) the|(?:re)?colou?r (?:the|this|my|all)|widen|resize|freeze)`),
-  any(`${START}(?:add|create|make|insert|remove|delete|hide|unhide|move|rename|turn on|turn off) (?:${BETWEEN}){0,3}${PART}\\b(?! (?:about|on|of|that|which|saying|describing|explaining)\\b)`),
+  any(`${START}(?:left|right|cent(?:er|re))[- ]?(?:justif|align)`),
+  any(`${START}(?:align|justify|cent(?:er|re)|(?:re)?colou?r|widen|resize|freeze) (?:${BETWEEN}){0,3}${LOOKS}(?=\\s*(?:$|[.!?;])| (?:to|on|in|left|right|red|green|blue|yellow|orange|grey|gray)\\b)`),
+  any(`${START}(?:add|create|insert|remove|delete|hide|unhide|move|rename|turn on|turn off) (?:${BETWEEN}){0,3}${PART}${ENDS}`),
   any(`${START}(?:sort|filter|group) (?:the |this |my )?(?:table|database|rows|column|view)\\b`),
   any("\\b(?:numbers?|text|columns?|values?|cells?) (?:(?:to|on) the (?:right|left)|(?:right|left|cent(?:er|re))[- ]?(?:justified|aligned))\\s*[.!?]?$"),
 ];
+/** A new table, which chat can make, whatever is said of its columns. */
+const NEW_TABLE = any(`${START}(?:create|make|add|build) (?:${BETWEEN}){0,5}(?:tables?|databases?|lists?)\\b`);
 export const beyondChat = (said: string): boolean => {
   const text = said.trim().replace(/[\u2018\u2019]/g, "'");
-  return text.length <= 300 && !onlyAsks(text) && !/\bpages?\b|\brows? (?:for|with|named|called)\b/i.test(text) && BEYOND.some((r) => r.test(text));
+  return text.length <= 300 && !onlyAsks(text) && !NEW_TABLE.test(text) && !/\bpages?\b|\brows? (?:for|with|named|called)\b/i.test(text) && BEYOND.some((r) => r.test(text));
 };
 
 /** One question to answer, with nothing in it to change: "What is the total income?" Anything unsure isn't one. */

@@ -163,6 +163,8 @@ type Asked = { noText: number | null; /** The same for tables of one column. */ 
 type Family = Map<string, { title: string; private: boolean }>;
 /** What the model reads with a new page's card, where the tab can put another inside it. */
 export const INSIDE_IT = "To put another new page inside this one, call create_page now with this `proposed` id as its parentId.";
+/** What it reads when a page names one above it that isn't there: that one may only be asked for in the same calls. */
+export const PROPOSE_FIRST = "To go inside a new page, propose that page first, then call create_page for this one with that card's `proposed` id as its parentId.";
 /**
  * The proposed page a new one is to go inside, named by its card's id, or by its title where only one has it: calls
  * made together are written before any card has an id.
@@ -604,7 +606,16 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         renames.round++;
         // Before any runs: the page others would see may be the first of the two.
         const meant = new Set<ToolCall>();
-        for (const call of called.calls) if (MAKES.has(call.name) && (await meansPrivate(caller, inputOf(call), family))) meant.add(call);
+        // Until no more are found: a page inside one that is itself inside a Private one may be written before either.
+        for (let found = -1; found !== meant.size; ) {
+          found = meant.size;
+          for (const call of called.calls) {
+            if (meant.has(call) || !MAKES.has(call.name) || !(await meansPrivate(caller, inputOf(call), family, keep, meant.size > 0))) continue;
+            meant.add(call);
+            const title = textKey(inputOf(call)["title"]);
+            if (title !== null) keep.titles.add(title);
+          }
+        }
         keep.meant = meant;
         for (const call of meant) {
           const asked = inputOf(call);
@@ -613,8 +624,6 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           const unread = keep.tables.some((t) => t.unknown);
           if (keep.onlyAsked && (unread || (call.name === "create_page" && asked["private"] === true))) keep.refused = null;
           if (unread) keep.tables = keep.tables.filter((t) => !t.unknown);
-          const title = textKey(asked["title"]);
-          if (title !== null) keep.titles.add(title);
           for (const text of textsOf(call)) keep.texts.add(text);
         }
         for (const call of called.calls) {
@@ -789,16 +798,19 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
 
   /**
    * Whether a call for a new page or database is meant for Private: it says so, in any words but a no, or names one of
-   * the person's own Private pages to go under. A model may be refused for something else, and leave that out next time.
+   * the person's own Private pages to go under, or a page this answer was asked to keep Private, by its card or its
+   * title. Beside such a page, a parent that can't be told at all counts as one. A model may be refused for something else, and leave that out next time.
    */
-  async function meansPrivate(caller: Caller, input: Record<string, unknown>, family: Family | null): Promise<boolean> {
+  async function meansPrivate(caller: Caller, input: Record<string, unknown>, family: Family | null, keep: KeepPrivate, beside: boolean): Promise<boolean> {
     const said = input["private"];
     const no = said === undefined || said === null || said === false || said === 0 || (typeof said === "string" ? NOT_PRIVATE.test(said) : typeof said === "object" && Object.keys(said).length === 0);
     if (!no) return true;
     if (typeof input["parentId"] !== "string") return false;
-    if (proposedAs(family, input["parentId"])?.private === true) return true;
-    const { rowCount } = await pool.query("SELECT 1 FROM app.page WHERE id = $1 AND workspace_id = $2 AND scope = 'private' AND owner_id = $3", [input["parentId"].replaceAll("\0", ""), caller.workspaceId, caller.userId]);
-    return (rowCount ?? 0) > 0;
+    const inside = proposedAs(family, input["parentId"]);
+    if (inside?.private === true || keep.titles.has(textKey(input["parentId"]))) return true;
+    const { rows } = await pool.query<{ mine: boolean }>("SELECT scope = 'private' AND owner_id = $3 AS mine FROM app.page WHERE id = $1 AND workspace_id = $2", [input["parentId"].replaceAll("\0", ""), caller.workspaceId, caller.userId]);
+    if (rows[0] !== undefined) return rows[0].mine === true;
+    return inside === null && (beside || keep.titles.size > 0 || keep.refused !== null);
   }
 
   /** Whether a table meant for Private was refused in an earlier round, and hasn't been offered there since. */
@@ -875,7 +887,12 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         }
         // `private` goes with it, so a page the model meant for the person alone is never made in the workspace.
         const applied = { parentId: input["parentId"] ?? null, title: input["title"], markdown: input["markdown"], ...(input["private"] === undefined ? {} : { private: input["private"] }) };
-        return { id, tool: "create_page", input: applied, preview: await previewPage(tools, caller, applied) };
+        try {
+          return { id, tool: "create_page", input: applied, preview: await previewPage(tools, caller, applied) };
+        } catch (error) {
+          if (family !== null && error instanceof ToolError && error.code === "not_found") throw new ToolError("not_found", `${error.message}. ${PROPOSE_FIRST}`);
+          throw error;
+        }
       }
       case "create_row": {
         const applied = { databaseId: input["databaseId"], title: input["title"] ?? "", cells: input["cells"] ?? {} };
