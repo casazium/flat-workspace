@@ -1,7 +1,7 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { LIMITS } from "../limits.ts";
-import { isSystem, type Ignored } from "../archive/noise.ts";
+import { HiddenFolders, isSystem, type Ignored } from "../archive/noise.ts";
 import type { ImportInput } from "../types.ts";
 
 /**
@@ -17,6 +17,7 @@ export type FolderInput = { input: ImportInput; ignored: Ignored[]; truncated: b
 export function readFolder(root: string): FolderInput {
   const input: ImportInput = [];
   const ignored: Ignored[] = [];
+  const hidden = new HiddenFolders(ignored);
   let truncated = false;
   // Iterative, and in name order within each folder (its files, then its subfolders), so the order and the stopping
   // point don't depend on the file system.
@@ -32,6 +33,7 @@ export function readFolder(root: string): FolderInput {
       else if (isSystem(name, stat.isDirectory())) ignored.push({ path, why: "system file" });
       else if (stat.isDirectory()) folders.push(path);
       else if (!stat.isFile()) ignored.push({ path, why: "not a file" });
+      else if (hidden.leaves(path, false)) continue;
       else if (stat.size > LIMITS.totalBytes) ignored.push({ path, why: "too large" });
       // One past the importer's file limit, so it reports the overflow itself; nothing beyond that is read.
       else if (input.length > LIMITS.files) truncated = true;

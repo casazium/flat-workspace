@@ -4,8 +4,8 @@ import type { Published } from "../fidelity/scores.ts";
 export const PUBLISHED: Published = {
   "formats": {
     "markdown": {
-      "score": 0.78,
-      "fixtures": 13
+      "score": 0.7802,
+      "fixtures": 14
     },
     "html": {
       "score": 0.7396,

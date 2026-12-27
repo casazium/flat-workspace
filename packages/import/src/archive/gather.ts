@@ -2,7 +2,7 @@ import { formatBytes, formatOf, type Refused } from "../importer.ts";
 import { LIMITS, type SizeProfile } from "../limits.ts";
 import { because } from "../reasons.ts";
 import type { ImportInput } from "../types.ts";
-import type { Ignored } from "./noise.ts";
+import { HiddenFolders, type Ignored } from "./noise.ts";
 import { stripRoot } from "./root.ts";
 import { blobSource, type BlobLike } from "./source.ts";
 import { ArchiveError, readZip } from "./zip.ts";
@@ -100,5 +100,7 @@ export async function openDrop(dropped: readonly { path: string; file: BlobLike 
       return { files: [], refused: [{ path: only.path, reason: error instanceof ArchiveError ? error.reason : because("archive-damaged", { detail: (error as Error).message }) }], ignored: [] };
     }
   }
-  return { files: dropped.map((d) => fileSource(d.path, d.file)), refused: [], ignored: [] };
+  const ignored: Ignored[] = [];
+  const hidden = new HiddenFolders(ignored);
+  return { files: dropped.filter((d) => !hidden.leaves(d.path, true)).map((d) => fileSource(d.path, d.file)), refused: [], ignored };
 }
