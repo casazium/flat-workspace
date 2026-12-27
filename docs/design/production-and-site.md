@@ -116,7 +116,7 @@ A static build beside the app's, in `apps/web`, as the import check is now. It r
 
 - **After the move,** the app's `/pricing` and `/check/` redirect to the site.
 - **HTTPS-only** is sent for `decklepad.com` alone at first, without the names under it: other services may be added there.
-- **Words are ours,** and the first version names no other product.
+- **Words are ours,** and the first version names no other product. One page does since ([0166](../decisions/0166-a-page-on-moving-from-obsidian.md)).
 
 **Tests:** each page opens at desktop and phone sizes without the app's code or any request to another site; every link works; the terms and privacy text match the app's; the import check's own browser tests run against the site; `www` and the old addresses redirect.
 

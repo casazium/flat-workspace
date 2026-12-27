@@ -5,7 +5,7 @@ import { CHECK_CSP } from "../../src/check/csp.ts";
  * The public site as it's built and served (decisions 0141 and 0150), at a desktop's and a phone's size: it asks for
  * nothing outside its own origin, holds none of the app, and what there is to use works.
  */
-const PAGES = ["/", "/pricing", "/security", "/help", "/terms", "/privacy"];
+const PAGES = ["/", "/pricing", "/security", "/help", "/from-obsidian", "/terms", "/privacy"];
 /** What Chromium on Linux, which has no Web Bluetooth, says of the header that turns it off. Any other name it doesn't know is a mistake. */
 const NO_BLUETOOTH = "Permissions-Policy header: Unrecognized feature: 'bluetooth'.";
 const phone = () => test.info().project.name.endsWith("-phone");

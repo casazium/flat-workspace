@@ -36,6 +36,7 @@ function ignoredSection(ignored: readonly Ignored[], details: boolean): string {
   for (const item of ignored) kinds.set(item.why, (kinds.get(item.why) ?? 0) + 1);
   const words: Record<Ignored["why"], [string, string]> = {
     "system file": ["system file", "system files"],
+    "hidden folder": ["hidden folder", "hidden folders"],
     link: ["link", "links"],
     "too large": ["file too large to check", "files too large to check"],
     "not a file": ["entry that isn't a file", "entries that aren't files"],

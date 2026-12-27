@@ -1,3 +1,4 @@
+import { hiddenFolder } from "./archive/noise.ts";
 import type { LinkTarget } from "./build.ts";
 import { textOf } from "./ir.ts";
 import { dirname, extension, namesFile } from "./paths.ts";
@@ -58,7 +59,10 @@ class Meanings {
   pick(folder: string): Looked {
     if (this.ready === null) {
       const kind = KINDS.find((k) => this.entries.some((e) => e.kind === k));
-      const alike = this.entries.filter((e) => e.kind === kind);
+      const all = this.entries.filter((e) => e.kind === kind);
+      // A picture people can see comes before one in a hidden folder, such as a deleted copy of it.
+      const seen = all.filter((e) => hiddenFolder(e.path, false) === null);
+      const alike = seen.length > 0 ? seen : all;
       const byFolder = new Map<string, Entry | null>();
       for (const e of alike) byFolder.set(dirname(e.path), byFolder.has(dirname(e.path)) ? null : e);
       const several = alike.map((e) => e.path).sort().slice(0, MAX_LISTED);

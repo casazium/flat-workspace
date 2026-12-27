@@ -76,6 +76,7 @@ export function progressLine(progress: Progress | null): string {
 
 const WHY: Record<Ignored["why"], [string, string]> = {
   "system file": ["system file", "system files"],
+  "hidden folder": ["hidden folder", "hidden folders"],
   link: ["link", "links"],
   "too large": ["file too large to read", "files too large to read"],
   "not a file": ["entry that isn't a file", "entries that aren't files"],

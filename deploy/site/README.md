@@ -1,6 +1,6 @@
 # The public site
 
-`decklepad.com`: the home page, pricing, the import check, security, help, the terms and the privacy notice ([decision 0150](../../docs/decisions/0150-the-public-site.md)). It is one small container of static files. It holds none of the app, no secret and nobody's data, so it can share a server with staging or production.
+`decklepad.com`: the home page, pricing, the import check, security, help, moving from Obsidian, the terms and the privacy notice ([decision 0150](../../docs/decisions/0150-the-public-site.md)). It is one small container of static files. It holds none of the app, no secret and nobody's data, so it can share a server with staging or production.
 
 Here `example.com` stands for the site's address.
 

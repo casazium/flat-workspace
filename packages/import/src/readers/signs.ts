@@ -18,11 +18,13 @@ export type SignNode = {
   cut?: boolean | undefined;
   /** A later piece of a text that was one: the report counts the text once. */
   piece?: boolean | undefined;
+  /** For a text with no place in the source: how many runs of covered math come before it (math.ts). */
+  run?: number | undefined;
   sign?: Sign | undefined;
 };
 
 export type Sign = { kind: "link" | "highlight" | "hidden"; start: number; end: number; used: boolean; embed: boolean; raw: string };
-type Range = { start: number; end: number };
+export type Range = { start: number; end: number };
 
 const LINK = /!?\[\[([^[\]\r\n]{1,1000})\]\]/g;
 /** Scripts written without spaces between words, where a sign can touch a letter. */
@@ -31,14 +33,14 @@ const isWord = (c: string) => c !== "" && /[\p{L}\p{N}_]/u.test(c) && !UNSPACED.
 const isSpace = (c: string) => c === "" || /\s/.test(c);
 
 /** Whether the character at `at` is escaped: an odd number of backslashes right before it. */
-function escaped(text: string, at: number): boolean {
+export function escaped(text: string, at: number): boolean {
   let n = 0;
   while (at - n > 0 && text.charCodeAt(at - n - 1) === 92) n++;
   return n % 2 === 1;
 }
 
 /** Places where exactly two of `sign` stand together. */
-function pairs(text: string, sign: string): number[] {
+export function pairs(text: string, sign: string): number[] {
   const out: number[] = [];
   for (let i = text.indexOf(sign + sign); i !== -1; i = text.indexOf(sign + sign, i)) {
     let end = i;
@@ -50,7 +52,7 @@ function pairs(text: string, sign: string): number[] {
 }
 
 /** Offsets of blank lines, which no sign reaches across. */
-function blankLines(text: string): number[] {
+export function blankLines(text: string): number[] {
   const out: number[] = [];
   for (const m of text.matchAll(/\n[ \t>]*(?=\r?\n)/g)) out.push(m.index);
   return out;
@@ -58,13 +60,13 @@ function blankLines(text: string): number[] {
 
 /** A line's signs for quotes, lists, to-dos and headings: what can stand before its words. */
 const PREFIX = /^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*(?:\[[ xX]\][ \t]+|#{1,6}[ \t]+)?$/;
-function startsLine(text: string, at: number): boolean {
+export function startsLine(text: string, at: number): boolean {
   // A look back of a fixed length, so one long line full of signs stays quick.
   const before = text.slice(Math.max(0, at - 200), at);
   const line = before.lastIndexOf("\n");
   return (line !== -1 || at <= 200) && PREFIX.test(before.slice(line + 1));
 }
-const endsLine = (text: string, at: number): boolean => /^[ \t]*(?:\r?\n|$)/.test(text.slice(at, at + 200));
+export const endsLine = (text: string, at: number): boolean => /^[ \t]*(?:\r?\n|$)/.test(text.slice(at, at + 200));
 
 /**
  * What tells a hidden note's `%%` from a percentage (`50%%`), a format (`%%s`) or a batch file's variable (`%%i`).
@@ -194,7 +196,7 @@ const offsets = (node: SignNode): Range | null => {
 const CODE = new Set(["code", "inlineCode", "yaml", "definition", "image", "imageReference"]);
 const VERBATIM = /<(pre|code|kbd|samp|textarea|script|style)\b/i;
 /** Where no sign is one: code, web addresses, and what a link points to. Sorted, and none overlaps another. */
-function skipRanges(root: SignNode, source: string): Range[] {
+export function skipRanges(root: SignNode, source: string): Range[] {
   const found: Range[] = [];
   const stack: SignNode[] = [root];
   while (stack.length > 0) {
@@ -220,8 +222,13 @@ function skipRanges(root: SignNode, source: string): Range[] {
     if (node.children) for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]!);
   }
   for (const m of source.matchAll(/(?:https?:\/\/|www\.)[^\s<>]+/gi)) found.push({ start: m.index, end: m.index + m[0].length });
+  return merged(found);
+}
+
+/** Ranges sorted, with those that overlap made one, as `inside` needs them. */
+export function merged(ranges: Range[]): Range[] {
   const out: Range[] = [];
-  for (const range of found.sort((a, b) => a.start - b.start || b.end - a.end)) {
+  for (const range of ranges.sort((a, b) => a.start - b.start || b.end - a.end)) {
     const last = out.at(-1);
     if (last !== undefined && range.start < last.end) last.end = Math.max(last.end, range.end);
     else if (range.end > range.start) out.push({ ...range });
@@ -230,7 +237,7 @@ function skipRanges(root: SignNode, source: string): Range[] {
 }
 
 /** Whether an offset is in one of the sorted ranges. */
-function inside(ranges: readonly Range[], at: number): boolean {
+export function inside(ranges: readonly Range[], at: number): boolean {
   let low = 0;
   let high = ranges.length;
   while (low < high) {
@@ -242,7 +249,7 @@ function inside(ranges: readonly Range[], at: number): boolean {
 }
 
 /** How deep in quotes a line is. */
-const quoted = (line: string): number => /^[ \t>]*/.exec(line)![0].replace(/[^>]/g, "").length;
+export const quoted = (line: string): number => /^[ \t>]*/.exec(line)![0].replace(/[^>]/g, "").length;
 
 /**
  * Notes that start on a line holding only `%%`, and end with the next such line or a line's last words (`… %%`). They
@@ -319,6 +326,7 @@ export function withoutHiddenBlocks(text: string, root: SignNode): { text: strin
 export class Signs {
   private readonly source: string;
   private readonly decode: Decode;
+  private readonly math: readonly Range[];
   /** Where no sign is one. */
   private readonly skipped: Range[];
   /** Every sign, by where it starts. */
@@ -327,8 +335,10 @@ export class Signs {
   private readonly left: Range[] = [];
   private lineStarts: number[] | null = null;
 
-  constructor(source: string, root: SignNode, decode: Decode) {
+  /** `math`: where math that was covered is (math.ts), which only the report needs. */
+  constructor(source: string, root: SignNode, decode: Decode, math: readonly Range[] = []) {
     this.source = source;
+    this.math = math;
     this.decode = decode;
     this.skipped = skipRanges(root, source);
     const skip = (at: number) => inside(this.skipped, at);
@@ -486,7 +496,8 @@ export class Signs {
       if (sign.kind === "highlight") report.add("mark", "approximate", { reason: because("highlight-kept"), line });
     }
     for (const at of this.doubtfulNotes(pairs(source, "%").filter(kept))) report.add("hidden-note", "approximate", { reason: because("hidden-note-kept"), line: this.lineOf(at) });
-    const math = pairs(source, "$").filter(kept);
+    for (const { start } of this.math) if (kept(start)) report.add("math", "approximate", { reason: because("math-kept"), line: this.lineOf(start) });
+    const math = pairs(source, "$").filter((at) => kept(at) && !inside(this.math, at));
     for (let i = 0; i + 1 < math.length; i++) {
       const at = math[i]!;
       if (!startsLine(source, at) && (isSpace(source.charAt(at + 2)) || isWord(source.charAt(at - 1)))) continue;

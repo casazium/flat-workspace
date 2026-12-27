@@ -1132,8 +1132,9 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
 
   // The workspace opens on a page, not on nothing (decision 0124): what was open last on this device, or the first page.
   // On a phone it opens on the page list. Once each time the reader arrives with no page, and never over a picker.
+  // As it's drawn, not after: a click on something else in between would be answered, then undone by this.
   const landed = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (path !== "/") {
       landed.current = false;
       return;
