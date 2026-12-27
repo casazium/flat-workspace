@@ -63,6 +63,30 @@ const addThread = (rows: FakeRows, id = "t_1", { pageId = "p_a", resolved = null
     rows.put("comment_thread", { id, page_id: pageId, workspace_id: "w_1", block_id: "b_2", anchor_start: null, anchor_end: null, quote: "Second", resolved_at: resolved, created_by: "u_1", created_at: "2026-12-12T10:00:00Z" });
     rows.put("comment", { id: `c_${id}`, thread_id: id, page_id: pageId, workspace_id: "w_1", author_id: "u_1", body: JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Why?" }] }] }), created_at: "2026-12-12T10:00:00Z" });
   });
+/** When a page went to the trash: by this device's clock, and by the server's, which is the one kept. */
+const HERE = "2026-12-01T00:00:00.000Z";
+const SERVER = "2026-12-01T00:00:00.480Z";
+const EARLIER = "2026-11-01T00:00:00.000Z";
+/** "Old" with "Inner" inside it, gone at the times given. */
+const insidePages = (old: string | null, inner: string | null) => [...PAGES(), page({ id: "p_old", title: "Old", sortKey: "a3", trashedAt: old }), page({ id: "p_in", title: "Inner", parentId: "p_old", trashedAt: inner })];
+const inOld = (rows: FakeRows, id: string, title: string, parent: string | null, trashed_at: string | null) =>
+  rows.put("page", { id, workspace_id: "w_1", scope: "workspace", title, icon: null, parent_id: parent, sort_key: "a3", trashed_at, created_by: "u_1" });
+/** What the server sends once it has the trash: the page and what is inside it, at its own time. */
+const trashedByServer = (rows: FakeRows) => rows.batch(() => (inOld(rows, "p_old", "Old", null, SERVER), inOld(rows, "p_in", "Inner", "p_old", SERVER)));
+/** The server has the restore, and what comes back with it isn't on the device yet. A page of its own shows the rows were read again. */
+const serverHas = async (rows: FakeRows) => {
+  act(() => rows.batch(() => (rows.queue.splice(0), rows.put("page", { id: "p_c", workspace_id: "w_1", scope: "workspace", title: "Gamma", icon: null, parent_id: null, sort_key: "a9", trashed_at: null, created_by: "u_2" }))));
+  await screen.findByRole("link", { name: "Gamma" });
+};
+/** Every page the trash lists from now on, however briefly. */
+const seenLines = () => {
+  const seen = new Set<string>();
+  const look = () => document.querySelectorAll(".trash li strong").forEach((el) => seen.add(el.textContent!));
+  look();
+  const watch = new MutationObserver(look);
+  watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+  return () => (look(), watch.disconnect(), [...seen]);
+};
 const titled = (name: string) => waitFor(() => expect((screen.getByLabelText("Page title") as HTMLInputElement).value).toBe(name));
 const beside = () => document.getElementById("page-sheet")!;
 const button = () => screen.getByRole("button", { name: /^Comments/ });
@@ -146,6 +170,37 @@ describe("positive", () => {
     await screen.findByRole("link", { name: "Gamma" });
     expect(screen.getByText("The trash is empty.")).toBeTruthy();
   });
+
+  it("lists nothing inside a page put back just as the server's time for it arrives, and gives the heading the keyboard", async () => {
+    const { rows } = setup({ path: TRASH_PATH, pages: insidePages(HERE, null) });
+    const restore = await screen.findByRole("button", { name: "Restore Old" });
+    const lines = seenLines();
+    restore.focus();
+    // The server's time is on the device, and the screen hasn't been drawn with it.
+    await act(async () => {
+      trashedByServer(rows.latest());
+      fireEvent.click(restore);
+    });
+    await screen.findByText("The trash is empty.");
+    await serverHas(rows.latest());
+    expect(lines()).toEqual(["Old"]);
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Trash" }));
+  });
+
+  it("lists nothing inside a page brought back with Undo, when the trash is opened next", async () => {
+    const { rows, go } = setup({ path: "/p/p_old", pages: insidePages(null, null) });
+    await titled("Old");
+    await pick("Move to trash");
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    act(() => rows.latest().batch(() => (rows.latest().queue.splice(0), trashedByServer(rows.latest()))));
+    await act(async () => void fireEvent.click(undo));
+    go(TRASH_PATH);
+    await screen.findByText("The trash is empty.");
+    const lines = seenLines();
+    await serverHas(rows.latest());
+    expect(lines()).toEqual([]);
+    expect(screen.getByText("The trash is empty.")).toBeTruthy();
+  });
 });
 
 describe("negative", () => {
@@ -187,6 +242,45 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("lists what had gone before the page it's in, once that page is back", async () => {
+    const { rows } = setup({ path: TRASH_PATH, pages: insidePages(SERVER, EARLIER) });
+    fireEvent.click(await screen.findByRole("button", { name: "Restore Old" }));
+    await waitFor(() => expect(rows.latest().queue).toHaveLength(1));
+    await serverHas(rows.latest());
+    expect(within(await screen.findByRole("list", { name: "Pages in the trash" })).getAllByRole("listitem").map((li) => li.querySelector("strong")!.textContent)).toEqual(["Inner"]);
+  });
+
+  it("still leaves out what's inside a page put back, trashed again and brought back before the first restore has come back", async () => {
+    const { rows, go } = setup({ path: TRASH_PATH, pages: insidePages(SERVER, SERVER) });
+    fireEvent.click(await screen.findByRole("button", { name: "Restore Old" }));
+    await screen.findByText("The trash is empty.");
+    go("/p/p_old");
+    await titled("Old");
+    await pick("Move to trash");
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    await act(async () => void fireEvent.click(undo));
+    await waitFor(() => expect(rows.latest().queue).toHaveLength(3));
+    go(TRASH_PATH);
+    await screen.findByText("The trash is empty.");
+    const lines = seenLines();
+    await serverHas(rows.latest());
+    expect(lines()).toEqual([]);
+  });
+
+  it("still knows when a page went if it's put back twice", async () => {
+    const { rows, go } = setup({ path: "/p/p_old", pages: insidePages(null, null) });
+    await titled("Old");
+    await pick("Move to trash");
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    act(() => rows.latest().batch(() => (rows.latest().queue.splice(0), trashedByServer(rows.latest()))));
+    await act(async () => (fireEvent.click(undo), fireEvent.click(undo)));
+    go(TRASH_PATH);
+    await screen.findByText("The trash is empty.");
+    const lines = seenLines();
+    await serverHas(rows.latest());
+    expect(lines()).toEqual([]);
+  });
+
   it("doesn't move the text when the first comment arrives while the page is being read: the button counts it", async () => {
     const { rows } = setup();
     await titled("Alpha");
