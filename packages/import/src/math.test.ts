@@ -74,6 +74,9 @@ describe("negative", () => {
     ["The $$ *place* and the $$ one", "The $$ <italic:place> and the $$ one"],
     ["$alone *x* y", "$alone <italic:x> y"],
     ["[$x](https://e.com) *a* b$", "<link:$x> <italic:a> b$"],
+    ["[$x](u) *a* b$", "$x (u) <italic:a> b$"],
+    ["$x [[Plan]] y$ *a*", "$x @Plan y$ <italic:a>"],
+    ["Cost ($) *a* ($)", "Cost ($) <italic:a> ($)"],
     ["$5<b>$6</b> *x*", "$5<bold:$6> <italic:x>"],
     ["$*a* j@k.co$ or $x *a* www.e.com$", "$<italic:a> <link:j@k.co>$ or $x <italic:a> <link:www.e.com$>"],
     ["$x *a* $ y", "$x <italic:a> $ y"],
@@ -105,6 +108,10 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("reads a tag that starts between two signs", async () => {
+    expect(await read("$x <b>y$ *z*</b>")).toMatchObject({ text: expect.stringMatching(/^\$x <bold:y\$ ?>/), math: 0 });
+  });
+
   it("shows no hidden note between two signs", async () => {
     expect((await read("Price ($) %%secret%% ($)")).text).toBe("Price ($)  ($)");
     expect((await read("$a %%secret%% b$")).text).toBe("$a  b$");

@@ -178,8 +178,7 @@ async function list(source: ByteSource, directory: Uint8Array, entries: number, 
     const path = decodeName(raw, extras);
     if (path.endsWith("/")) continue;
     if (!isNoisePath(path)) {
-      const parts = partsOf(path);
-      tops.add(parts.length > 1 ? parts[0]! : "");
+      tops.add(partsOf(path)[0] ?? "");
       // Before the count: a hidden folder of thousands of files doesn't use up what an import may hold.
       if (hidden.leaves(path, chosen)) continue;
     }
