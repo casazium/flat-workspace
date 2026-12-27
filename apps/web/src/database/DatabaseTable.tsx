@@ -127,13 +127,14 @@ export function DatabaseTable(props: DatabaseTableProps) {
     const at = cell === null ? null : placeOf(cell);
     setSelected(at === null ? null : { ...at, cell: cell! });
   };
-  // What was open has gone: its row was deleted, or its property hidden.
+  // What was open has gone: its row was deleted, or its property hidden. Closed as that is drawn, not after: a cell
+  // pressed in between would close again (decision 0165).
   const lost = opened !== null && editing === null;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (lost) setOpened(null);
   }, [lost]);
   const pickedGone = picking !== null && (!rows.some((r) => r.id === picking.rowId) || !live.some((p) => p.id === picking.propertyId));
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (pickedGone) setPicking(null);
   }, [pickedGone]);
   // Heard at the window, before a list hears it on the document and closes: that would let the rows go too soon.
