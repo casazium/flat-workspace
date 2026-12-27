@@ -30,7 +30,7 @@ Not chosen: running `ANALYZE` after imports, since other things add many rows to
 
 ## Consequences
 
-- The test switches Postgres's counting off after a small workspace and before a large one, so it meets the bad case each time rather than now and then.
+- The test switches Postgres's counting off after a small workspace and before a large one, so it meets the bad case each time rather than now and then. Its limit is 10 seconds: the old queries give up or take over 20 on a fast computer, and the new ones took up to 4.4 on a busy CI machine. It was 2.5 at first, which failed there once for the load alone.
 - A new query over a workspace's readable pages should read from that list, not join it with `app.page`. The comment on `READABLE` says so.
 - **Not covered:** a guest with thousands of pages shared with them one by one, soon after those shares are made. Finding what they may read is itself slow then (over 7 s for 20,000 shares), in the SQL all of this shares. A guest of one database of 20,000 rows is fine.
 - A search's 2 seconds are for each statement, so a slow one can take up to 4.

@@ -14,8 +14,11 @@ import { search } from "./search/route.ts";
  * plan that compares each with each looks cheap to it. Here it never counts again.
  */
 const ROWS = 20_000;
-/** The slow ones took 5 seconds or more with such a plan, or gave up, and take well under one without. */
-const QUICK_MS = 2_500;
+/**
+ * With such a plan they give up, or take 20 to 47 seconds on a fast computer; without one, 0.4 at most there, and up to
+ * 4.4 on a busy CI machine. So the limit stands between the two: nearer the quick ones, it fails for the machine's load.
+ */
+const QUICK_MS = 10_000;
 let db: TestDatabase;
 let pool: pg.Pool;
 let dir: string;
