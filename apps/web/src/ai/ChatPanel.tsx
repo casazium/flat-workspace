@@ -1,6 +1,7 @@
 import { MAX_EARLIER, shortInput, type EarlierProposal } from "@workspace/ai/earlier";
 import { MAX_MESSAGE } from "@workspace/ai/prompts";
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { knownFigures, learnFigures, restyled } from "./figures.ts";
 import { useOnline } from "../workspace/online.ts";
 import { answerText } from "./answer.tsx";
 import { NewTable, wrongCount } from "./NewTable.tsx";
@@ -261,6 +262,8 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
   const [allowing, setAllowing] = useState(false);
   const [allowProblem, setAllowProblem] = useState<string | null>(null);
   const controller = useRef<AbortController | null>(null);
+  /** The figures this chat was given: a later answer may repeat one. */
+  const figures = useRef(knownFigures());
   const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   /** Whether the log follows the answer: it does until the person scrolls up to read, and again once back at the end. */
@@ -334,12 +337,16 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
           if (between && text_.trim() !== "" && !/\s$/.test(text_)) text_ += "\n\n";
           between = false;
           text_ += line.text;
-          update((a) => ({ ...a, text: text_, step: null }));
+          const text = restyled(text_, figures.current);
+          update((a) => ({ ...a, text, step: null }));
         } else if (line.type === "restart") {
           // The round's words start again, a paragraph of their own as before.
           text_ = text_.slice(0, round);
           between = true;
-          update((a) => ({ ...a, text: text_ }));
+          const text = restyled(text_, figures.current);
+          update((a) => ({ ...a, text }));
+        } else if (line.type === "figures") {
+          learnFigures(figures.current, line.written);
         } else if (line.type === "step") {
           update((a) => ({ ...a, step: STEP[line.tool] ?? "Preparing a change" }));
         } else if (line.type === "cite") {
@@ -403,6 +410,7 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
   const applying = entries.some((e) => e.role === "assistant" && e.proposals.some((p) => p.state === "applying"));
   const fresh = () => {
     setEntries([]);
+    figures.current = knownFigures();
     setChatId(newId("chat"));
     input.current?.focus();
   };

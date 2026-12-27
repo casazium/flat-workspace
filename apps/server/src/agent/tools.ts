@@ -5,6 +5,7 @@ import { parseDoc } from "@workspace/editor";
 import { writeMarkdown, type Loss } from "@workspace/export";
 import { readAgentMarkdown, type AgentLookup, type ProseMirrorJson, type ReportItem } from "@workspace/import";
 import type { Property, View } from "@workspace/schema";
+import type { NumberStyle } from "@workspace/schema/numbers";
 import { DIGITS, keyAfter, MAX_KEY_LENGTH } from "@workspace/schema/order";
 import { storedBody } from "@workspace/sync/body";
 import type { AgentNote } from "@workspace/tokens";
@@ -459,12 +460,16 @@ export type Figures = {
   latest?: string | null;
   checked?: number;
   unchecked?: number;
+  /** The figures above, and a group's own value, as the person's tables write them; those that are numbers only. */
+  written?: Record<string, string>;
 };
 type NamedProperty = { id: string; name: string; type: string; format?: string };
 export type Summary = {
   database: { id: string; title: string };
   /** What the figures are of, as a model must not take them for some of the rows. */
   covers: string;
+  /** What `written` is for, when there is one. */
+  writing?: string;
   property?: NamedProperty;
   note?: string;
   all: Figures;
@@ -474,6 +479,8 @@ export type Summary = {
   moreGroups?: number;
 };
 
+/** The plain number is there for a tool's input: "5.628" can be five thousand or five and a half. */
+const WRITING = "Each `written` has the same figures as this person's tables write them. In your answer, copy them from there exactly, every comma, point and space. In a tool's input, use the plain numbers instead.";
 /** Of a value the table shows in grey: one a change of type, or of a select's options, couldn't keep. */
 const SET_ASIDE = "still show an old one in grey, from before the property's type or options were changed, which isn't counted.";
 
@@ -520,8 +527,9 @@ const INSTANT_LENGTH = "2026-01-01 00:00:00.000000".length;
  * What a database's rows come to: how many there are, and a property's sum, average, lowest and highest (or a date's
  * first and last, or how many boxes are ticked), over every row the person may read; and the same for each group of
  * rows with one value of another property (decision 0163). A model that is given rows to add up gets it wrong.
+ * With a `style`, each number is also written out in it: a model that writes one itself picks a style of its own (0169).
  */
-export async function summarizeRows({ pool }: ToolDeps, caller: Caller, input: { databaseId?: unknown; property?: unknown; groupBy?: unknown }): Promise<Summary> {
+export async function summarizeRows({ pool }: ToolDeps, caller: Caller, input: { databaseId?: unknown; property?: unknown; groupBy?: unknown }, style: NumberStyle | null = null): Promise<Summary> {
   const database = await databaseOf(pool, caller, input.databaseId, "view");
   const properties = await propertiesOf(pool, database.id);
   const of = input.property === undefined ? null : propertyNamed(properties, input.property);
@@ -559,6 +567,15 @@ export async function summarizeRows({ pool }: ToolDeps, caller: Caller, input: {
     [caller.workspaceId, caller.userId, database.id, of?.id ?? null, by?.id ?? null, by?.property.type === "checkbox", by !== null, of?.property.type === "date", by?.property.type === "date"],
   );
   const type = of?.property.type;
+  const formatOf = (p: { property: Property } | null) => (p?.property.type === "number" ? p.property.format : undefined);
+  /** `value`: what the group's rows share, when that is a number. */
+  const withWritten = (figures: Figures, value?: number): Figures => {
+    if (style === null) return figures;
+    const out: Record<string, string> = value === undefined ? {} : { value: style.cell(value, formatOf(by)) };
+    for (const name of ["rows", "filled", "empty", "checked", "unchecked"] as const) if (figures[name] !== undefined) out[name] = style.cell(figures[name]);
+    for (const name of ["sum", "average", "lowest", "highest"] as const) if (figures[name] != null) out[name] = style[name === "average" ? "average" : "cell"](figures[name], formatOf(of));
+    return { ...figures, written: out };
+  };
   const figuresOf = (f: Figured): Figures => ({
     rows: f.rows,
     ...(type === undefined ? {} : type === "checkbox" ? { checked: f.checked, unchecked: f.rows - f.checked } : { filled: f.filled, empty: f.rows - f.filled }),
@@ -581,10 +598,11 @@ export async function summarizeRows({ pool }: ToolDeps, caller: Caller, input: {
   return {
     database: { id: database.id, title: database.title },
     covers: "Every row of the database that this person may read, whatever filter they have on. Give these figures as they are.",
+    ...(style === null ? {} : { writing: WRITING }),
     ...(of === null ? {} : { property: describe(of) }),
     ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
-    all: figuresOf(all),
-    ...(by === null ? {} : { groupedBy: describe(by), groups: groups.map((g) => ({ value: valueOf(g), ...figuresOf(g) })) }),
+    all: withWritten(figuresOf(all)),
+    ...(by === null ? {} : { groupedBy: describe(by), groups: groups.map((g) => ({ value: valueOf(g), ...withWritten(figuresOf(g), typeof g.value === "number" ? g.value : undefined) })) }),
     ...(groups.length > 0 && groups[0]!.groups > groups.length ? { moreGroups: groups[0]!.groups - groups.length } : {}),
   };
 }

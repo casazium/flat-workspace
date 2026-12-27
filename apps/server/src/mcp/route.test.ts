@@ -458,7 +458,10 @@ describe("edge cases", () => {
     expect(data(await call(client, "update_row", { rowId, title: "Uno" }))).toEqual({ rowId });
     expect(data<{ database: { id: string; title: string } }>(await call(client, "get_database", { databaseId: dbId })).database).toEqual({ id: dbId, title: "Tasks" });
     expect(data<{ rows: Array<{ id: string; title: string }>; next: string | null }>(await call(client, "get_rows", { databaseId: dbId }))).toMatchObject({ rows: [{ id: rowId, title: "Uno" }], next: null });
-    expect(data(await call(client, "summarize_rows", { databaseId: dbId }))).toMatchObject({ database: { id: dbId, title: "Tasks" }, all: { rows: 1 } });
+    // Plain numbers alone: a connected app's own style isn't known (decision 0169).
+    const summary = data<{ all: object; writing?: string }>(await call(client, "summarize_rows", { databaseId: dbId }));
+    expect(summary).toMatchObject({ database: { id: dbId, title: "Tasks" }, all: { rows: 1 } });
+    expect([summary.all, summary.writing]).toEqual([{ rows: 1 }, undefined]);
     expect((await call(client, "summarize_rows", { databaseId: dbId, property: "Nothing" })).isError).toBe(true);
     expect(data<{ results: unknown[] }>(await call(client, "search", { query: "Uno" }))).toHaveProperty("results");
     expect((await pool.query("SELECT title FROM app.page WHERE id = $1", [rowId])).rows[0].title).toBe("Uno");

@@ -1,5 +1,9 @@
+import type { Property } from "@workspace/schema";
+import { styleNamed } from "@workspace/schema/numbers";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { ApiError, SERVER_AWAY, createApi, gatedFetch, SIGN_OUT_PENDING_CODE, SIGN_OUT_PENDING_KEY, NEWER_SESSION_MARGIN_MS, unreachable, WORKSPACE_HEADER, type ChatLine, type InlineLine } from "./api.ts";
+import { cellText } from "../database/cells.ts";
+import { newProperty } from "../rows/databases.ts";
+import { ApiError, SERVER_AWAY, createApi, gatedFetch, NUMBERS_HEADER, SIGN_OUT_PENDING_CODE, SIGN_OUT_PENDING_KEY, NEWER_SESSION_MARGIN_MS, unreachable, WORKSPACE_HEADER, type ChatLine, type InlineLine } from "./api.ts";
 
 type Seen = { url: string; init: RequestInit };
 function server(status: number, body: unknown, seen: Seen[] = []) {
@@ -472,6 +476,9 @@ describe("positive, chat (M6 PR 2c)", () => {
     expect(headers(seen[0]!)[WORKSPACE_HEADER]).toBe("w_1");
     // What this app can show, which the server offers a model by (decision 0158).
     expect(headers(seen[0]!)["x-chat-shows"]).toBe("database");
+    // How this browser writes numbers: the server, told so, writes one as a cell here does (decision 0169).
+    const cost = { ...newProperty("p_cost", "Cost", "number"), format: "plain" } as Property;
+    expect(styleNamed(headers(seen[0]!)[NUMBERS_HEADER])!.cell(5_628_000.5)).toBe(cellText(cost, 5_628_000.5, []));
   });
 
   it("applies a proposal and returns what it made", async () => {

@@ -1,5 +1,6 @@
 import { may, type Role } from "@workspace/access";
 import { AiError, bytesOf, CHAT_SYSTEM_PROMPT, OLDER_CHAT_SYSTEM_PROMPT, chatTurn, costOf, EARLIER_STATES, EARLIER_TOOLS, earlierCall, managedCharge, MAX_EARLIER, MAX_MESSAGE, PromptError, worstCase, type AssistantTurn, type ModelUsage, type EarlierProposal, type NamedPage, type ToolCall, type ToolResult, type ToolSpec, type Turn, GARBLED_CALL_TURN, WRITTEN_CALL_TURN } from "@workspace/ai";
+import { styleNamed, type NumberStyle } from "@workspace/schema/numbers";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type pg from "pg";
@@ -126,6 +127,8 @@ export type ChatEvent =
   | { type: "proposal"; proposal: Proposal; replaces?: string }
   /** A Private page was asked for, and the person hasn't allowed this AI to use Private: the tab offers to. */
   | { type: "private" }
+  /** The figures the model was just given, as the person's tables write them: only for a tab that said how (0169). */
+  | { type: "figures"; written: string[] }
   | { type: "done"; stop: string }
   | { type: "error"; code: string; message: string; retryAfterS?: number };
 
@@ -193,6 +196,8 @@ const NOT_PRIVATE = /^\W*(?:(?:none|null|0|n\/a|undefined|optional|false|no|publ
 const MAKES: ReadonlySet<string> = new Set(["create_page", "create_database"]);
 /** What a tab says it can show, in a header on its request: the kinds of card added since chat began. */
 export const SHOWS_HEADER = "x-chat-shows";
+/** How the person's browser writes numbers, as a locale: a tab opened before this doesn't say (decision 0169). */
+export const NUMBERS_HEADER = "x-number-locale";
 const showsDatabases = (header: unknown): boolean => typeof header === "string" && header.split(",").some((it) => it.trim() === "database");
 
 /** Whether two readings of a workspace's settings send requests to the same place, with the same key and model. */
@@ -393,13 +398,13 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
       }
       const provider = providerOf(providerDeps, caller.workspaceId, settings);
       if (provider === null) throw new AiRefusal(403, "key-broken", "the workspace's AI key can't be read on this server: an admin must save it again");
-      await answer(request, reply, { caller, settings, provider, turns, said: body.messages.at(-1)!.text, databases: showsDatabases(request.headers[SHOWS_HEADER]) });
+      await answer(request, reply, { caller, settings, provider, turns, said: body.messages.at(-1)!.text, databases: showsDatabases(request.headers[SHOWS_HEADER]), numbers: styleNamed(request.headers[NUMBERS_HEADER]) });
     },
   );
 
-  type Answering = { caller: Caller; settings: AiSettings; provider: NonNullable<ReturnType<typeof providerOf>>; turns: Turn[]; /** The person's message, as they wrote it. */ said: string; /** Whether their tab can show a new database's card. */ databases: boolean };
+  type Answering = { caller: Caller; settings: AiSettings; provider: NonNullable<ReturnType<typeof providerOf>>; turns: Turn[]; /** The person's message, as they wrote it. */ said: string; /** Whether their tab can show a new database's card. */ databases: boolean; /** How their tables write numbers. */ numbers: NumberStyle | null };
 
-  async function answer(request: FastifyRequest, reply: FastifyReply, { caller, settings, provider, turns, said, databases }: Answering): Promise<void> {
+  async function answer(request: FastifyRequest, reply: FastifyReply, { caller, settings, provider, turns, said, databases, numbers }: Answering): Promise<void> {
     const system = databases ? CHAT_SYSTEM_PROMPT : OLDER_CHAT_SYSTEM_PROMPT;
     const stopped = (code: string, why: string, advice = "ask again, perhaps for less at once"): ChatEvent => ({ type: "error", code, message: proposed ? `${why}. ${STOPPED_AFTER}` : `${why}: ${advice}` });
     const tooSlow = () => stopped("time", "the answer took longer than three minutes", /\b(?:tables?|databases?|rows?|columns?)\b/i.test(said) ? "ask again, perhaps for fewer rows or columns" : undefined);
@@ -561,7 +566,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
             results.push({ callId: call.id, content: `This answer has used its ${MAX_CALLS} tool calls: answer now with what you have.`, error: true });
             continue;
           }
-          results.push(await run(actor, call, offered, line, cited, renames, keep, asked));
+          results.push(await run(actor, call, offered, line, cited, renames, keep, asked, numbers));
         }
         if (calls > MAX_CALLS) {
           // Told once to answer with what it has; asking again after that ends the answer here.
@@ -579,7 +584,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
   }
 
   /** One call: a reader runs, a writer is checked and proposed. A refusal goes back to the model to work with. */
-  async function run(caller: Caller, call: ToolCall, offered: readonly ToolSpec[], line: (event: ChatEvent) => void, cited: Set<string>, renames: Renames, keep: KeepPrivate, asked: Asked): Promise<ToolResult> {
+  async function run(caller: Caller, call: ToolCall, offered: readonly ToolSpec[], line: (event: ChatEvent) => void, cited: Set<string>, renames: Renames, keep: KeepPrivate, asked: Asked, numbers: NumberStyle | null): Promise<ToolResult> {
     const input = inputOf(call);
     const cite = (pageId: string, title: string) => {
       if (cited.has(pageId)) return;
@@ -614,7 +619,8 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           break;
         }
         case "summarize_rows": {
-          const read = await summarizeRows(tools, caller, { databaseId: input["databaseId"], property: input["property"], groupBy: input["groupBy"] });
+          const read = await summarizeRows(tools, caller, { databaseId: input["databaseId"], property: input["property"], groupBy: input["groupBy"] }, numbers);
+          if (numbers !== null) line({ type: "figures", written: [...new Set([read.all, ...(read.groups ?? [])].flatMap((f) => Object.values(f.written ?? {})))] });
           cite(read.database.id, read.database.title);
           value = read;
           break;

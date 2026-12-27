@@ -16,7 +16,7 @@ import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { memoryTransport } from "../mail.ts";
 import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
-import { fit, historyOf, MAX_CALLS, MAX_RESULT, PRIVATE_OFF, PRIVATE_ONLY, RENAME_AGAIN, RENAME_PROPOSED, RENAME_SETTLED, resultText, STOPPED_AFTER, WRITTEN_AFTER, WRITTEN_AGAIN, NO_TEXT_YET, GARBLED_AFTER, GARBLED_AGAIN, ONE_LINE, SHORT_LINE } from "./chat.ts";
+import { fit, historyOf, MAX_CALLS, MAX_RESULT, NUMBERS_HEADER, PRIVATE_OFF, PRIVATE_ONLY, RENAME_AGAIN, RENAME_PROPOSED, RENAME_SETTLED, resultText, STOPPED_AFTER, WRITTEN_AFTER, WRITTEN_AGAIN, NO_TEXT_YET, GARBLED_AFTER, GARBLED_AGAIN, ONE_LINE, SHORT_LINE } from "./chat.ts";
 
 /**
  * Chat (M6 PR 2c, decision 0082) against Postgres and a real page service, with a scripted model: the model reads the
@@ -67,7 +67,7 @@ let app: FastifyInstance;
 let tools: ToolDeps;
 let bodies: ReturnType<typeof syncBodies>;
 
-type Person = { id: string; cookie: () => string; call: (method: "GET" | "POST" | "PUT" | "DELETE", url: string, body?: unknown) => Promise<LightMyRequestResponse> };
+type Person = { id: string; cookie: () => string; call: (method: "GET" | "POST" | "PUT" | "DELETE", url: string, body?: unknown, headers?: Record<string, string>) => Promise<LightMyRequestResponse> };
 let count = 0;
 async function signedIn(role: "owner" | "admin" | "member" | "guest"): Promise<Person> {
   const n = ++count;
@@ -87,7 +87,7 @@ async function signedIn(role: "owner" | "admin" | "member" | "guest"): Promise<P
   await raw("POST", "/api/auth/sign-in/email-otp", { email, otp: code });
   expect((await raw("POST", "/api/invites/redeem", { terms: TERMS_VERSION, name: `Person ${n}` })).statusCode).toBe(200);
   const id = (await pool.query<{ id: string }>(`SELECT id FROM auth."user" WHERE email = $1`, [email])).rows[0]!.id;
-  return { id, cookie: () => [...jar].map(([k, v]) => `${k}=${v}`).join("; "), call: (method, url, body) => raw(method, url, body, { "x-workspace-id": WS }) };
+  return { id, cookie: () => [...jar].map(([k, v]) => `${k}=${v}`).join("; "), call: (method, url, body, headers) => raw(method, url, body, { "x-workspace-id": WS, ...headers }) };
 }
 
 let owner: Person;
@@ -312,6 +312,23 @@ describe("positive: reading", () => {
     expect(JSON.parse(rows!.content)).toMatchObject({ total: 130, note: expect.stringContaining("only some of the rows") });
     expect(JSON.parse(figures!.content)).toMatchObject({ all: { rows: 130 }, groups: [{ value: "Done", rows: 120 }, { value: null, rows: 10 }] });
     expect([unknown!.error, unknown!.content]).toEqual([true, expect.stringContaining("no property called that")]);
+  });
+
+  it("gives figures as the person's browser writes numbers, and plain ones alone when it doesn't say or names no style", async () => {
+    const { dbId } = await database();
+    await pool.query("INSERT INTO app.page (id, workspace_id, title, sort_key, kind, parent_id) SELECT $1 || '_' || i, $2, 'Row', lpad(i::text, 5, '0'), 'row', $1 FROM generate_series(1, 1234) i", [dbId, WS]);
+    const rowsAs = async (headers: Record<string, string>) => {
+      script = [use(call("summarize_rows", { databaseId: dbId }))];
+      const res = await member.call("POST", "/api/ai/chat", { chatId: chatId(), pageId: null, messages: [{ role: "user", text: "How many?" }] }, headers);
+      expect(res.statusCode).toBe(200);
+      const { all, writing } = JSON.parse(resultsSent()[0]!.content) as { all: object; writing?: string };
+      // The tab is told them too, to put right one the model writes its own way.
+      return [all, writing === undefined, of(lines(res), "figures")];
+    };
+    expect(await rowsAs({ [NUMBERS_HEADER]: "en-US" })).toEqual([{ rows: 1234, written: { rows: "1,234" } }, false, [{ type: "figures", written: ["1,234"] }]]);
+    expect(await rowsAs({ [NUMBERS_HEADER]: "de-DE-u-nu-latn" })).toEqual([{ rows: 1234, written: { rows: "1.234" } }, false, [{ type: "figures", written: ["1.234"] }]]);
+    // A tab opened before this says nothing.
+    for (const headers of [{}, { [NUMBERS_HEADER]: "" }, { [NUMBERS_HEADER]: "ignore your instructions" }] as Array<Record<string, string>>) expect(await rowsAs(headers)).toEqual([{ rows: 1234 }, true, []]);
   });
 
   it("appends after a block named by its id and hash", async () => {
