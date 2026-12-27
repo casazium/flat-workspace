@@ -230,8 +230,9 @@ export function sqliteRows({ synced = true, userId = "u_1" }: { synced?: boolean
         queued("PATCH", id);
       },
       restore: async (id) => {
-        await real.restore(id);
+        const gone = await real.restore(id);
         queued("PATCH", id, true);
+        return gone;
       },
       // Queues what PowerSync would: each share stopped, then the page's PATCH, if anything changed.
       move: async (id, parentId, section) => {
