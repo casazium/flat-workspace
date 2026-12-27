@@ -23,7 +23,7 @@ Asked to "add the incomes of all the customers", chat gave the right total and t
 
 ## Consequences
 
-- **Tried on `gpt-oss:20b`** on a laptop: "add the incomes of all the customers" gave the sum and no more six times out of six. Asked for a row or a page with the total, it still proposed one, once after being put right.
+- **Tried on `gpt-oss:20b`** on a laptop: "add the incomes of all the customers" gave the sum and proposed nothing ten times out of ten. Asked for a row or a page with the total, it still proposed one, once after being put right.
 - The person may see an answer appear, go, and be written again. The second try is another request, metered like any other.
 - Claims are only known in English. In other languages the plain note stays, under questions too.
 - A claim beside a real proposal isn't looked at: the card shows what will change.
