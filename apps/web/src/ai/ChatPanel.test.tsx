@@ -1518,3 +1518,101 @@ describe("a server that is away", () => {
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("The server can't be reached right now. Try again in a minute."));
   });
 });
+
+/** A press on something in the log is a click on it, whatever arrives before the release (decision 0171). */
+describe("a card held still while it's pressed", () => {
+  const point = (type: string, on: Element) => act(() => void on.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, isPrimary: true })));
+  const words = () => [...document.querySelectorAll(".chat-answer .chat-text")].at(-1)?.textContent ?? null;
+  const button = (name: string) => screen.getByRole("button", { name });
+  const pressed = (name: string) => {
+    const t = setup();
+    t.send("Add a line");
+    t.line({ type: "proposal", proposal: EDIT });
+    t.line({ type: "text", text: "I proposed" });
+    point("pointerdown", button(name));
+    t.line({ type: "text", text: " a change" });
+    return t;
+  };
+  const click = (name: string) => {
+    point("pointerup", button(name));
+    fireEvent.click(button(name));
+  };
+
+  it("positive: words that come while Apply is pressed wait for its click, which applies the change", async () => {
+    const t = pressed("Apply");
+    expect(words()).toBe("I proposed");
+    click("Apply");
+    await waitFor(() => expect(screen.getByText(/Applied\./)).toBeTruthy());
+    expect(t.applied).toHaveLength(1);
+    expect(words()).toBe("I proposed a change");
+    t.line({ type: "text", text: ", and that is all." });
+    expect(words()).toBe("I proposed a change, and that is all.");
+  });
+
+  it("positive: the same for Discard", async () => {
+    pressed("Discard");
+    expect(words()).toBe("I proposed");
+    click("Discard");
+    await waitFor(() => expect(screen.getByText("Discarded.")).toBeTruthy());
+    expect(words()).toBe("I proposed a change");
+  });
+
+  it("negative: a press elsewhere, or a key, holds nothing back", async () => {
+    const t = setup();
+    t.send("Add a line");
+    t.line({ type: "proposal", proposal: EDIT });
+    point("pointerdown", t.box());
+    t.line({ type: "text", text: "I proposed" });
+    expect(words()).toBe("I proposed");
+    // As Enter on the button does: a click, with no press before it.
+    fireEvent.click(button("Apply"));
+    t.line({ type: "text", text: " it" });
+    expect(words()).toBe("I proposed it");
+    await waitFor(() => expect(t.applied).toHaveLength(1));
+  });
+
+  it("negative: a press that scrolls the log instead lets go at once, and applies nothing", () => {
+    const t = pressed("Apply");
+    point("pointercancel", button("Apply"));
+    expect(words()).toBe("I proposed a change");
+    expect(t.applied).toEqual([]);
+  });
+
+  it("edge case: an answer that ends or fails during a press shows so after the click", async () => {
+    for (const fails of [false, true]) {
+      const t = pressed("Apply");
+      if (fails) await t.fail(new Error("cut off"));
+      else await t.end();
+      expect([words(), screen.queryByRole("alert"), document.querySelector(".chat-working") === null]).toEqual(["I proposed", null, false]);
+      click("Apply");
+      await waitFor(() => expect(t.applied).toHaveLength(1));
+      await waitFor(() => expect([words(), screen.queryByRole("alert") !== null, document.querySelector(".chat-working")]).toEqual(["I proposed a change", fails, null]));
+      cleanup();
+    }
+  });
+
+  it("edge case: the log doesn't scroll during a press, for words or for the line of a long wait, and does after it", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = setup();
+      t.send("Add a line");
+      t.line({ type: "proposal", proposal: EDIT });
+      const log = document.querySelector(".chat-log") as HTMLElement;
+      let height = 500;
+      Object.defineProperty(log, "scrollHeight", { get: () => height, configurable: true });
+      t.line({ type: "text", text: "I proposed" });
+      expect(log.scrollTop).toBe(500);
+      point("pointerdown", button("Apply"));
+      height = 700;
+      t.line({ type: "text", text: " a change" });
+      act(() => void vi.advanceTimersByTime(60_000));
+      expect(screen.getByText(/Still working/)).toBeTruthy();
+      expect(log.scrollTop).toBe(500);
+      point("pointerup", button("Apply"));
+      act(() => void vi.advanceTimersByTime(400));
+      expect([log.scrollTop, words()]).toEqual([700, "I proposed a change"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

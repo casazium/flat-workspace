@@ -153,7 +153,8 @@ function chatScript(request: StreamRequest): Step[] {
     if (rounds === 1 && card?.to === "Named") return [call("rename_page", rename)];
   }
   if (text.includes("[[ids]]")) return say(`I proposed **"LLMs"** under the page you have open (${open}).\nReview the proposal (pr_d9f2790a-91cc-4390-b277-8da9e67549f8) and apply it.`);
-  if (rounds > 0) return say("I proposed a change: apply it if it looks right.");
+  // `[[slow]]` with it: words go on coming over the card, line after line.
+  if (rounds > 0) return text.includes("[[slow]]") ? say("I proposed a change: apply it if it looks right. ".repeat(6).trim(), 100) : say("I proposed a change: apply it if it looks right.");
   return say(words.toUpperCase(), text.includes("[[slow]]") ? 400 : 20);
 }
 

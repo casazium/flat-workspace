@@ -1,7 +1,8 @@
 import { MAX_EARLIER, shortInput, type EarlierProposal } from "@workspace/ai/earlier";
 import { MAX_MESSAGE } from "@workspace/ai/prompts";
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useReducer, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { claimsChange, onlyAsks } from "@workspace/ai/claims";
+import { useStill } from "../ui/still.ts";
 import { knownFigures, learnFigures, restyled } from "./figures.ts";
 import { useOnline } from "../workspace/online.ts";
 import { answerText } from "./answer.tsx";
@@ -270,6 +271,11 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
   const figures = useRef(knownFigures());
   const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
+  /** Counts the lines the working indicator adds, which the log scrolls for. */
+  const [lines, grow] = useReducer((n: number) => n + 1, 0);
+  // What the log shows, still while something in it is pressed: words that come over a card, or a scroll to the newest,
+  // would move its Apply from under the press, and the click be lost (decision 0171).
+  const [shown, working, shownLines] = useStill([entries, busy, lines], log);
   /** Whether the log follows the answer: it does until the person scrolls up to read, and again once back at the end. */
   const following = useRef(true);
   /** Keeps the end of the conversation in sight, unless the person scrolled away from it. */
@@ -282,7 +288,7 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
   }, [hidden]);
   useEffect(() => () => controller.current?.abort(), []);
   // Opened again too: out of sight it has no height to scroll.
-  useEffect(follow, [entries, hidden]);
+  useEffect(follow, [shown, working, shownLines, hidden]);
 
   /** The latest `onWorking`, so that a new function from the owner isn't a change to tell of. */
   const tell = useRef(onWorking);
@@ -427,7 +433,8 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
     input.current?.focus();
   };
 
-  const titles = titlesIn(entries);
+  const titles = titlesIn(shown);
+  const last = shown.at(-1);
   let notice: ReactNode = null;
   if (status === null) notice = <p role="status">Checking AI…</p>;
   else if (!status.available) notice = <p role="status">{UNAVAILABLE[status.reason ?? "off"] ?? UNAVAILABLE["off"]}</p>;
@@ -464,8 +471,8 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
           following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
         }}
       >
-        {entries.length === 0 ? <p className="hint">Ask about your pages and databases, or ask for a change. Changes are only proposed: nothing changes until you apply it.</p> : null}
-        {entries.map((entry, i) =>
+        {shown.length === 0 ? <p className="hint">Ask about your pages and databases, or ask for a change. Changes are only proposed: nothing changes until you apply it.</p> : null}
+        {shown.map((entry, i) =>
           entry.role === "user" ? (
             <p key={i} className="chat-you">
               <span className="visually-hidden">You: </span>
@@ -497,15 +504,15 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
                 <ProposalCard key={p.proposal.id} p={p} other={entry.asked === undefined ? null : elsewhere(p.proposal, entry.asked)} writing={!entry.done} onApply={() => void applyOne(p)} onDiscard={() => setProposal(p.proposal.id, { state: "discarded" })} onSwitch={(other) => switchTo(p, other)} asked={entry.asked?.text ?? ""} onAgain={() => void send(p.proposal.tool === "create_database" ? ASK_TABLE_AGAIN : ASK_AGAIN, entry.asked)} busy={busy} pageHref={pageHref} onOpenPage={onOpenPage} />
               ))}
               {/* Read from what the server sent, not from the model's words, which may claim a change it never proposed. */}
-              {i === entries.length - 1 && entry.done && entry.text !== "" && entry.problem === null && entry.proposals.length === 0 && entry.privateOff === true ? (
+              {i === shown.length - 1 && entry.done && entry.text !== "" && entry.problem === null && entry.proposals.length === 0 && entry.privateOff === true ? (
                 // Not "Ask for it as a change": asked again in those words, the page could be offered to the workspace.
                 <p className="chat-nothing">This answer didn't propose anything, because chat needs your permission to make a Private page.{refusedPrivate ? "" : " It has it now, so ask again."}</p>
-              ) : i === entries.length - 1 && entry.done && entry.text !== "" && entry.problem === null && entry.proposals.length === 0 && entry.again === true ? (
+              ) : i === shown.length - 1 && entry.done && entry.text !== "" && entry.problem === null && entry.proposals.length === 0 && entry.again === true ? (
                 // Asked for as a change already: the same button would only come to the same.
                 <p className="chat-nothing">Chat couldn't make this change. It can make pages, databases and rows, and change pages and rows. It can't change a database's columns.</p>
-              ) : i === entries.length - 1 && entry.done && entry.text !== "" && entry.problem === null && entry.proposals.length === 0 && (claimsChange(entry.text) || !onlyAsks(entry.asked?.text ?? "")) ? (
+              ) : i === shown.length - 1 && entry.done && entry.text !== "" && entry.problem === null && entry.proposals.length === 0 && (claimsChange(entry.text) || !onlyAsks(entry.asked?.text ?? "")) ? (
                 <p className="chat-nothing">
-                  {claimsChange(entry.text) && !stands(entries.slice(0, i)) ? "Nothing was added or changed, whatever this answer says." : "This answer didn't propose or make any changes."}{" "}
+                  {claimsChange(entry.text) && !stands(shown.slice(0, i)) ? "Nothing was added or changed, whatever this answer says." : "This answer didn't propose or make any changes."}{" "}
                   <button type="button" className="link" disabled={busy || !available} onClick={() => {
                     // The button goes with the line; without this the focus would go with it, and Escape with the focus.
                     input.current?.focus();
@@ -524,7 +531,7 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
           ),
         )}
         {/* Outside the answer, which is marked busy: a screen reader may say nothing of what is in there until it's done. */}
-        {busy && latest?.role === "assistant" ? <Working doing={latest.step ?? (latest.text === "" ? "Thinking" : "Working")} onGrow={follow} /> : null}
+        {working && last?.role === "assistant" ? <Working doing={last.step ?? (last.text === "" ? "Thinking" : "Working")} onGrow={grow} /> : null}
       </div>
       {notice}
       {(consentNeeded || refusedPrivate) && available ? (
