@@ -36,7 +36,7 @@ Two things to know about us: Decklepad keeps your pages on our server and isn't 
 - **A note shown inside another** becomes a link to it.
 - **A link to a heading** in another note goes to the top of its page.
 - **A link that fits two notes** with the same name stays as text, and the report names them.
-- **Highlights** become bold, and **math** stays as you wrote it, as text and not drawn.
+- **Highlights** become bold, and **math** stays as text, not drawn.
 - **Tags** stay as words. They don't gather notes.
 - **Hidden notes** between %% signs are left out when they surely are that. One we can't be sure of stays, where everyone can read it, and the report counts it. Look for those before you invite anyone.
 - **What a plugin draws,** such as a list made by a query, arrives as the code that made it.

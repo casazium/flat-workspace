@@ -146,7 +146,7 @@ describe("edge cases", () => {
     ["**A link to a heading** in another note goes to the top of its page.", "link-fragment"],
     ["**A link that fits two notes** with the same name stays as text", "bracket-link-several"],
     ["**Highlights** become bold", "highlight-as-bold"],
-    ["**math** stays as you wrote it, as text and not drawn.", "math-kept"],
+    ["**math** stays as text, not drawn.", "math-kept"],
   ])("changes what the page says changes, and reports it: %s", (words, why) => {
     expect(said).toContain(words);
     expect(code(why)).toContain("Home.md");
