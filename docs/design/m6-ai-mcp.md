@@ -139,7 +139,7 @@ Pages hold text from anyone the workspace shares with, guests and imported files
 - **The stored document format doesn't change.** Agent writes are ordinary edits through the update gate.
 - Every PR runs the whole end-to-end suite in both engines and at phone size, and is reviewed independently before it's opened.
 - **No real provider in CI.** The stand-in provider scripts replies, tool calls, usage, missing usage, a refusal and its fallback, 429s with retry-after, errors and disconnects mid-stream, and tool calls that arrive as text. Each real provider is a manual acceptance check.
-- **Also tested:** the cap race with real concurrent Postgres transactions; a crash and its 10-minute settlement on a fake clock; cancelling; the month boundary; refusals that never say whether a page exists; MCP with a 2025 and a 2026 client; hostile endpoint addresses (redirects, names that change between lookup and connection, odd ports); the route through Caddy.
+- **Also tested:** the cap race with real concurrent Postgres transactions; a crash and its 15-minute settlement on a fake clock; cancelling; the month boundary; refusals that never say whether a page exists; MCP with a 2025 and a 2026 client; hostile endpoint addresses (redirects, names that change between lookup and connection, odd ports); the route through Caddy.
 - **One migration per PR,** each tested on a copy of the demo data.
 - The editor's 5,000-block timings and the 10,000-page acceptance timings run again.
 

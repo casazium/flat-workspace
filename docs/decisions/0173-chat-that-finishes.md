@@ -10,7 +10,7 @@ Asked for a page with three pages inside it, chat on a team's own model proposed
 
 ## Decision
 
-**An answer has ten minutes on a service of the workspace's own, and three on a paid one.** A model on one computer may need minutes for one page. The other limits stay: 20 tool calls, the answer's spending limit, and Stop. The connection and the provider have the same clock as the answer, or the shortest would still end it. Inline assist keeps three.
+**An answer has ten minutes on a service of the workspace's own, and three on a paid one.** A model on one computer may need minutes for one page. The other limits stay: 20 tool calls, the answer's spending limit, and Stop. The connection and the provider have the same clock as the answer, or the shortest would still end it. Inline assist keeps three. A request counts as abandoned, and is charged what it reserved, after fifteen minutes instead of ten, so none is while its answer may still come.
 
 **A blank line goes to the tab every 20 seconds while an answer is written,** so nothing between the two takes a silent connection for a dead one. A tab has always skipped blank lines.
 
@@ -28,7 +28,7 @@ Asked for a page with three pages inside it, chat on a team's own model proposed
 
 ## Consequences
 
-- One slow answer can hold a connection for ten minutes. A person can have as many at once as before.
+- One slow answer can hold a connection for ten minutes. New requests are limited to 30 a minute for each person; how many are open at once isn't limited, as before.
 - What was asked for is judged by its words, in English. When unsure, the note and its button stay as they were.
 - A formula column with no results yet, or with only errors, is drawn on the left until one arrives.
 - Not included: databases proposed inside a proposed page, and changing columns or views from chat.

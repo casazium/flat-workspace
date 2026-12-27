@@ -151,7 +151,7 @@ describe("edge cases", () => {
     expect(await total()).toBe(400);
   }, 30_000);
 
-  it("a reservation not settled in ten minutes is charged in full, and a late answer doesn't change it", async () => {
+  it("a reservation not settled in fifteen minutes is charged in full, and a late answer doesn't change it", async () => {
     const id = await reserve(pool, input());
     expect(await sweep(pool, new Date(NOW.getTime() + RESERVATION_MINUTES * 60_000 - 1))).toEqual({ charged: 0, deleted: 0 });
     expect(await sweep(pool, new Date(NOW.getTime() + RESERVATION_MINUTES * 60_000 + 1))).toEqual({ charged: 1, deleted: 0 });
@@ -162,7 +162,7 @@ describe("edge cases", () => {
 
   it("the next reservation in the workspace charges stale ones too", async () => {
     const stale = await reserve(pool, input());
-    await reserve(pool, input({ now: new Date(NOW.getTime() + 11 * 60_000) }));
+    await reserve(pool, input({ now: new Date(NOW.getTime() + (RESERVATION_MINUTES + 1) * 60_000) }));
     expect(await row(stale)).toMatchObject({ state: "charged" });
   });
 

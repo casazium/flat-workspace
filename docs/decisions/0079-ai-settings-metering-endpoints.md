@@ -42,7 +42,7 @@ PR 1 lets members ask AI to rewrite, shorten, fix, summarize, translate or conti
 - **Locks:** the transaction holds an advisory lock for the person and one for the workspace, always in that order. They are AI locks of their own, never the workspace's write lock.
 - **When the reply ends**, the row is settled at its real cost, from the usage the provider reported for each model that worked on it.
   - A reply that was cancelled, or whose usage wasn't given, is charged its reservation.
-  - So is one not settled within ten minutes: the server that sent it went away mid-reply.
+  - So is one not settled within fifteen minutes (ten until [decision 0173](0173-chat-that-finishes.md)): the server that sent it went away mid-reply.
 - **Managed AI counts at the provider's price plus 10%,** rounded up to a millionth of a dollar (`managedCharge`). A workspace's own Anthropic key counts at list price against the admins' caps, though the workspace pays Anthropic itself; a reply it reports under a model name we have no price for counts at its reservation. OpenAI and endpoints have no price table, so caps don't count them (decision 0078).
 - **Caps, all monthly, in UTC months from the 1st; a request counts in the month it started:**
   - The server's cap for each workspace's managed AI: `AI_WORKSPACE_MONTHLY_CAP`, $10 unless set. Only managed requests count towards it: what a workspace spent on its own key never uses up what the server pays for.

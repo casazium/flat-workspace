@@ -6,11 +6,11 @@ import type pg from "pg";
  * spent: a request is reserved at the most it could cost, inside a transaction holding an AI lock of the person's and
  * one of the workspace's own (never the workspace's write lock), and refused if that would pass a cap. When the reply
  * ends it is settled at its real cost. A reply that was cancelled, or whose usage the provider didn't give, is charged
- * its reservation; so is one not settled within ten minutes, since the server that sent it went away mid-reply.
+ * its reservation; so is one not settled within fifteen minutes, since the server that sent it went away mid-reply.
  *
  * Months run in UTC from 00:00 on the 1st, and a request counts in the month it started.
  */
-export const RESERVATION_MINUTES = 10;
+export const RESERVATION_MINUTES = 15;
 export const PER_MINUTE = 30;
 export const KEEP_MONTHS = 13;
 
@@ -74,7 +74,7 @@ export type ReserveInput = {
 
 const lockKey = (kind: string, id: string) => `ai-${kind}:${id}`;
 
-/** Charges every reservation older than ten minutes, in the workspace or everywhere. Charged, never released. */
+/** Charges every reservation older than fifteen minutes, in the workspace or everywhere. Charged, never released. */
 export async function chargeStale(client: pg.PoolClient | pg.Pool, now: Date, workspaceId: string | null): Promise<number> {
   const { rowCount } = await client.query(
     `UPDATE app.ai_usage SET state = 'charged', charged_micros = reserved_micros, settled_at = $1

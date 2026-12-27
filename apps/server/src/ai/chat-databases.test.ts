@@ -9,6 +9,7 @@ import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { CHAT_TOOLS, OLDER_CHAT_TOOLS } from "../agent/specs.ts";
 import { callerOf, createPage, getDatabase, getRows, type DatabasePreview, type ToolDeps } from "../agent/tools.ts";
+import { RESERVATION_MINUTES } from "./meter.ts";
 import { AI_OFF, buildApp } from "../app.ts";
 import { syncBodies } from "../imports/bodies.ts";
 import { createInvite } from "../invites.ts";
@@ -16,7 +17,7 @@ import { memoryTransport } from "../mail.ts";
 import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
-import { answerLimit, INSIDE_IT, ONE_COLUMN, PRIVATE_OFF_TABLE, PRIVATE_ONLY, PRIVATE_TABLE_ONLY } from "./chat.ts";
+import { answerLimit, INSIDE_IT, ONE_COLUMN, OWN_ANSWER_MS, PRIVATE_OFF_TABLE, PRIVATE_ONLY, PRIVATE_TABLE_ONLY } from "./chat.ts";
 
 /**
  * A database asked for in chat (decision 0158), over the real routes with a scripted model: one card, nothing written
@@ -612,6 +613,8 @@ describe("edge cases: a slow answer from the workspace's own model (decision 017
 
   it("has ten minutes, and three where the answer is paid for", async () => {
     expect((["endpoint", "managed", "anthropic-key", "openai-key"] as const).map(answerLimit)).toEqual([600_000, 180_000, 180_000, 180_000]);
+    // Or a request could be charged as abandoned while its answer is still written.
+    expect(RESERVATION_MINUTES * 60_000).toBeGreaterThan(OWN_ANSWER_MS);
     await ownAi();
     script = [() => [{ text: "slow", delayMs: 20_000 }, { stop: "end", usage: USAGE }]];
     const { res, clocks } = await quickly({ answerMs: 300 });
