@@ -26,7 +26,7 @@ const read = async (text: string) => {
 describe("positive", () => {
   it.each([
     ["$a*b*c$", 1],
-    ["$x_1 + _y_ + z_2$ and $a*b$ by $c*d$", 3],
+    ["$x_1*y_1 + z_2$ and $a*b$ by $c*d$", 3],
     ["$\\{a\\} \\\\ \\_ \\alpha$", 1],
     ["$a<b*c*d$ and $A[i][j]*b*c$", 2],
     ["$\\text{if } x*y*z$", 1],
@@ -108,6 +108,63 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  // `$$` as a price, and formatting between two prices.
+  it.each([
+    "- Nopa $$\n- Zuni $$",
+    "1. *Nopa* $$\n2. Zuni $$",
+    "- [ ] Sushi $$\n- [x] Thai $$",
+    "Place | Price $$\n--- | ---\nThai | 5 $$",
+    "Name | Tier\n---|---\nSushi | $$\n*Thai* | $$\nPizza | $$",
+    "$$ | *a*\n---|---\n$$ | *b*\n$$ | c $$",
+    "## Sushi $$\n*Good.* 4/5\n## Thai $$",
+    "## Nopa $$\n[q]: menu.md\n## Zuni $$\n\n[Menu][q]",
+    "## Nopa $$\n| a | b |\n|---|---|\n| 1 | 2 |\n## Zuni $$",
+    "> Nopa $$\n> - *a* $$",
+    "$$ Nopa\n- *a*\n- b $$",
+    "- $$\n- *a* $$",
+    "- $$ Nopa\n- *a*\n  b $$",
+    "> $$\n> *a*\n> > b $$",
+    "$$ Nopa\n- a*b*c\n- d $$",
+    "- $$\n- a*b*c\n  d $$",
+    "> $$\n> a*b*c\n> > d $$",
+    "$中文 a*b*c 文字$ 好",
+    "$$\n# t\n[q]: menu.md\n$$\n\n[Menu][q]",
+    "Area: $$\nx\n$$\nso d*e*f g",
+    "Nopa $$\r\n- *a*\r\n- Zuni $$",
+    "*$50* - *40$*",
+    "$1, *2*, 3$",
+    "($5 *a*)$",
+    "$A/*x*/$ b",
+    "$中文 *强调* 文字$ 好",
+  ])("reads %j as it did without this", (source) => {
+    const [got, before] = [readMarkdown(source, "p.md"), readMarkdown(source, "p.md", true)];
+    expect(got.blocks).toEqual(before.blocks);
+  });
+
+  it("changes no list, table or heading for a `$$` after words, whatever is round it", () => {
+    const line = fc.tuple(fc.constantFrom("", "- ", "1. ", "  - ", "> ", "> - ", "## ", "| ", "- [ ] "), fc.constantFrom("*a* ", "Nopa ", "x | ", "5 "), fc.constantFrom("", "$$", "$$", "$$ |", "*b*")).map((parts) => parts.join(""));
+    fc.assert(
+      fc.property(fc.array(fc.oneof({ weight: 6, arbitrary: line }, fc.constantFrom("", "---|---", "[q]: menu.md", "---", "[q]")), { maxLength: 12 }), fc.constantFrom("\n", "\r\n"), (lines, end) => {
+        const source = lines.join(end);
+        expect(readMarkdown(source, "p.md").blocks).toEqual(readMarkdown(source, "p.md", true).blocks);
+      }),
+      { numRuns: 1_500 },
+    );
+  });
+
+  it("keeps a highlight, a link and a hidden note where they were, beside a formula and an address", async () => {
+    expect((await read("$x ==hi== y$")).text).toBe("$x <bold:hi> y$");
+    const [hidden, linked] = [await read("%%secret%% $a*b*c$, ask ann\\@b.co"), await read("See [[Plan]]: $a*b*c$, ask /ann@b.co")];
+    expect(hidden.text).not.toContain("secret");
+    expect(linked.text).toContain("See @Plan: ");
+    expect((await read("Hi $a*b*c$, ask /ann@b.co")).text).toContain("Hi $a*b*c$, ask /");
+  });
+
+  it("covers a block that holds what looks like a list or a heading, and reads what comes after", async () => {
+    expect((await read("$$\na*b*c\n- y\n# z\n$$\n- after *x*")).text).toBe("$$\na*b*c\n- y\n# z\n$$|after <italic:x>");
+    expect((await read("> - $$\n>   x*y*z\n>   $$")).text).toBe("$$\nx*y*z\n$$");
+  });
+
   it("reads a tag that starts between two signs", async () => {
     expect(await read("$x <b>y$ *z*</b>")).toMatchObject({ text: expect.stringMatching(/^\$x <bold:y\$ ?>/), math: 0 });
   });
@@ -118,8 +175,9 @@ describe("edge cases", () => {
   });
 
   it("takes `$$` signs in order, so what's between two blocks is read", async () => {
-    expect(await read("Area: $$\nx*y*z\n$$\nSee **bold** and [[Plan]].\nAlso: $$\nu*v*w\n$$")).toMatchObject({ text: "Area: $$\nx*y*z\n$$\nSee <bold:bold> and @Plan.\nAlso: $$\nu*v*w\n$$", math: 2 });
+    expect(await read("Area: $$\nx*y*z\n$$\nSee **bold** and [[Plan]].\nAlso: $$\nu*v*w\n$$")).toMatchObject({ text: "Area: $$\nx<italic:y>z\n$$\nSee <bold:bold> and @Plan.\nAlso: $$\nu<italic:v>w\n$$" });
     expect((await read("- $$\n  x*y*z\n  $$\n- see **b**\n- $$\n  u*v*w\n  $$")).text).toBe("$$\nx*y*z\n$$|see <bold:b>|$$\nu*v*w\n$$");
+    expect((await read("Area: $$\nx\n$$\nso d*e*f g\n$$\nu*v*w\n$$")).text).toBe("Area: $$\nx\n$$\nso d<italic:e>f g\n$$\nu*v*w\n$$");
     // One with no partner doesn't turn those after it round.
     expect((await read("$$\nSee the *two* plans.\n$$\nu*v*w\n$$")).text).toBe("$$\nSee the <italic:two> plans.\n$$\nu*v*w\n$$");
   });
