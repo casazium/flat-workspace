@@ -1,4 +1,5 @@
 import type { EarlierProposal } from "@workspace/ai/earlier";
+import { ownLocale } from "@workspace/schema/numbers";
 import { mayBeFor } from "../rows/token.ts";
 import { CHANGES_BY } from "../rows/upload.ts";
 
@@ -225,6 +226,8 @@ export type ChatLine =
   | { type: "proposal"; proposal: ChatProposal; replaces?: string }
   /** A Private page was asked for, and this AI may not use Private: allowing it is offered. */
   | { type: "private" }
+  /** The figures the model was just given, as this browser writes them. */
+  | { type: "figures"; written: string[] }
   | { type: "done"; stop: string }
   | { type: "error"; code: string; message: string; retryAfterS?: number };
 export type ApplyRequest = { chatId: string; tool: ChatProposal["tool"]; input: Record<string, unknown>; idempotencyKey: string };
@@ -235,6 +238,8 @@ export const WORKSPACE_HEADER = "x-workspace-id";
  * changes the tab can show, so one opened before a release isn't sent a card it doesn't know.
  */
 export const CHAT_SHOWS = { "x-chat-shows": "database" } as const;
+/** How this browser writes numbers, so that chat gives a total as the table would (decision 0169). */
+export const NUMBERS_HEADER = "x-number-locale";
 /** Digits in an emailed sign-in code (apps/server's CODE_DIGITS). */
 export const CODE_DIGITS = 8;
 
@@ -575,7 +580,7 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
       readLines(await send("POST", "/api/ai/inline", request, true, signal), signal, onLine),
     /** Asks chat (M6 PR 2c), as `askInline` asks: its lines are text, the tools it uses, pages it read and proposals. */
     askChat: async (request: ChatRequest, signal: AbortSignal, onLine: (line: ChatLine) => void): Promise<void> =>
-      readLines(await send("POST", "/api/ai/chat", request, true, signal, CHAT_SHOWS), signal, onLine),
+      readLines(await send("POST", "/api/ai/chat", request, true, signal, { ...CHAT_SHOWS, [NUMBERS_HEADER]: ownLocale() }), signal, onLine),
     /** Makes a change chat proposed, as the person, now; a 409 says the page changed since. */
     applyChat: (request: ApplyRequest) => scoped<Record<string, string>>("POST", "/api/ai/apply", request),
     /** A token for PowerSync (M2 PR 9a). It names only the account, so it needs no workspace. */

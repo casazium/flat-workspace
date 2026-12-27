@@ -1,5 +1,6 @@
 import type { Property } from "@workspace/schema";
 import { cellProblem, isWritable, MAX_TEXT } from "@workspace/schema/cells";
+import { numberStyle } from "@workspace/schema/numbers";
 
 /**
  * How the table shows a cell and reads what a person types into one (M3 PR 3). The value rules are the server's own
@@ -9,9 +10,7 @@ import { cellProblem, isWritable, MAX_TEXT } from "@workspace/schema/cells";
 /** Someone a person cell can name: the workspace's people, as the device holds them. */
 export type Person = { id: string; name: string };
 
-const numbers = new Intl.NumberFormat(undefined, { maximumFractionDigits: 10 });
-const percents = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 10 });
-const amounts = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const numbers = numberStyle();
 const days = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
 const times = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
@@ -31,7 +30,7 @@ export function cellText(property: Property, value: unknown, people: readonly Pe
   switch (property.type) {
     case "number":
       if (typeof value !== "number") break;
-      return property.format === "percent" ? percents.format(value) : property.format === "currency" ? amounts.format(value) : numbers.format(value);
+      return numbers.cell(value, property.format);
     case "checkbox":
       if (typeof value !== "boolean") break;
       return value ? "Yes" : "No";

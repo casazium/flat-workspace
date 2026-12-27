@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./order": "./src/order.ts",
+    "./numbers": "./src/numbers.ts",
     "./cells": "./src/cells.ts",
     "./title": "./src/title.ts",
     "./plans": "./src/plans.ts",

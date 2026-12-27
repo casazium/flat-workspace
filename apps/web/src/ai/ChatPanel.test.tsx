@@ -79,6 +79,30 @@ function setup(over: Partial<ChatPanelProps> = {}) {
 }
 
 describe("positive", () => {
+  it("shows a figure as the table does when the model parts it with spaces, and sends it on that way, until a new chat", async () => {
+    const t = setup();
+    const total = new Intl.NumberFormat().format(5_628_000);
+    t.send("What is the total income?");
+    t.line({ type: "step", tool: "summarize_rows" });
+    t.line({ type: "figures", written: [total] });
+    // Still at work: the figures alone don't end the answer.
+    expect(screen.getByText("Worked out the figures. Thinking…")).toBeTruthy();
+    for (const text of ["It is 5\u202f", "628\u202f000", "."]) t.line({ type: "text", text });
+    t.line({ type: "done", stop: "end" });
+    await t.end();
+    expect(screen.getByText(`It is ${total}.`)).toBeTruthy();
+    t.send("Again?");
+    expect(t.asked[1]!.messages[1]).toMatchObject({ role: "assistant", text: `It is ${total}.` });
+    t.line({ type: "text", text: "Still 5 628 000, as I said." });
+    await t.end();
+    expect(screen.getByText(`Still ${total}, as I said.`)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    t.send("Hello");
+    t.line({ type: "text", text: "Call 5 628 000." });
+    await t.end();
+    expect(screen.getByText("Call 5 628 000.")).toBeTruthy();
+  });
+
   it("says when figures were worked out, and not that a change is on its way", () => {
     const t = setup();
     t.send("What is the total income?");

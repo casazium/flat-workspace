@@ -1,5 +1,6 @@
 import { testDatabase, type TestDatabase } from "@workspace/db/testing";
 import type { Property } from "@workspace/schema";
+import { numberStyle } from "@workspace/schema/numbers";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { callerOf, getPage, getRows, listPages, MAX_GROUPS, MAX_LIST, MAX_LIST_CHARS, summarizeRows, ToolError, type Caller, type ToolDeps } from "./tools.ts";
@@ -62,6 +63,16 @@ describe("positive", () => {
       property: { id: w.id("income"), name: "Income", type: "number", format: "plain" },
       all: { rows: 250, filled: 250, empty: 0, sum: 281_125, average: 1_124.5, lowest: 1_000, highest: 1_249 },
     });
+  });
+
+  it("writes the figures out as the person's tables do, beside the plain numbers, for all rows and for each group", async () => {
+    const w = await world({ income: INCOME, status: STATUS }, [{ income: 5_000_000.5, status: "o_b" }, { income: 627_999, status: "o_b" }, { income: 1_000, status: "o_a" }]);
+    const found = await summarizeRows(deps, w.me, { databaseId: w.databaseId, property: "Income", groupBy: "Status" }, numberStyle("en-US"));
+    expect(found.writing).toMatch(/copy them from there exactly.*tool's input, use the plain numbers/);
+    expect(found.all).toMatchObject({ rows: 3, sum: 5_628_999.5, written: { rows: "3", filled: "3", empty: "0", sum: "5,628,999.5", average: "1,876,333.17", lowest: "1,000", highest: "5,000,000.5" } });
+    expect(found.groups!.map((g) => [g.value, g.sum, g.written!["sum"]])).toEqual([["Done", 5_627_999.5, "5,627,999.5"], ["Open", 1_000, "1,000"]]);
+    const german = await summarizeRows(deps, w.me, { databaseId: w.databaseId, property: "Income" }, numberStyle("de-DE"));
+    expect([german.all.sum, german.all.written!["sum"], german.all.written!["average"]]).toEqual([5_628_999.5, "5.628.999,5", "1.876.333,17"]);
   });
 
   it("counts rows when no property is named", async () => {
@@ -142,6 +153,29 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("writes percentages, amounts, figures past what a number holds, and a group's own number, as cells are", async () => {
+    const w = await world({ share: prop("Share", "number", { format: "percent" }), price: prop("Price", "number", { format: "currency" }), big: prop("Big", "number", { format: "plain" }) }, [
+      { share: 0.255, price: 1_250, big: 9_007_199_254_740_991 },
+      { share: 0.5, price: 1_250, big: 9_007_199_254_740_991 },
+    ]);
+    const ask = async (input: object) => summarizeRows(deps, w.me, { databaseId: w.databaseId, ...input }, numberStyle("en-US"));
+    expect((await ask({ property: "Share" })).all.written).toMatchObject({ sum: "75.5%", average: "37.75%", lowest: "25.5%", highest: "50%" });
+    const priced = await ask({ property: "Price", groupBy: "Price" });
+    expect(priced.all.written).toMatchObject({ sum: "2,500.00", average: "1,250.00" });
+    expect(priced.groups).toMatchObject([{ value: 1_250, written: { value: "1,250.00", rows: "2" } }]);
+    expect((await ask({ property: "Big" })).all.written).toMatchObject({ sum: "18,014,398,509,481,982" });
+  });
+
+  it("writes only the figures there are: none for an empty column's average, and no numbers for a date", async () => {
+    const w = await world({ income: INCOME, day: prop("Day", "date"), done: prop("Done", "checkbox") }, [{ day: "2026-03-01", done: true }]);
+    const written = async (input: object) => (await summarizeRows(deps, w.me, { databaseId: w.databaseId, ...input }, numberStyle("en-US"))).all.written;
+    expect(await written({ property: "Income" })).toEqual({ rows: "1", filled: "0", empty: "1", sum: "0" });
+    expect(await written({ property: "Day" })).toEqual({ rows: "1", filled: "1", empty: "0" });
+    expect(await written({ property: "Done" })).toEqual({ rows: "1", checked: "1", unchecked: "0" });
+    expect(await written({})).toEqual({ rows: "1" });
+    expect((await summarizeRows(deps, w.me, { databaseId: w.databaseId, groupBy: "Income" }, numberStyle("en-US"))).groups).toEqual([{ value: null, rows: 1, written: { rows: "1" } }]);
+  });
+
   it("says nothing was there to add in a database with no rows, and in one with no values", async () => {
     const none = await world({ income: INCOME, status: STATUS }, []);
     expect(await summarizeRows(deps, none.me, { databaseId: none.databaseId, property: "income", groupBy: "Status" })).toMatchObject({ all: { rows: 0, filled: 0, empty: 0, sum: 0, average: null, lowest: null, highest: null }, groups: [] });
