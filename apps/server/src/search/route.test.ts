@@ -210,9 +210,9 @@ describe("negative", () => {
     await expect(search(slow, WS, member.id, "plan")).rejects.toMatchObject({ status: 503 });
     // The limit is Postgres's to keep: the search sets it for its own transaction.
     const said: string[] = [];
-    const recording = { connect: async () => ({ query: async (sql: string) => (said.push(sql), { rows: sql.includes("found AS") ? [] : [{ preparing: false }] }), release: () => {} }) } as unknown as pg.Pool;
+    const recording = { connect: async () => ({ query: async (sql: string) => (said.push(sql), { rows: sql.includes("found AS") ? [{ ids: [], preparing: false }] : [] }), release: () => {} }) } as unknown as pg.Pool;
     await search(recording, WS, member.id, "plan");
-    expect(said.slice(0, 2)).toEqual(["BEGIN READ ONLY", "SET LOCAL statement_timeout = 2000"]);
+    expect(said.slice(0, 2)).toEqual(["BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY", expect.stringMatching(/^SET LOCAL statement_timeout = 2000;/)]);
     const broken = { connect: async () => ({ query: async (sql: string) => (sql.startsWith("WITH") ? Promise.reject(new Error("boom")) : { rows: [] }), release: () => {} }) } as unknown as pg.Pool;
     await expect(search(broken, WS, member.id, "plan")).rejects.toThrow("boom");
   });

@@ -160,9 +160,11 @@ async function read(client: pg.PoolClient, { workspaceId, userId, scope }: Asked
   if (me === undefined || may === null || (scope === "workspace" && may !== "workspace")) throw new ExportProblem("Your role in this workspace no longer lets you make this export.");
 
   const pageRows = await q<{ id: string; parent_id: string | null; kind: ExportPage["kind"]; title: string; icon: string | null; sort_key: string; scope: string; created_at: Date; updated_at: Date }>(
-    `WITH readable AS MATERIALIZED (${READABLE_PAGES_SQL})
-     SELECT p.id, p.parent_id, p.kind, p.title, p.icon, p.sort_key, p.scope, p.created_at, p.updated_at FROM app.page p JOIN readable r ON r.id = p.id
-     WHERE p.workspace_id = $1 AND ($3 OR (p.scope = 'private' AND p.owner_id = $2)) ORDER BY p.id`,
+    // The pages are read by their ids alone, which are of this workspace: with more to go by, Postgres may compare every
+    // page with every readable one right after an import (decision 0168).
+    `WITH readable AS MATERIALIZED (SELECT p.id, p.parent_id, p.kind, p.title, p.icon, p.sort_key, p.scope, p.owner_id, p.created_at, p.updated_at FROM (${READABLE_PAGES_SQL}) r JOIN app.page p ON p.id = r.id)
+     SELECT p.id, p.parent_id, p.kind, p.title, p.icon, p.sort_key, p.scope, p.created_at, p.updated_at FROM readable p
+     WHERE ($3 OR (p.scope = 'private' AND p.owner_id = $2)) ORDER BY p.id`,
     [workspaceId, userId, scope === "workspace"],
   );
   const pages: ExportPage[] = pageRows.map((p) => ({ id: p.id, parentId: p.parent_id, kind: p.kind, title: p.title, icon: p.icon, sortKey: p.sort_key, private: p.scope === "private", createdAt: iso(p.created_at), updatedAt: iso(p.updated_at) }));

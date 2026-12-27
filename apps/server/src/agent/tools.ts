@@ -119,9 +119,13 @@ async function reach(pool: pg.Pool, caller: Caller, pageId: unknown, level: "vie
   return { id: page.id, title: page.title, kind: page.kind, parent_id: page.parent_id, scope: page.scope, icon: page.icon };
 }
 
-/** The pages of the workspace the caller may read, as a WITH item named `readable`. */
+/**
+ * The pages of the workspace the caller may read, as a WITH item named `readable`, with what is asked of them. Read them
+ * from it, and never join it with app.page: right after an import Postgres takes thousands of pages for a few, and may
+ * then compare every page with every readable one (decision 0168).
+ */
 const READABLE = (caller: Caller) =>
-  `readable AS MATERIALIZED (SELECT r.id FROM (${READABLE_PAGES_SQL}) r JOIN app.page p ON p.id = r.id WHERE ${caller.privateAllowed ? "true" : "p.scope = 'workspace'"})`;
+  `readable AS MATERIALIZED (SELECT p.id, p.kind, p.title, p.icon, p.parent_id, p.scope, p.sort_key FROM (${READABLE_PAGES_SQL}) r JOIN app.page p ON p.id = r.id WHERE ${caller.privateAllowed ? "true" : "p.scope = 'workspace'"})`;
 
 /** Names the person may know: members' names in the workspace (a guest not told of other guests), readable pages' titles. */
 async function namesFor(pool: pg.Pool, caller: Caller, users: readonly string[], pages: readonly string[]) {
@@ -130,7 +134,7 @@ async function namesFor(pool: pg.Pool, caller: Caller, users: readonly string[],
     [caller.workspaceId, users],
   );
   const named = new Map(people.rows.filter((p) => !(caller.role === "guest" && p.role === "guest" && p.user_id !== caller.userId)).map((p) => [p.user_id, p.name ?? ""]));
-  const titled = await pool.query<{ id: string; title: string }>(`WITH ${READABLE(caller)} SELECT p.id, p.title FROM app.page p JOIN readable r ON r.id = p.id WHERE p.id = ANY($3)`, [
+  const titled = await pool.query<{ id: string; title: string }>(`WITH ${READABLE(caller)} SELECT p.id, p.title FROM readable p WHERE p.id = ANY($3)`, [
     caller.workspaceId,
     caller.userId,
     pages,
@@ -158,7 +162,7 @@ export async function pagesNamed(pool: pg.Pool, caller: Caller, message: string,
   const said = plain(message);
   const { rows } = await pool.query<{ id: string; title: string; kind: NamedPage["kind"] }>(
     `WITH ${READABLE(caller)},
-      titled AS (SELECT p.id, p.kind, btrim(p.title) AS title, lower(translate(btrim(p.title), '‘’“”', '''''""')) AS find FROM app.page p JOIN readable r ON r.id = p.id),
+      titled AS (SELECT p.id, p.kind, btrim(p.title) AS title, lower(translate(btrim(p.title), '‘’“”', '''''""')) AS find FROM readable p),
       said AS (SELECT *, row_number() OVER (PARTITION BY find ORDER BY id = $4 DESC, id) AS n FROM titled WHERE length(title) >= 2 AND strpos(lower($3), find) > 0)
       SELECT id, title, kind FROM said WHERE n <= ${MAX_SAME_TITLE} ORDER BY length(title) DESC, find, n LIMIT 200`,
     [caller.workspaceId, caller.userId, said, open ?? ""],
@@ -333,12 +337,12 @@ export async function listPages(deps: ToolDeps, caller: Caller, input: { parentI
     `WITH ${READABLE(caller)},
      listed AS (
        SELECT p.id, p.title, p.kind, p.parent_id, p.scope, p.icon, p.sort_key
-         FROM app.page p JOIN readable r ON r.id = p.id
+         FROM readable p
         WHERE p.kind <> 'row'
           AND CASE WHEN $3::text IS NULL THEN p.parent_id IS NULL OR p.parent_id NOT IN (SELECT id FROM readable) ELSE p.parent_id = $3 END
           AND ($4::text IS NULL OR (p.sort_key COLLATE "C", p.id COLLATE "C") > ($4 COLLATE "C", $5 COLLATE "C"))
         ORDER BY p.sort_key COLLATE "C", p.id COLLATE "C" LIMIT $6)
-     SELECT l.*, EXISTS (SELECT 1 FROM app.page c WHERE c.parent_id = l.id AND c.kind <> 'row' AND c.id IN (SELECT id FROM readable)) AS children
+     SELECT l.*, l.id IN (SELECT parent_id FROM readable WHERE kind <> 'row' AND parent_id IS NOT NULL) AS children
        FROM listed l ORDER BY l.sort_key COLLATE "C", l.id COLLATE "C"`,
     [caller.workspaceId, caller.userId, parent, after?.key ?? null, after?.id ?? null, limit + 1],
   );
@@ -415,13 +419,13 @@ export async function getRows(
   const after = decodeCursor(input.cursor);
   const { rows } = await pool.query<{ id: string; title: string; sort_key: string; cells: Record<string, unknown> | null }>(
     `WITH ${READABLE(caller)}
-     SELECT p.id, p.title, p.sort_key, v.cells FROM app.page p JOIN readable r ON r.id = p.id LEFT JOIN app.row_values v ON v.id = p.id
+     SELECT p.id, p.title, p.sort_key, v.cells FROM readable p LEFT JOIN app.row_values v ON v.id = p.id
       WHERE p.parent_id = $3 AND p.kind = 'row'
         AND ($4::text IS NULL OR (p.sort_key COLLATE "C", p.id COLLATE "C") > ($4 COLLATE "C", $5 COLLATE "C"))
       ORDER BY p.sort_key COLLATE "C", p.id COLLATE "C" LIMIT $6`,
     [caller.workspaceId, caller.userId, database.id, after?.key ?? null, after?.id ?? null, limit + 1],
   );
-  const counted = await pool.query<{ total: number }>(`WITH ${READABLE(caller)} SELECT count(*)::int AS total FROM app.page p JOIN readable r ON r.id = p.id WHERE p.parent_id = $3 AND p.kind = 'row'`, [
+  const counted = await pool.query<{ total: number }>(`WITH ${READABLE(caller)} SELECT count(*)::int AS total FROM readable p WHERE p.parent_id = $3 AND p.kind = 'row'`, [
     caller.workspaceId,
     caller.userId,
     database.id,
@@ -537,7 +541,7 @@ export async function summarizeRows({ pool }: ToolDeps, caller: Caller, input: {
      cells AS (
        SELECT v.cells->$4::text AS cell, COALESCE(v.unconverted ? $4::text, false) AS kept, COALESCE(v.unconverted ? $5::text, false) AS kept_by,
               CASE WHEN $6::boolean THEN to_jsonb(COALESCE(v.cells->$5::text = 'true'::jsonb, false)) ELSE NULLIF(NULLIF(v.cells->$5::text, 'null'::jsonb), '""'::jsonb) END AS value
-         FROM app.page p JOIN readable r ON r.id = p.id LEFT JOIN app.row_values v ON v.id = p.id
+         FROM readable p LEFT JOIN app.row_values v ON v.id = p.id
         WHERE p.parent_id = $3 AND p.kind = 'row'
      ),
      -- A long text is grouped by its start and a hash of all of it, so sorting many of them stays small; a date by its day.

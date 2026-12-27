@@ -78,26 +78,31 @@ export async function search(pool: pg.Pool, workspaceId: string, userId: string,
   const limit = exact.length > 0 ? PHRASE_CANDIDATES : MAX_RESULTS;
   const client = await pool.connect();
   try {
-    await client.query("BEGIN READ ONLY");
-    await client.query(`SET LOCAL statement_timeout = ${SEARCH_TIMEOUT_MS}`);
-    const { rows } = await client.query<Found & { preparing: boolean }>(
+    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    // Which pages match is worked out without nested loops: right after an import Postgres takes thousands of pages for a
+    // few, and would compare every matching page with every readable one (decision 0168). The few found are then read.
+    await client.query(`SET LOCAL statement_timeout = ${SEARCH_TIMEOUT_MS}; SET LOCAL enable_nestloop = off; SET LOCAL jit = off`);
+    const matched = await client.query<{ ids: string[]; preparing: boolean }>(
       `WITH readable AS MATERIALIZED (${READABLE_PAGES_SQL}),
-       q AS (SELECT array_to_string(ARRAY(SELECT quote_literal(w) || ':*' FROM unnest($3::text[]) w) || ARRAY(SELECT quote_literal(w) FROM unnest($4::text[]) w), ' & ')::tsquery AS q),
+       q AS MATERIALIZED (SELECT array_to_string(ARRAY(SELECT quote_literal(w) || ':*' FROM unnest($3::text[]) w) || ARRAY(SELECT quote_literal(w) FROM unnest($4::text[]) w), ' & ')::tsquery AS q),
        found AS (
-         SELECT t.page_id, ts_rank(t.words, q.q) AS rank
-         FROM readable r JOIN app.page_words t ON t.page_id = r.id, q
-         WHERE t.workspace_id = $1 AND t.words @@ q.q
+         SELECT t.page_id, ts_rank(t.words, (SELECT q FROM q)) AS rank
+         FROM readable r JOIN app.page_words t ON t.page_id = r.id
+         WHERE t.workspace_id = $1 AND t.words @@ (SELECT q FROM q)
          ORDER BY rank DESC, t.page_id LIMIT $5
        )
-       SELECT f.page_id, p.title, p.kind, t.cells, t.blocks,
-              EXISTS (SELECT 1 FROM app.page_text_due d JOIN readable r ON r.id = d.page_id WHERE NOT d.fresh) AS preparing
-       FROM found f JOIN app.page p ON p.id = f.page_id JOIN app.page_text t ON t.page_id = f.page_id
-       ORDER BY f.rank DESC, f.page_id`,
+       SELECT ARRAY(SELECT page_id FROM found ORDER BY rank DESC, page_id) AS ids,
+              EXISTS (SELECT 1 FROM app.page_text_due d JOIN readable r ON r.id = d.page_id WHERE NOT d.fresh) AS preparing`,
       [workspaceId, userId, prefixes, exact, limit],
     );
-    const preparing =
-      rows[0]?.preparing ??
-      (await client.query<{ preparing: boolean }>(`WITH readable AS MATERIALIZED (${READABLE_PAGES_SQL}) SELECT EXISTS (SELECT 1 FROM app.page_text_due d JOIN readable r ON r.id = d.page_id WHERE NOT d.fresh) AS preparing`, [workspaceId, userId])).rows[0]!.preparing;
+    const { ids, preparing } = matched.rows[0]!;
+    await client.query("SET LOCAL enable_nestloop = on");
+    const { rows } = await client.query<Found>(
+      `SELECT p.id AS page_id, p.title, p.kind, t.cells, t.blocks
+       FROM unnest($1::text[]) WITH ORDINALITY f (id, at) JOIN app.page p ON p.id = f.id JOIN app.page_text t ON t.page_id = f.id
+       ORDER BY f.at`,
+      [ids],
+    );
     await client.query("COMMIT");
     const results = rows
       .filter((f) => phrasesHold(f, terms))
