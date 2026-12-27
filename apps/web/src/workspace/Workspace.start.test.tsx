@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { pick } from "../ui/testing.ts";
 import { memoryLocal } from "../offline/testing.ts";
@@ -26,10 +26,14 @@ function setup(pages: Page[] = [A, KID, B], { path = "/", recent = [] as string[
   const local = memoryLocal();
   for (const id of [...recent].reverse()) local.rememberRecent?.("u_1", "w_1", id);
   const visited: string[] = [];
+  /** The address drawn, and how many places had been gone to by the time it was: before anyone could click on it. */
+  const drawn: Array<[path: string, visited: number]> = [];
   let go: (path: string) => void = () => {};
   function World() {
     const [at, setAt] = useState(path);
     go = setAt;
+    // Runs after the workspace's own, in the same drawing.
+    useLayoutEffect(() => void drawn.push([at, visited.length]), [at]);
     return (
       <Workspace
         api={api}
@@ -45,7 +49,7 @@ function setup(pages: Page[] = [A, KID, B], { path = "/", recent = [] as string[
     );
   }
   render(<World />);
-  return { rows, visited, made, go: (to: string) => act(() => go(to)) };
+  return { rows, visited, drawn, made, go: (to: string) => act(() => go(to)) };
 }
 const title = () => screen.queryByLabelText("Page title") as HTMLInputElement | null;
 const opened = (name: string) => waitFor(() => expect(title()?.value).toBe(name));
@@ -231,6 +235,16 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("chooses the page that opens in a trashed one's place as the bare address is drawn, so no click falls in between", async () => {
+    const { visited, drawn } = setup(undefined, { path: "/p/p_b", recent: ["p_b", "p_kid"] });
+    await opened("Beta");
+    await pick("Move to trash");
+    await opened("Kid");
+    expect(visited).toEqual(["/", "replace /p/p_kid"]);
+    // Both had been gone to when "/" was drawn, not only "/".
+    expect(drawn).toEqual([["/p/p_b", 0], ["/", 2], ["/p/p_kid", 2]]);
+  });
+
   it("opens a restored page's text, and that of a page inside it, only once the server has the restore", async () => {
     const { rows, made, go } = setup(undefined, { path: "/p/p_a" });
     await opened("Alpha");

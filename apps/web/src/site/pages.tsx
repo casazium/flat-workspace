@@ -61,6 +61,13 @@ export const PAGES: readonly SitePage[] = [
     description: "How to join, invite your team and clients, bring your work over, use chat and take everything out again.",
     Body: written("/help", "./text/help.md"),
   },
+  {
+    path: "/from-obsidian",
+    file: "from-obsidian.html",
+    title: "Moving from Obsidian to a team workspace | Decklepad",
+    description: "Keep Obsidian for your own notes and bring a project to a shared workspace: what a team gets, what comes with you, and how to check first.",
+    Body: written("/from-obsidian", "./text/from-obsidian.md"),
+  },
   // The same files the app shows, where people accept them (decision 0107).
   { path: "/terms", file: "terms.html", title: "Beta terms | Decklepad", description: "The terms for using Decklepad during the private beta.", Body: written("/terms", "../legal/terms.md") },
   { path: "/privacy", file: "privacy.html", title: "Privacy notice | Decklepad", description: "What Decklepad collects, why, who handles it, how long it's kept, and what you can ask us to do.", Body: written("/privacy", "../legal/privacy.md") },

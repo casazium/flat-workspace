@@ -82,7 +82,7 @@ export function HomePage({ appUrl }: SiteProps) {
           </div>
           <div>
             <h3>Check before you move</h3>
-            <p>See how your Markdown, CSV or HTML would arrive. <a href="/check/">The import check</a> runs in your browser and uploads nothing.</p>
+            <p>See how your Markdown, CSV or HTML would arrive. <a href="/check/">The import check</a> runs in your browser and uploads nothing. <a href="/from-obsidian">Coming from Obsidian?</a></p>
           </div>
         </div>
       </section>

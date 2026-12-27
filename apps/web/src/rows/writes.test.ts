@@ -88,6 +88,17 @@ describe("positive", () => {
     expect(new Set(changes.map((c) => (c.metadata as { opId: string }).opId)).size).toBe(3);
   });
 
+  it("says when a page put back had gone, by the server's time once that is here", async () => {
+    await serverPage("p_a");
+    const w = writes();
+    await w.trash("p_a");
+    expect(await w.restore("p_a")).toBe("2025-12-06T05:46:40.000Z");
+    await serverPage("p_b", { trashed_at: "2025-12-06T05:46:41.480Z" });
+    expect(await w.restore("p_b")).toBe("2025-12-06T05:46:41.480Z");
+    await serverGuestRow("p_s", { trashed_at: "2025-12-01T00:00:00Z" });
+    expect(await w.restore("p_s")).toBe("2025-12-01T00:00:00Z");
+  });
+
   it("knows which new pages haven't reached the server, and how many changes wait", async () => {
     await serverPage("p_a");
     const w = writes();
@@ -166,6 +177,13 @@ describe("positive, what is waiting (M1b PR 1)", () => {
 });
 
 describe("negative", () => {
+  it("has no time for a page that wasn't in the trash or isn't on the device, and queues nothing", async () => {
+    await serverPage("p_a");
+    expect(await writes().restore("p_a")).toBeNull();
+    expect(await writes().restore("p_missing")).toBeNull();
+    expect(await queue().unsent()).toBe(0);
+  });
+
   it("queues nothing for a membership the device doesn't hold, or a role someone already has", async () => {
     await serverMember("u_2", "admin");
     await members().setRole("u_9:w_1", "owner");

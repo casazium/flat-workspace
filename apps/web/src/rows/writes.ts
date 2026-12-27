@@ -48,7 +48,11 @@ export type PageWrites = {
   create: (workspaceId: string, parentId: string | null, section?: Section) => Promise<string>;
   rename: (id: string, title: string) => Promise<void>;
   trash: (id: string) => Promise<void>;
-  restore: (id: string) => Promise<void>;
+  /**
+   * Resolves to when it had gone, as the device held it at that moment: what went then comes back with it. A screen may
+   * not have been drawn since the server's time replaced the device's. Null if it wasn't in the trash, or isn't here.
+   */
+  restore: (id: string) => Promise<string | null>;
   /**
    * Moves a page, with everything under it, last among the pages of `parentId` (M2 PR 11c). Under a parent it goes
    * to that parent's section; at the top, to `section`. Moving it to where it already is changes nothing. Into
@@ -178,7 +182,14 @@ export function pageWrites(db: WriteDb, { userId, now = Date.now, newId = random
       }),
     rename: (id, title) => update(id, "title = ?", [title]),
     trash: (id) => update(id, "trashed_at = ?", [new Date(now()).toISOString()]),
-    restore: (id) => update(id, "trashed_at = NULL", []),
+    restore: (id) =>
+      db.writeTransaction(async (tx) => {
+        const at = await held(tx, id);
+        if (at === undefined) return null;
+        const [row] = await tx.getAll<{ trashedAt: string | null }>(`SELECT trashed_at AS trashedAt FROM ${at.table} WHERE id = ?`, [at.rowId]);
+        await tx.execute(`UPDATE ${at.table} SET trashed_at = NULL, _metadata = ? WHERE id = ?`, [stamp(), at.rowId]);
+        return row?.trashedAt ?? null;
+      }),
   };
 }
 

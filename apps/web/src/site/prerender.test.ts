@@ -31,7 +31,7 @@ describe("positive", () => {
   });
 
   it("gives search engines every page and the import check", () => {
-    expect([...sitemap().matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1])).toEqual(["/", "/pricing", "/security", "/help", "/terms", "/privacy", "/check/"].map((p) => `https://decklepad.com${p}`));
+    expect([...sitemap().matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1])).toEqual(["/", "/pricing", "/security", "/help", "/from-obsidian", "/terms", "/privacy", "/check/"].map((p) => `https://decklepad.com${p}`));
     expect(robots()).toContain("Sitemap: https://decklepad.com/sitemap.xml");
     const files: string[] = [];
     (prerender(APP).generateBundle as unknown as (this: { emitFile: (f: { fileName: string }) => void }) => void).call({ emitFile: (f) => void files.push(f.fileName) });
@@ -76,7 +76,7 @@ describe("edge cases", () => {
   });
 
   it("the server gives each page of text one address: the list in its settings is the site's", () => {
-    const named = /\^\/\(([a-z|]+)\)/.exec(caddy)![1]!.split("|");
+    const named = /\^\/\(([a-z|-]+)\)/.exec(caddy)![1]!.split("|");
     expect(named).toEqual(PAGES.flatMap((p) => (p.path === null || p.path === "/" ? [] : [p.path.slice(1)])));
   });
 
