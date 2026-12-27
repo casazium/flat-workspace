@@ -51,6 +51,13 @@ describe("positive", () => {
     expect(last(await chat("[[stubborn]]", ...told))).toMatchObject({ type: "done", stop: "written" });
   });
 
+  it("chat's marker to go slowly gives several lines after a proposal, and one without it", async () => {
+    const after = (marker: string) => run(standinProvider().stream({ ...request("x"), tools: [{ name: "rename_page", description: "x", schema: {} }], turns: [chatTurn(marker, "p_1"), { role: "tool", results: [{ callId: "c", content: "{}", error: false }] }] }));
+    const words = async (marker: string) => (await after(marker)).events.map((e) => (e.type === "text" ? e.text : "")).join("");
+    const [once, often] = await Promise.all([words("[[rename]]"), words("[[rename]] [[slow]]")]);
+    expect(often).toBe(Array.from({ length: 6 }, () => once).join(" "));
+  }, 20_000);
+
   it("chat's marker for a title cut short: the whole one follows only once the card's title is read", async () => {
     const chat = (...after: StreamRequest["turns"]) => run(standinProvider().stream({ ...request("x"), tools: [{ name: "rename_page", description: "x", schema: {} }], turns: [chatTurn("[[misnamed]]", "p_1"), ...after] }));
     const result = (content: string) => ({ role: "tool" as const, results: [{ callId: "c", content, error: false }] });

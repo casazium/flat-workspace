@@ -129,6 +129,20 @@ describe("edge cases", () => {
     expect(shown()).toBe("b");
   });
 
+  it("holds nothing for the scrollbar of something in the list, and holds for what is beside it", () => {
+    const { show } = setup();
+    const box = screen.getByRole("status");
+    // 100 by 50, with a scrollbar of 15 down its side.
+    for (const [name, value] of Object.entries({ clientWidth: 85, clientHeight: 50, scrollWidth: 85, scrollHeight: 400 })) Object.defineProperty(box, name, { value, configurable: true });
+    box.getBoundingClientRect = () => new DOMRect(0, 0, 100, 50);
+    send("pointerdown", box, { clientX: 90, clientY: 10 });
+    show(["b"]);
+    expect(shown()).toBe("b");
+    send("pointerdown", box, { clientX: 84, clientY: 10 });
+    show(["c"]);
+    expect(shown()).toBe("b");
+  });
+
   it("keeps still through a second press that starts before the first is over", () => {
     const { show } = setup();
     send("pointerdown");

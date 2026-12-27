@@ -5,6 +5,14 @@ export const CLICK_MS = 350;
 /** A drag, a scroll, a menu of the browser's or another window took the press: it makes no click. */
 const LOST = ["pointercancel", "dragstart", "contextmenu", "blur"] as const;
 
+/** Whether a press is on the scrollbar of something in the area: nothing there to miss, and its release may never be told. */
+function onScrollbar(e: PointerEvent): boolean {
+  const el = e.target;
+  if (!(el instanceof HTMLElement) || (el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth)) return false;
+  const { left, top } = el.getBoundingClientRect();
+  return e.clientX >= left + el.clientLeft + el.clientWidth || e.clientY >= top + el.clientTop + el.clientHeight;
+}
+
 /**
  * `values` as they were when `area` was pressed, until it's let go. What is drawn in a list from things that arrive by
  * themselves would otherwise move under a press, and its click would land on nothing, or on what took its place.
@@ -30,7 +38,7 @@ export function useStill<const T extends readonly unknown[]>(values: T, area: Re
       if (!e.isPrimary) return;
       clearTimeout(timer);
       // The area itself is its scrollbar, or the space between things: nothing there to miss.
-      if (e.button === 0 && e.target instanceof Node && e.target !== area.current && area.current?.contains(e.target)) held.current = true;
+      if (e.button === 0 && e.target instanceof Node && e.target !== area.current && area.current?.contains(e.target) && !onScrollbar(e)) held.current = true;
       else letGo();
     };
     const soon = (ms: number) => (e: Event) => {
