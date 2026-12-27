@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Property } from "@workspace/schema";
+import { Profiler } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { newProperty } from "../rows/databases.ts";
 import { COLUMN_WIDTH, DEFAULT_VIEWPORT, HEADER_HEIGHT, OVERSCAN, PHONE_TITLE_WIDTH, ROW_HEIGHT, TITLE_WIDTH } from "./grid.ts";
@@ -633,6 +634,33 @@ describe("edge cases, one click", () => {
     await waitFor(() => expect(screen.queryByLabelText("Name of option To do")).toBeNull());
     fireEvent.pointerDown(document.body);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it.each(["Notes", "Status"])("keeps the next %s open, pressed as the row of the one open before left the screen", async (property) => {
+    const rows = sqliteRows();
+    seedDatabase(rows, {});
+    let going = false;
+    let pressed = 0;
+    // Called as each drawing is on the screen, before what React leaves for after it.
+    const onRender = () => {
+      if (!going || pressed > 0 || shownRows().length !== 2) return;
+      pressed++;
+      fireEvent.click(cell(property, "Row 3"));
+    };
+    render(
+      <Profiler id="table" onRender={onRender}>
+        <Table rows={rows} editable opened={[]} errors={[]} />
+      </Profiler>,
+    );
+    await screen.findByRole("gridcell", { name: "Notes, Row 1" });
+    fireEvent.click(cell(property, "Row 1"));
+    expect(editor(property)).toBeTruthy();
+    going = true;
+    await act(async () => rows.writes.trash("r_00001"));
+    await waitFor(() => expect(pressed).toBe(1));
+    await act(async () => {});
+    expect(screen.getAllByLabelText(/^Edit /)).toEqual([editor(property)]);
+    expect(selected()).toBe(`${property}, Row 3`);
   });
 
   it("closes an open cell and a list when their row goes, and goes on with the arrows from there", async () => {

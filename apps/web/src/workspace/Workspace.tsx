@@ -396,8 +396,9 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   useEffect(() => {
     if (!showingTrash) setTrash(null);
   }, [showingTrash]);
-  // The share dialog belongs to the page it was opened on.
-  useEffect(() => {
+  // The share dialog belongs to the page it was opened on. Closed as the next one is drawn, not after, as are the page
+  // list, search and "New workspace": a press in between would be undone (decision 0165).
+  useLayoutEffect(() => {
     setSharing(null);
     setMoving(null);
     setPicking(false);
@@ -1031,7 +1032,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     setMaking(true);
   };
   // Another page opened behind it closes it, as it does the other dialogs, unless it's waiting for its answer.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!makingBusy.current) setMaking(false);
   }, [path]);
   const again = () => {
@@ -1078,7 +1079,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     setChatOpen(false);
     requestAnimationFrame(() => (narrow ? drawerButton : chatButton).current?.focus({ preventScroll: true }));
   };
-  useEffect(() => setDrawer(null), [path, workspaceId, narrow]);
+  useLayoutEffect(() => setDrawer(null), [path, workspaceId, narrow]);
   // Opened by its button, it takes the keyboard; closed, it gives it back to the button.
   useEffect(() => {
     if (drawer === true) sidebar.current?.focus();
@@ -1124,7 +1125,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [ready, openSearch]);
-  useEffect(() => setSearching(null), [workspaceId]);
+  useLayoutEffect(() => setSearching(null), [workspaceId]);
   // The pages opened last, for search before anything is typed: only those that opened.
   useEffect(() => {
     if (userId === null || workspaceId === null || selected === null) return;

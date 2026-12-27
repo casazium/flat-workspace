@@ -25,3 +25,4 @@ Not chosen: opening a menu as it's pressed, which would mend "New" and leave the
 - The pages can appear up to half a second later than before when the server is slow. Normally the two answers come together.
 - An answer that takes longer than that still moves the list, but never during a press.
 - On a device that has never synced the workspace, favorites arrive with the first sync and move the list then, again not during a press.
+- Going to another page or workspace closes what was open over the last one: a phone's page list, the dialogs, the template picker, search and "New workspace". They close as the new place is drawn, not a moment after, when that would undo a press made in between, such as a tap on "Pages" (added 2026-12-26). A cell open in a table closes the same way when its row goes. `Workspace.early.test.tsx` and `DatabaseTable.test.tsx` press at that moment.
