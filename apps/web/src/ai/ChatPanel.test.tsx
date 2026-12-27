@@ -82,6 +82,8 @@ describe("positive", () => {
   it("shows a figure as the table does when the model parts it with spaces, and sends it on that way, until a new chat", async () => {
     const t = setup();
     const total = new Intl.NumberFormat().format(5_628_000);
+    // The page's own spaces are looked for as plain ones, whatever this machine's style parts thousands with.
+    const says = (text: string) => screen.getByText(text.replace(/\s/g, " "));
     t.send("What is the total income?");
     t.line({ type: "step", tool: "summarize_rows" });
     t.line({ type: "figures", written: [total] });
@@ -90,17 +92,17 @@ describe("positive", () => {
     for (const text of ["It is 5\u202f", "628\u202f000", "."]) t.line({ type: "text", text });
     t.line({ type: "done", stop: "end" });
     await t.end();
-    expect(screen.getByText(`It is ${total}.`)).toBeTruthy();
+    expect(says(`It is ${total}.`)).toBeTruthy();
     t.send("Again?");
     expect(t.asked[1]!.messages[1]).toMatchObject({ role: "assistant", text: `It is ${total}.` });
-    t.line({ type: "text", text: "Still 5 628 000, as I said." });
+    t.line({ type: "text", text: "Still 5\u202f628\u202f000, as I said." });
     await t.end();
-    expect(screen.getByText(`Still ${total}, as I said.`)).toBeTruthy();
+    expect(says(`Still ${total}, as I said.`)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "New chat" }));
     t.send("Hello");
-    t.line({ type: "text", text: "Call 5 628 000." });
+    t.line({ type: "text", text: "Call 5\u202f628\u202f000." });
     await t.end();
-    expect(screen.getByText("Call 5 628 000.")).toBeTruthy();
+    expect(document.querySelector(".chat-answer .chat-text")!.textContent).toBe("Call 5\u202f628\u202f000.");
   });
 
   it("says when figures were worked out, and not that a change is on its way", () => {
