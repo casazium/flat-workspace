@@ -361,3 +361,42 @@ test.describe("a new database", () => {
     expect(await pages(workspaceId)).toBe(before);
   });
 });
+
+test.describe("a page and the pages inside it, in one answer (decision 0173)", () => {
+  const family = (workspaceId: string) => query<{ title: string; parent: string | null; scope: string }>("SELECT p.title, u.title AS parent, p.scope FROM app.page p LEFT JOIN app.page u ON u.id = p.parent_id WHERE p.workspace_id = $1 AND p.title IN ('Animals', 'Cats', 'Dogs', 'Kittens') ORDER BY p.title", [workspaceId]);
+  const card = (page: Page, title: string) => chat(page).getByRole("region", { name: new RegExp(`^Proposed: New page “${title}”`) });
+
+  test("positive: one press makes them all, each under the one it goes inside", async ({ browser }) => {
+    const { workspaceId, invite } = newWorkspace(false, "E2E Studio", "owner");
+    const owner = await signIn(browser, invite, "Olu");
+    await planWith(owner.page, "launch on monday");
+    await say(owner.page, "A page on animals with pages in it [[family]]");
+    await expect(card(owner.page, "Kittens")).toContainText("This goes inside “Cats”", { timeout: 30_000 });
+    await expect(card(owner.page, "Cats").getByRole("button", { name: "Apply", exact: true })).toBeDisabled();
+    expect(await family(workspaceId)).toEqual([]);
+    await card(owner.page, "Animals").getByRole("button", { name: "Apply all 4 pages" }).click();
+    await expect(chat(owner.page).getByText("Applied.")).toHaveCount(4, { timeout: 30_000 });
+    expect(await family(workspaceId)).toEqual([
+      { title: "Animals", parent: null, scope: "workspace" },
+      { title: "Cats", parent: "Animals", scope: "workspace" },
+      { title: "Dogs", parent: "Animals", scope: "workspace" },
+      { title: "Kittens", parent: "Cats", scope: "workspace" },
+    ]);
+    await card(owner.page, "Kittens").getByRole("link", { name: "Open it" }).click();
+    await expect(editor(owner.page)).toContainText("All about kittens", { timeout: 30_000 });
+  });
+
+  test("negative: a page above that is discarded leaves those inside it unmade, and one can go to Private's top", async ({ browser }) => {
+    const { workspaceId, invite } = newWorkspace(false, "E2E Studio", "owner");
+    const owner = await signIn(browser, invite, "Olu");
+    await planWith(owner.page, "launch on monday");
+    await say(owner.page, "A private page on animals with pages in it [[family]] [[private]]");
+    await expect(card(owner.page, "Animals").getByRole("button", { name: "Apply all 4 pages" })).toBeVisible({ timeout: 30_000 });
+    await card(owner.page, "Animals").getByRole("button", { name: "Discard" }).click();
+    await expect(card(owner.page, "Dogs")).toContainText("which isn't being made");
+    await card(owner.page, "Dogs").getByRole("button", { name: "Put it at the top of your Private pages instead" }).click();
+    await card(owner.page, "Dogs").getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(card(owner.page, "Dogs")).toContainText("Applied.", { timeout: 30_000 });
+    expect(await family(workspaceId)).toEqual([{ title: "Dogs", parent: null, scope: "private" }]);
+  });
+});

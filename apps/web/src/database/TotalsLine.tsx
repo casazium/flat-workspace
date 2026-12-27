@@ -16,6 +16,8 @@ export type TotalsLineProps = {
   /** The properties shown, and which of them are drawn. */
   properties: readonly Property[];
   drawn: { start: number; end: number };
+  /** Those whose values line up on the right. */
+  right: ReadonlySet<string>;
   computed: Computed | null;
   titleWidth: number;
   widths: readonly number[];
@@ -56,7 +58,7 @@ type Figure = { kind: TotalKind; text: string };
  * The line at the foot of a table with its columns' totals (decision 0172). The figures are worked out after the rows are
  * drawn, so a filter shows its rows as soon as it did before, and only when the rows or the choices change.
  */
-export function TotalsLine({ rows: shown, all, filtered, totals, onTotal, properties, drawn, computed, titleWidth, widths, edges, width, height }: TotalsLineProps) {
+export function TotalsLine({ rows: shown, all, filtered, totals, onTotal, properties, drawn, right, computed, titleWidth, widths, edges, width, height }: TotalsLineProps) {
   const rows = useSame(shown);
   const columns = useSame(properties);
   const work = useMemo<Work>(() => ({ rows, all, filtered, computed, wanted: columns.flatMap((p) => (totalOf(totals, p) === null ? [] : [[p, totalOf(totals, p)!] as const])) }), [rows, all, filtered, columns, totals, computed]);
@@ -108,7 +110,7 @@ export function TotalsLine({ rows: shown, all, filtered, totals, onTotal, proper
       </div>
       <div className="spacer" style={{ width: edges[drawn.start] }} />
       {properties.slice(drawn.start, drawn.end).map((p, i) => (
-        <div key={p.id} className="cell" role="gridcell" aria-colindex={drawn.start + i + 2} data-total={p.id} style={{ width: widths[drawn.start + i] }}>
+        <div key={p.id} className={right.has(p.id) ? "cell right" : "cell"} role="gridcell" aria-colindex={drawn.start + i + 2} data-total={p.id} style={{ width: widths[drawn.start + i] }}>
           {place(p)}
         </div>
       ))}

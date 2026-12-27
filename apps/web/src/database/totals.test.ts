@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { newProperty, type DatabaseRow } from "../rows/databases.ts";
 import type { Computed } from "./computed.ts";
 import { PROPS } from "./testing.tsx";
-import { figureOf, NO_FIGURE, rowCount, totalOf, TOTALS, totalsFor, type TotalKind } from "./totals.ts";
+import { figureOf, givesNumbers, NO_FIGURE, rowCount, totalOf, TOTALS, totalsFor, type TotalKind } from "./totals.ts";
 import { numbers } from "./cells.ts";
 
 /** What a column adds up to, for each kind of column and each total it can have (decision 0172). */
@@ -139,5 +139,24 @@ describe("edge cases", () => {
     for (const p of types) expect(new Set(totalsFor(p)).size).toBe(totalsFor(p).length);
     expect(new Set(types.flatMap((p) => totalsFor(p)).concat(totalsFor("title")))).toEqual(new Set(Object.keys(TOTALS)));
     expect(new Set(Object.values(TOTALS)).size).toBe(Object.keys(TOTALS).length);
+  });
+});
+
+/** Columns whose values line up on the right (decision 0173). */
+describe("positive: columns of numbers", () => {
+  const of = (cells: ReadonlyArray<Cell | undefined>, property = FORMULA) => givesNumbers(property, cells.map((_, i) => row(i, {})), { cell: (rowId: string) => cells[Number(rowId.slice(2))] } as unknown as Computed);
+  it("are number columns, with or without rows, and formulas and rollups that give numbers", () => {
+    expect(givesNumbers(PROPS.number, [], null)).toBe(true);
+    expect(of([value(5)])).toBe(true);
+    expect(of([value(0)], { ...FORMULA, type: "rollup" } as Property)).toBe(true);
+  });
+  it("negative: aren't any other kind, nor formulas that give words, boxes or dates", () => {
+    for (const p of [PROPS.text, PROPS.date, PROPS.checkbox, PROPS.select, PROPS.person, RELATION]) expect([p.type, givesNumbers(p, [row(0, { [p.id]: 5 })], null)]).toEqual([p.type, false]);
+    for (const v of ["5", true] as Value[]) expect(of([value(v)])).toBe(false);
+  });
+  it("edge cases: are told by the first result with a value, past blanks, errors and those still being worked out", () => {
+    expect(of([undefined, value(""), value({ t: "empty" } as Value), { kind: "error" } as unknown as Cell, value(1), value("x")])).toBe(true);
+    expect(of([value("x"), value(1)])).toBe(false);
+    expect([of([]), of([undefined]), givesNumbers(FORMULA, [row(0, {})], null)]).toEqual([false, false, false]);
   });
 });

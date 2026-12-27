@@ -159,3 +159,53 @@ test.describe("edge cases", () => {
     await expect(under(b.page, "Cost")).toHaveText("Sum 11");
   });
 });
+
+test.describe("numbers on the right (decision 0173)", () => {
+  /** Where an element's words start and end, against its own box. */
+  const words = (el: Element) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const [text, box] = [range.getBoundingClientRect(), el.getBoundingClientRect()];
+    return { left: text.left - box.left, right: box.right - text.right, middle: (text.top + text.bottom) / 2 - (box.top + box.bottom) / 2 };
+  };
+
+  test("positive: a number's heading, cells and total end at the same place, and words start on the left", async ({ browser }) => {
+    const { page } = await signIn(browser, newWorkspace().invite, "Ada");
+    await costs(page, [5, 1200]);
+    await total(page, "Cost", "Sum");
+    const cost = [await cell(page, "Cost", "First").evaluate(words), await cell(page, "Cost", "Second").evaluate(words), await under(page, "Cost").evaluate(words)];
+    for (const at of cost) {
+      expect(at.right).toBeGreaterThanOrEqual(7);
+      expect(at.right).toBeLessThanOrEqual(10);
+    }
+    expect(cost[0]!.left).toBeGreaterThan(cost[1]!.left);
+    // As high in its row as the row's name is.
+    const name = await grid(page).getByRole("rowheader").first().evaluate((el) => (el.getBoundingClientRect().top + el.getBoundingClientRect().bottom) / 2);
+    const cellMiddle = await cell(page, "Cost", "First").evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return (range.getBoundingClientRect().top + range.getBoundingClientRect().bottom) / 2;
+    });
+    expect(Math.abs(cellMiddle - name)).toBeLessThanOrEqual(1.5);
+    const heading = grid(page).getByRole("columnheader", { name: "Cost", exact: true });
+    const gap = await heading.evaluate((el) => el.getBoundingClientRect().right - el.querySelector(".column-name")!.getBoundingClientRect().right);
+    expect(gap).toBeGreaterThanOrEqual(7);
+    expect(gap).toBeLessThanOrEqual(10);
+  });
+
+  test("edge case: a number too long for its column keeps its first digits, and is typed on the right", async ({ browser }) => {
+    const { page } = await signIn(browser, newWorkspace().invite, "Ada");
+    await costs(page, [5]);
+    const it = cell(page, "Cost", "First");
+    await it.dblclick();
+    await expect(page.getByLabel("Edit Cost")).toHaveCSS("text-align", "right");
+    await page.getByLabel("Edit Cost").fill("123456789012345");
+    await page.getByLabel("Edit Cost").press("Enter");
+    await expect(it).toHaveText("123,456,789,012,345");
+    await it.evaluate((el) => (el.style.width = "80px"));
+    const at = await it.evaluate(words);
+    expect(at.left).toBeGreaterThanOrEqual(7);
+    expect(at.right).toBeLessThan(0);
+    await expect(it).toHaveCSS("text-overflow", "ellipsis");
+  });
+});

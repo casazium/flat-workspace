@@ -57,6 +57,22 @@ export function totalOf(totals: Totals, column: Property | typeof TITLE_REF): To
   return totalsFor(column).find((k) => k === kind) ?? null;
 }
 
+/**
+ * Whether a column's values are numbers, which line up on the right (decision 0173). A formula's or rollup's kind is
+ * known only from its results: from the first that has a value, in the order of the rows.
+ */
+export function givesNumbers(property: Property, rows: readonly DatabaseRow[], computed: Computed | null): boolean {
+  if (property.type === "number") return true;
+  if (computed === null || (property.type !== "formula" && property.type !== "rollup")) return false;
+  for (const row of rows) {
+    const cell = computed.cell(row.id, property.id);
+    if (cell === undefined || cell.kind !== "value") continue;
+    const empty = cell.value === "" || (typeof cell.value === "object" && cell.value.t === "empty");
+    if (!empty) return typeof cell.value === "number";
+  }
+  return false;
+}
+
 /** Shown where there is nothing to give: the average of no numbers, say. */
 export const NO_FIGURE = "–";
 const count = (n: number) => numbers.cell(n);

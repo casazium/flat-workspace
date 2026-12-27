@@ -12,7 +12,7 @@ import { NewProperty } from "./NewProperty.tsx";
 import { keptOnName, PropertyMenu, WidthMenu, type TotalProps, type WidthProps } from "./PropertyMenu.tsx";
 import { useColumnDrag } from "./columnDrag.ts";
 import { TotalsLine } from "./TotalsLine.tsx";
-import { totalOf, totalsFor, type OnTotal, type Totals } from "./totals.ts";
+import { givesNumbers, totalOf, totalsFor, type OnTotal, type Totals } from "./totals.ts";
 import { bounded, cutOff, drawnWidth, FIT_ROWS, fitTitleWidth, fitWidth, MAX_WIDTH, textMeasure, WIDTH_STEP, type OnWidth, type Widths } from "./widths.ts";
 import { swallowSecondClick } from "../ui/Menu.tsx";
 import type { Closing } from "../ui/Popover.tsx";
@@ -291,6 +291,8 @@ export function DatabaseTable(props: DatabaseTableProps) {
     onFit: () => fit(column),
     onReset: () => onWidth?.(column, null, true),
   });
+  /** Which columns line their values up on the right, as numbers do (decision 0173). */
+  const right = useMemo(() => new Set(data.properties.flatMap(({ property: p }) => (givesNumbers(p, rows, computed) ? [p.id] : []))), [data.properties, rows, computed]);
   const totalProps = (column: Property | typeof TITLE_REF | undefined): TotalProps | undefined =>
     onTotal === undefined || column === undefined ? undefined : { kinds: totalsFor(column), kind: totalOf(totals, column), onChange: (kind) => onTotal(column === TITLE_REF ? column : column.id, kind) };
   /** A column's right edge, which a mouse drags. By keyboard and by touch, the column's menu does the same. */
@@ -484,7 +486,7 @@ export function DatabaseTable(props: DatabaseTableProps) {
             </div>
             <div className="spacer" style={{ width: edges[shownCols.start] }} />
             {live.slice(shownCols.start, shownCols.end).map((p, i) => (
-              <div key={p.id} className="cell" data-heading={p.id} role="columnheader" aria-colindex={shownCols.start + i + 2} style={{ width: colWidths[shownCols.start + i] }}>
+              <div key={p.id} className={right.has(p.id) ? "cell right" : "cell"} data-heading={p.id} role="columnheader" aria-colindex={shownCols.start + i + 2} style={{ width: colWidths[shownCols.start + i] }}>
                 <button type="button" className="column-name" aria-haspopup="dialog" aria-expanded={menu === p.id} disabled={!editable && onWidth === undefined} onClick={(e) => e.detail <= 1 && !keptOnName() && setMenu(menu === p.id ? null : p.id)}>
                   {p.name}
                 </button>
@@ -559,7 +561,7 @@ export function DatabaseTable(props: DatabaseTableProps) {
                   return (
                     <div
                       key={p.id}
-                      className={here(column) ? "cell active" : "cell"}
+                      className={`cell${right.has(p.id) ? " right" : ""}${editingHere(column) ? " editing" : ""}${here(column) ? " active" : ""}`}
                       role="gridcell"
                       aria-colindex={column + 1}
                       aria-selected={here(column)}
@@ -601,6 +603,7 @@ export function DatabaseTable(props: DatabaseTableProps) {
                 onTotal={onTotal}
                 properties={live}
                 drawn={shownCols}
+                right={right}
                 computed={computed}
                 titleWidth={titleWidth}
                 widths={colWidths}

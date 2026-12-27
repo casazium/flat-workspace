@@ -109,3 +109,16 @@ describe("negative: a database that wasn't made", () => {
     expect(result("edit_page", "changed")).toContain("the page had changed since");
   });
 });
+
+describe("edge cases: a page proposed inside another", () => {
+  const input = { parentId: null, under: "pr_1", title: "Cats", markdown: "x" };
+  it("is told so, without the other's card id, which a later answer couldn't use", () => {
+    const { call, result } = earlierCall({ tool: "create_page", state: "open", input }, "c1")!;
+    expect(call.input).toEqual({ parentId: null, title: "Cats", markdown: "x" });
+    expect(result).toMatch(/inside another page proposed in the same answer\.$/);
+    expect(result).not.toContain("pr_1");
+  });
+  it("isn't told of one that went under a page already made", () => {
+    expect(earlierCall({ tool: "create_page", state: "applied", made: "p_2", input: { parentId: "p_1", title: "Cats", markdown: "x" } }, "c1")!.result).not.toContain("same answer");
+  });
+});

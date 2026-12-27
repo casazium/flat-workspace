@@ -1,5 +1,5 @@
 import { may, type Role } from "@workspace/access";
-import { AiError, bytesOf, CHAT_SYSTEM_PROMPT, OLDER_CHAT_SYSTEM_PROMPT, chatTurn, CLAIMED_TURN, claimsChange, costOf, EARLIER_STATES, EARLIER_TOOLS, earlierCall, managedCharge, MAX_EARLIER, MAX_MESSAGE, PromptError, worstCase, type AssistantTurn, type ModelUsage, type EarlierProposal, type NamedPage, type ToolCall, type ToolResult, type ToolSpec, type Turn, GARBLED_CALL_TURN, WRITTEN_CALL_TURN } from "@workspace/ai";
+import { AiError, bytesOf, chatPrompt, chatTurn, CLAIMED_TURN, claimsChange, costOf, EARLIER_STATES, EARLIER_TOOLS, earlierCall, managedCharge, MAX_EARLIER, MAX_MESSAGE, PromptError, worstCase, type AssistantTurn, type ModelUsage, type EarlierProposal, type NamedPage, type ToolCall, type ToolResult, type ToolSpec, type Turn, GARBLED_CALL_TURN, WRITTEN_CALL_TURN } from "@workspace/ai";
 import { styleNamed, type NumberStyle } from "@workspace/schema/numbers";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -81,9 +81,17 @@ export const SHORT_LINE = 150;
 /** Shown when the model's calls couldn't be read, asked once to make the call again. */
 export const GARBLED_AGAIN = "this model prepared a change that couldn't be read, so nothing was changed. Ask again, perhaps for less at once";
 export const GARBLED_AFTER = "this model prepared a change that couldn't be read, so the rest of the answer couldn't be finished. What it proposed can still be applied";
-/** At most this many tool calls in one answer (question 7's limits: 20 calls, 3 minutes, the answer's spending limit). */
+/** At most this many tool calls in one answer (question 7's limits: 20 calls, ANSWER_MS, the answer's spending limit). */
 export const MAX_CALLS = 20;
 export const ANSWER_MS = 180_000;
+/**
+ * The same where the model runs on a service of the workspace's own (decision 0173), which may be one computer: a page
+ * and its reading alone can take that three minutes. The answer's other limits hold as before.
+ */
+export const OWN_ANSWER_MS = 600_000;
+export const answerLimit = (mode: AiSettings["mode"]): number => (mode === "endpoint" ? OWN_ANSWER_MS : ANSWER_MS);
+/** A blank line goes to the tab this often, so that nothing between it and the server takes a slow answer for a dead one. */
+export const STILL_HERE_MS = 20_000;
 /** The most of the conversation sent in one round, in UTF-8 bytes: past it, the oldest tool results are left out. */
 export const ROUND_BYTES = 400_000;
 /** The most of one tool's result the model reads, in characters. */
@@ -106,8 +114,10 @@ export type ChatDeps = {
   readonly now?: () => Date;
   /** Tests only: the provider for a mode. */
   readonly providerFor?: ProviderDeps["providerFor"];
-  /** Tests only: an answer's time limit, in place of ANSWER_MS. */
+  /** Tests only: an answer's time limit, in place of `answerLimit`'s. */
   readonly answerMs?: number;
+  /** Tests only: in place of STILL_HERE_MS. */
+  readonly stillHereMs?: number;
 };
 
 type Message = { role: "user" | "assistant"; text: string; /** What an answer proposed, and what became of each. */ proposals?: EarlierProposal[]; /** It proposed something that is left out (stillSeen). */ withheld?: boolean };
@@ -149,6 +159,22 @@ type Held = { /** The first round it was refused in: later ones wait for it. */ 
 type KeepPrivate = { refused: number | null; onlyAsked: boolean; /** Tables meant for Private that were refused or sent back, until each is offered there. */ tables: Held[]; /** This round's calls that ask for Private, or for a place under the person's own Private pages. */ meant: ReadonlySet<ToolCall>; readonly titles: Set<string | null>; readonly texts: Set<string | null> };
 /** The round in which an answer's new pages without text, or with a line of it, were asked about; and the person's message. */
 type Asked = { noText: number | null; /** The same for tables of one column. */ oneColumn: number | null; readonly said: string };
+/** The new pages this answer has proposed, by their cards' ids: another may be put inside one (decision 0173). */
+type Family = Map<string, { title: string; private: boolean }>;
+/** What the model reads with a new page's card, where the tab can put another inside it. */
+export const INSIDE_IT = "To put another new page inside this one, call create_page now with this `proposed` id as its parentId.";
+/**
+ * The proposed page a new one is to go inside, named by its card's id, or by its title where only one has it: calls
+ * made together are written before any card has an id.
+ */
+function proposedAs(family: Family | null, parentId: unknown): { id: string; title: string; private: boolean } | null {
+  if (family === null || typeof parentId !== "string") return null;
+  const known = family.get(parentId);
+  if (known !== undefined) return { id: parentId, ...known };
+  const wanted = textKey(parentId);
+  const named = wanted === null ? [] : [...family].filter(([, page]) => textKey(page.title) === wanted);
+  return named.length === 1 ? { id: named[0]![0], ...named[0]![1] } : null;
+}
 /** A title or text to compare by; one with no words matches nothing. */
 const textKey = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value.trim().toLowerCase() : null);
 /** Text that is one short line, and not one the person gave. */
@@ -206,7 +232,7 @@ export const NUMBERS_HEADER = "x-number-locale";
  * show it, for its input was too long to give back or the conversation was.
  */
 export const STANDS_HEADER = "x-chat-stands";
-const showsDatabases = (header: unknown): boolean => typeof header === "string" && header.split(",").some((it) => it.trim() === "database");
+const shows = (header: unknown, kind: "database" | "family"): boolean => typeof header === "string" && header.split(",").some((it) => it.trim() === kind);
 
 /** Whether two readings of a workspace's settings send requests to the same place, with the same key and model. */
 const samePlace = (a: AiSettings, b: AiSettings) =>
@@ -404,27 +430,31 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         if (error instanceof PromptError) throw new AiRefusal(400, "input", error.message);
         throw error;
       }
-      const provider = providerOf(providerDeps, caller.workspaceId, settings);
+      const provider = providerOf(providerDeps, caller.workspaceId, settings, OWN_ANSWER_MS);
       if (provider === null) throw new AiRefusal(403, "key-broken", "the workspace's AI key can't be read on this server: an admin must save it again");
-      await answer(request, reply, { caller, settings, provider, turns, said: body.messages.at(-1)!.text, stands: request.headers[STANDS_HEADER] === "yes" || body.messages.some((m) => m.proposals?.some((p) => p.state !== "discarded") ?? false), databases: showsDatabases(request.headers[SHOWS_HEADER]), numbers: styleNamed(request.headers[NUMBERS_HEADER]) });
+      await answer(request, reply, { caller, settings, provider, turns, said: body.messages.at(-1)!.text, stands: request.headers[STANDS_HEADER] === "yes" || body.messages.some((m) => m.proposals?.some((p) => p.state !== "discarded") ?? false), databases: shows(request.headers[SHOWS_HEADER], "database"), families: shows(request.headers[SHOWS_HEADER], "family"), numbers: styleNamed(request.headers[NUMBERS_HEADER]) });
     },
   );
 
-  type Answering = { caller: Caller; settings: AiSettings; provider: NonNullable<ReturnType<typeof providerOf>>; turns: Turn[]; /** The person's message, as they wrote it. */ said: string; /** Whether an earlier answer's proposal was applied or still can be: "I added it" may be of that one. */ stands: boolean; /** Whether their tab can show a new database's card. */ databases: boolean; /** How their tables write numbers. */ numbers: NumberStyle | null };
+  type Answering = { caller: Caller; settings: AiSettings; provider: NonNullable<ReturnType<typeof providerOf>>; turns: Turn[]; /** The person's message, as they wrote it. */ said: string; /** Whether an earlier answer's proposal was applied or still can be: "I added it" may be of that one. */ stands: boolean; /** Whether their tab can show a new database's card. */ databases: boolean; /** Whether it can apply a page inside one that is itself only proposed. */ families: boolean; /** How their tables write numbers. */ numbers: NumberStyle | null };
 
-  async function answer(request: FastifyRequest, reply: FastifyReply, { caller, settings, provider, turns, said, stands, databases, numbers }: Answering): Promise<void> {
-    const system = databases ? CHAT_SYSTEM_PROMPT : OLDER_CHAT_SYSTEM_PROMPT;
+  async function answer(request: FastifyRequest, reply: FastifyReply, { caller, settings, provider, turns, said, stands, databases, families, numbers }: Answering): Promise<void> {
+    const system = chatPrompt({ databases, families });
     const stopped = (code: string, why: string, advice = "ask again, perhaps for less at once"): ChatEvent => ({ type: "error", code, message: proposed ? `${why}. ${STOPPED_AFTER}` : `${why}: ${advice}` });
-    const tooSlow = () => stopped("time", "the answer took longer than three minutes", /\b(?:tables?|databases?|rows?|columns?)\b/i.test(said) ? "ask again, perhaps for fewer rows or columns" : undefined);
+    const tooSlow = () => stopped("time", `the answer took longer than ${settings.mode === "endpoint" ? "ten" : "three"} minutes`, /\b(?:tables?|databases?|rows?|columns?)\b/i.test(said) ? "ask again, perhaps for fewer rows or columns" : undefined);
     const offered = databases ? CHAT_TOOLS : OLDER_CHAT_TOOLS;
     const controller = new AbortController();
-    const timeout = AbortSignal.timeout(deps.answerMs ?? ANSWER_MS);
+    const timeout = AbortSignal.timeout(deps.answerMs ?? answerLimit(settings.mode));
     const signal = AbortSignal.any([controller.signal, timeout]);
     reply.hijack();
     const raw = reply.raw;
     raw.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store, no-transform", "x-accel-buffering": "no", "content-encoding": "identity" });
     raw.flushHeaders();
+    const stillHere = setInterval(() => {
+      if (!raw.destroyed && !raw.writableEnded) raw.write("\n");
+    }, deps.stillHereMs ?? STILL_HERE_MS);
     raw.on("close", () => {
+      clearInterval(stillHere);
       if (!raw.writableFinished) controller.abort();
     });
     let proposed = false;
@@ -443,6 +473,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     const managed = settings.mode === "managed";
     const cited = new Set<string>();
     const renames: Renames = { round: 0, of: new Map() };
+    const family: Family | null = families ? new Map() : null;
     const keep: KeepPrivate = { refused: null, onlyAsked: false, tables: [], meant: new Set(), titles: new Set(), texts: new Set() };
     const asked: Asked = { noText: null, oneColumn: null, said: said.toLowerCase() };
     let calls = 0;
@@ -573,7 +604,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         renames.round++;
         // Before any runs: the page others would see may be the first of the two.
         const meant = new Set<ToolCall>();
-        for (const call of called.calls) if (MAKES.has(call.name) && (await meansPrivate(caller, inputOf(call)))) meant.add(call);
+        for (const call of called.calls) if (MAKES.has(call.name) && (await meansPrivate(caller, inputOf(call), family))) meant.add(call);
         keep.meant = meant;
         for (const call of meant) {
           const asked = inputOf(call);
@@ -594,7 +625,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
             results.push({ callId: call.id, content: `This answer has used its ${MAX_CALLS} tool calls: answer now with what you have.`, error: true });
             continue;
           }
-          results.push(await run(actor, call, offered, line, cited, renames, keep, asked, numbers));
+          results.push(await run(actor, call, offered, line, cited, renames, keep, asked, numbers, family));
         }
         if (calls > MAX_CALLS) {
           // Told once to answer with what it has; asking again after that ends the answer here.
@@ -607,12 +638,13 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
       request.log.error(error, "AI chat failed");
       line({ type: "error", code: "unavailable", message: "the answer couldn't be finished: try again" });
     } finally {
+      clearInterval(stillHere);
       if (!raw.destroyed) raw.end();
     }
   }
 
   /** One call: a reader runs, a writer is checked and proposed. A refusal goes back to the model to work with. */
-  async function run(caller: Caller, call: ToolCall, offered: readonly ToolSpec[], line: (event: ChatEvent) => void, cited: Set<string>, renames: Renames, keep: KeepPrivate, asked: Asked, numbers: NumberStyle | null): Promise<ToolResult> {
+  async function run(caller: Caller, call: ToolCall, offered: readonly ToolSpec[], line: (event: ChatEvent) => void, cited: Set<string>, renames: Renames, keep: KeepPrivate, asked: Asked, numbers: NumberStyle | null, family: Family | null): Promise<ToolResult> {
     const input = inputOf(call);
     const cite = (pageId: string, title: string) => {
       if (cited.has(pageId)) return;
@@ -664,11 +696,13 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
             ? proposeDatabase(caller, input, keep.meant.has(call), texts, line, keep, round, asked)
             : call.name === "create_row" || call.name === "update_row"
               ? propose(caller, call.name, input)
-              : proposeText(caller, call.name, input, keep.meant.has(call), texts, line, keep, round, asked));
+              : proposeText(caller, call.name, input, keep.meant.has(call), texts, line, keep, round, asked, family));
           // While a table meant for Private hasn't been offered there, its rows may come back in any form.
           if (waiting(keep, round) && (await seenByOthers(caller, proposal))) throw tableFirst(caller);
           line({ type: "proposal", proposal });
-          value = { proposed: proposal.id, note: "Shown to the person as a proposal. Nothing has changed yet: they apply it or discard it after your answer. Don't propose it again." };
+          const inside = family !== null && proposal.tool === "create_page";
+          if (inside) family.set(proposal.id, { title: (proposal.preview as PagePreview).title, private: (proposal.preview as PagePreview).private });
+          value = { proposed: proposal.id, note: `Shown to the person as a proposal. Nothing has changed yet: they apply it or discard it after your answer. Don't propose it again.${inside ? ` ${INSIDE_IT}` : ""}` };
         }
       }
       return { callId: call.id, content: resultText(value), error: false };
@@ -706,7 +740,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
    * sees it, and still call it private. So, until a Private page is proposed, a later round may propose no page others
    * see, and none of what a call asked to keep Private is proposed for them, in the same round either.
    */
-  async function proposeText(caller: Caller, tool: string, input: Record<string, unknown>, meant: boolean, texts: readonly string[], line: (event: ChatEvent) => void, keep: KeepPrivate, round: number, asked: Asked): Promise<Proposal> {
+  async function proposeText(caller: Caller, tool: string, input: Record<string, unknown>, meant: boolean, texts: readonly string[], line: (event: ChatEvent) => void, keep: KeepPrivate, round: number, asked: Asked, family: Family | null): Promise<Proposal> {
     const wanted = tool === "create_page" && input["private"] === true;
     let proposal: Proposal;
     try {
@@ -714,7 +748,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         line({ type: "private" });
         throw new ToolError("invalid", PRIVATE_OFF);
       }
-      proposal = await propose(caller, tool, input);
+      proposal = await propose(caller, tool, input, family);
     } catch (error) {
       if (meant && error instanceof ToolError) {
         keep.refused ??= round;
@@ -757,11 +791,12 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
    * Whether a call for a new page or database is meant for Private: it says so, in any words but a no, or names one of
    * the person's own Private pages to go under. A model may be refused for something else, and leave that out next time.
    */
-  async function meansPrivate(caller: Caller, input: Record<string, unknown>): Promise<boolean> {
+  async function meansPrivate(caller: Caller, input: Record<string, unknown>, family: Family | null): Promise<boolean> {
     const said = input["private"];
     const no = said === undefined || said === null || said === false || said === 0 || (typeof said === "string" ? NOT_PRIVATE.test(said) : typeof said === "object" && Object.keys(said).length === 0);
     if (!no) return true;
     if (typeof input["parentId"] !== "string") return false;
+    if (proposedAs(family, input["parentId"])?.private === true) return true;
     const { rowCount } = await pool.query("SELECT 1 FROM app.page WHERE id = $1 AND workspace_id = $2 AND scope = 'private' AND owner_id = $3", [input["parentId"].replaceAll("\0", ""), caller.workspaceId, caller.userId]);
     return (rowCount ?? 0) > 0;
   }
@@ -815,7 +850,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
   }
 
   /** Any other writer's call as a proposal: its input as Apply takes it, and what it would change. */
-  async function propose(caller: Caller, tool: string, input: Record<string, unknown>): Promise<Proposal> {
+  async function propose(caller: Caller, tool: string, input: Record<string, unknown>, family: Family | null = null): Promise<Proposal> {
     const id = `pr_${randomUUID()}`;
     switch (tool) {
       case "append_to_page":
@@ -830,6 +865,14 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         return { id, tool: "edit_page", input: applied, preview: await previewEdit(tools, caller, applied) };
       }
       case "create_page": {
+        const under = proposedAs(family, input["parentId"]);
+        if (under !== null) {
+          // Inside a page of this answer that isn't made yet: the tab puts it there once that one is applied.
+          if (input["private"] === true && !under.private) throw new ToolError("invalid", "The page it goes inside will be seen by others, so it can't be Private. Leave out parentId to put it in Private, or leave out private.");
+          const applied = { parentId: null, under: under.id, title: input["title"], markdown: input["markdown"], ...(under.private ? { private: true } : {}) };
+          const { under: _under, ...alone } = applied;
+          return { id, tool: "create_page", input: applied, preview: { ...(await previewPage(tools, caller, alone)), parent: { id: under.id, title: under.title } } };
+        }
         // `private` goes with it, so a page the model meant for the person alone is never made in the workspace.
         const applied = { parentId: input["parentId"] ?? null, title: input["title"], markdown: input["markdown"], ...(input["private"] === undefined ? {} : { private: input["private"] }) };
         return { id, tool: "create_page", input: applied, preview: await previewPage(tools, caller, applied) };

@@ -375,3 +375,21 @@ describe("edge cases", () => {
     expect(under(formula.id)).toBe(`Sum ${grid().querySelector(`[data-cell="r_00001 ${formula.id}"]`)!.textContent}`);
   });
 });
+
+describe("positive: numbers on the right", () => {
+  it("marks a number column's heading, cells and total, and no other column's", async () => {
+    setup({ columnTotals: { [COST]: "sum" } });
+    await ready();
+    const marked = (selector: string) => grid().querySelector(selector)!.classList.contains("right");
+    for (const [column, is] of [[COST, true], [NOTES, false], [DONE, false]] as const) expect([`[data-heading="${column}"]`, `[data-cell="r_00001 ${column}"]`, `[data-total="${column}"]`].map(marked)).toEqual([is, is, is]);
+  });
+  it("edge case: marks a cell being edited, so its field keeps the cell's own layout", async () => {
+    setup();
+    await ready();
+    const cell = () => grid().querySelector(`[data-cell="r_00001 ${COST}"]`)!;
+    fireEvent.click(cell());
+    expect([...cell().classList]).toEqual(expect.arrayContaining(["right", "editing", "active"]));
+    fireEvent.keyDown(screen.getByLabelText("Edit Cost"), { key: "Escape" });
+    expect(cell().classList.contains("editing")).toBe(false);
+  });
+});

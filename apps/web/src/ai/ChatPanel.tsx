@@ -1,7 +1,7 @@
 import { MAX_EARLIER, shortInput, type EarlierProposal } from "@workspace/ai/earlier";
 import { MAX_MESSAGE } from "@workspace/ai/prompts";
 import { useEffect, useId, useReducer, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { claimsChange, onlyAsks } from "@workspace/ai/claims";
+import { beyondChat, claimsChange, onlyAsks } from "@workspace/ai/claims";
 import { useStill } from "../ui/still.ts";
 import { knownFigures, learnFigures, restyled } from "./figures.ts";
 import { useOnline } from "../workspace/online.ts";
@@ -114,7 +114,29 @@ export function asNewPage(p: ChatProposal): ChatProposal | null {
 export function atTop(p: ChatProposal): ChatProposal | null {
   const v = p.preview;
   if ((p.tool !== "create_page" && p.tool !== "create_database") || !("parent" in v) || v.parent === null) return null;
-  return { ...p, input: { ...p.input, parentId: null, private: v.private, from: p.input["parentId"] }, preview: { ...v, parent: null } };
+  // One inside a page that isn't made yet was for no page that could have become Private since.
+  const { under, ...input } = p.input;
+  return { ...p, input: { ...input, parentId: null, private: v.private, ...(under === undefined ? { from: p.input["parentId"] } : {}) }, preview: { ...v, parent: null } };
+}
+
+/** The card of the page a new one goes inside, when that page was proposed in the same answer (decision 0173). */
+const outerId = (p: ChatProposal): string | null => (typeof p.input["under"] === "string" ? p.input["under"] : null);
+/** A page to go inside another, once that one is made: under it by its id. */
+function insideMade(p: ChatProposal, made: string): ChatProposal {
+  const { under: _under, ...input } = p.input;
+  const v = p.preview;
+  return { ...p, input: { ...input, parentId: made }, preview: "parent" in v && v.parent !== null ? { ...v, parent: { ...v.parent, id: made } } : v };
+}
+const waits = (p: Proposed) => p.state === "open" || p.state === "failed";
+/** The cards still to apply that go inside `root`, at any depth, each after the one it goes inside. */
+function insideOf(root: Proposed, list: readonly Proposed[]): Proposed[] {
+  const inside = new Set([root.proposal.id]);
+  return list.filter((p) => {
+    const outer = outerId(p.proposal);
+    if (outer === null || !inside.has(outer) || !waits(p)) return false;
+    inside.add(p.proposal.id);
+    return true;
+  });
 }
 
 /** What switching a card to `to` is called. */
@@ -247,7 +269,8 @@ function names(said: string, title: string): boolean {
  * "this page" for one the conversation was about before. A new page goes by the one it is put under.
  */
 export function elsewhere(p: ChatProposal, asked: Pick<Asked, "pageId" | "text">): string | null {
-  if (asked.pageId === null) return null;
+  // Nor is a page inside one proposed beside it anywhere else than was asked.
+  if (asked.pageId === null || outerId(p) !== null) return null;
   const v = p.preview;
   const about = "database" in v ? [v.row, v.database].filter((it) => it !== null) : "parent" in v ? (v.parent === null ? [] : [v.parent]) : [v.page];
   if (about.length === 0 || about.some((it) => it.id === asked.pageId) || names(asked.text, about[0]!.title)) return null;
@@ -403,16 +426,33 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
   /** Only while the card is open: once Apply was sent, the first change may have been made. */
   const switchTo = (p: Proposed, other: ChatProposal) => setProposal(p.proposal.id, { proposal: other, other: p.proposal });
 
-  async function applyOne(p: Proposed) {
-    setProposal(p.proposal.id, { state: "applying", problem: null });
+  /** Applies a card, and gives the id of what it made or changed; null when it couldn't. `outer`: the page it goes inside, once made. */
+  async function applyOne(p: Proposed, outer: string | null = null): Promise<string | null> {
+    // Kept so: tried again after a lost answer, it is the same request.
+    const proposal = outer === null || outerId(p.proposal) === null ? p.proposal : insideMade(p.proposal, outer);
+    setProposal(p.proposal.id, { proposal, state: "applying", problem: null });
     try {
       // The same key on every try: a retry after a lost answer makes the change once.
-      const result = await apply({ chatId, tool: p.proposal.tool, input: p.proposal.input, idempotencyKey: p.key });
-      setProposal(p.proposal.id, { state: "applied", made: madeAt(p.proposal, result) });
+      const result = await apply({ chatId, tool: proposal.tool, input: proposal.input, idempotencyKey: p.key });
+      const made = madeAt(proposal, result);
+      setProposal(p.proposal.id, { state: "applied", made });
+      return made;
     } catch (e) {
       const status_ = (e as { status?: number }).status;
       if (status_ === 409) setProposal(p.proposal.id, { state: "changed" });
       else setProposal(p.proposal.id, { state: "failed", problem: messageOf(e, "Press Apply again in a minute: the change is only made once.") });
+      return null;
+    }
+  }
+
+  /** A page and those inside it, outer ones first. Where one can't be made, those inside it stay as they were. */
+  async function applyAll(root: Proposed, inside: readonly Proposed[], rootOuter: string | null) {
+    for (const p of inside) setProposal(p.proposal.id, { state: "applying", problem: null });
+    const made = new Map<string, string | null>([[root.proposal.id, await applyOne(root, rootOuter)]]);
+    for (const p of inside) {
+      const outer = made.get(outerId(p.proposal)!) ?? null;
+      if (outer === null) setProposal(p.proposal.id, { state: "open" });
+      made.set(p.proposal.id, outer === null ? null : await applyOne(p, outer));
     }
   }
 
@@ -500,16 +540,36 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
                   ))}
                 </p>
               )}
-              {entry.proposals.map((p) => (
-                <ProposalCard key={p.proposal.id} p={p} other={entry.asked === undefined ? null : elsewhere(p.proposal, entry.asked)} writing={!entry.done} onApply={() => void applyOne(p)} onDiscard={() => setProposal(p.proposal.id, { state: "discarded" })} onSwitch={(other) => switchTo(p, other)} asked={entry.asked?.text ?? ""} onAgain={() => void send(p.proposal.tool === "create_database" ? ASK_TABLE_AGAIN : ASK_AGAIN, entry.asked)} busy={busy} pageHref={pageHref} onOpenPage={onOpenPage} />
-              ))}
+              {entry.proposals.map((p) => {
+                const outer = entry.proposals.find((o) => o.proposal.id === outerId(p.proposal));
+                const inside = entry.done ? insideOf(p, entry.proposals) : [];
+                return (
+                  <ProposalCard
+                    key={p.proposal.id}
+                    p={p}
+                    outer={outerId(p.proposal) === null || outer?.made ? null : { title: proposalName(outer?.proposal), gone: outer === undefined || outer.state === "discarded" || outer.state === "changed" }}
+                    inside={inside.length}
+                    onApplyAll={() => void applyAll(p, inside, outer?.made ?? null)}
+                    other={entry.asked === undefined ? null : elsewhere(p.proposal, entry.asked)}
+                    writing={!entry.done}
+                    onApply={() => void applyOne(p, outer?.made ?? null)}
+                    onDiscard={() => setProposal(p.proposal.id, { state: "discarded" })}
+                    onSwitch={(other) => switchTo(p, other)}
+                    asked={entry.asked?.text ?? ""}
+                    onAgain={() => void send(p.proposal.tool === "create_database" ? ASK_TABLE_AGAIN : ASK_AGAIN, entry.asked)}
+                    busy={busy}
+                    pageHref={pageHref}
+                    onOpenPage={onOpenPage}
+                  />
+                );
+              })}
               {/* Read from what the server sent, not from the model's words, which may claim a change it never proposed. */}
               {i === shown.length - 1 && entry.done && entry.text !== "" && entry.problem === null && entry.proposals.length === 0 && entry.privateOff === true ? (
                 // Not "Ask for it as a change": asked again in those words, the page could be offered to the workspace.
                 <p className="chat-nothing">This answer didn't propose anything, because chat needs your permission to make a Private page.{refusedPrivate ? "" : " It has it now, so ask again."}</p>
-              ) : i === shown.length - 1 && entry.done && entry.text !== "" && entry.problem === null && entry.proposals.length === 0 && entry.again === true ? (
-                // Asked for as a change already: the same button would only come to the same.
-                <p className="chat-nothing">Chat couldn't make this change. It can make pages, databases and rows, and change pages and rows. It can't change a database's columns.</p>
+              ) : i === shown.length - 1 && entry.done && entry.text !== "" && entry.problem === null && entry.proposals.length === 0 && (entry.again === true || (beyondChat(entry.asked?.text ?? "") && !claimsChange(entry.text))) ? (
+                // Asked for as a change already, or one chat has no tool for: the button would only come to the same.
+                <p className="chat-nothing">Chat couldn't make this change. It can make pages, databases and rows, and change pages and rows. It can't change a database's columns or views, or how things look.</p>
               ) : i === shown.length - 1 && entry.done && entry.text !== "" && entry.problem === null && entry.proposals.length === 0 && (claimsChange(entry.text) || !onlyAsks(entry.asked?.text ?? "")) ? (
                 <p className="chat-nothing">
                   {claimsChange(entry.text) && !stands(shown.slice(0, i)) ? "Nothing was added or changed, whatever this answer says." : "This answer didn't propose or make any changes."}{" "}
@@ -594,14 +654,18 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
   );
 }
 
-type CardProps = { p: Proposed; /** What the person asked for, in their words. */ asked: string; /** The title of the page it changes, where that isn't the one open when it was asked for. */ other: string | null; busy: boolean; /** Whether the answer it came in is still being written. */ writing: boolean; onApply: () => void; onDiscard: () => void; onSwitch: (other: ChatProposal) => void; onAgain: () => void; pageHref: (pageId: string) => string; onOpenPage: (pageId: string) => void };
+/** The title a new page's card gives it. */
+const proposalName = (p: ChatProposal | undefined): string => (p !== undefined && "title" in p.preview ? p.preview.title?.trim() : "") || "Untitled";
 
-function ProposalCard({ p, asked, other, busy, writing, onApply, onDiscard, onSwitch, onAgain, pageHref, onOpenPage }: CardProps) {
+type CardProps = { p: Proposed; /** The page it goes inside, while that isn't made: `gone` when it won't be. */ outer: { title: string; gone: boolean } | null; /** How many cards still to apply go inside this one. */ inside: number; onApplyAll: () => void; /** What the person asked for, in their words. */ asked: string; /** The title of the page it changes, where that isn't the one open when it was asked for. */ other: string | null; busy: boolean; /** Whether the answer it came in is still being written. */ writing: boolean; onApply: () => void; onDiscard: () => void; onSwitch: (other: ChatProposal) => void; onAgain: () => void; pageHref: (pageId: string) => string; onOpenPage: (pageId: string) => void };
+
+function ProposalCard({ p, outer, inside, onApplyAll, asked, other, busy, writing, onApply, onDiscard, onSwitch, onAgain, pageHref, onOpenPage }: CardProps) {
   const v = p.proposal.preview;
   const title = proposalTitle(p.proposal);
   const warning = useId();
   const wrong = "table" in v ? wrongCount(asked, v.table.count) : null;
   const wrongId = useId();
+  const outerNote = useId();
   const warns = other !== null && (p.state === "open" || p.state === "applying" || p.state === "failed");
   // Until its answer is finished, a new title may still be replaced by a corrected one, whose Apply can land just where
   // this one's was: neither can be pressed before then (decision 0133).
@@ -645,11 +709,21 @@ function ProposalCard({ p, asked, other, busy, writing, onApply, onDiscard, onSw
       ) : null}
       {/* Beside the model's words, which may say it is done already. */}
       {p.state === "open" ? <p className="hint">{held ? "Nothing has changed. You can apply this once the answer is finished." : "Nothing changes until you press Apply."}</p> : null}
+      {outer !== null && waits(p) ? (
+        <p id={outerNote} className="hint">
+          {outer.gone ? `This was to go inside “${outer.title}”, which isn't being made.` : `This goes inside “${outer.title}”: apply that one first.`}
+        </p>
+      ) : null}
       {p.state === "open" || p.state === "failed" || p.state === "applying" ? (
         <div className="actions">
-          <button type="button" onClick={once(onApply)} disabled={held || p.state === "applying"} aria-describedby={[warns ? warning : "", wrong === null ? "" : wrongId].join(" ").trim() || undefined}>
+          <button type="button" onClick={once(onApply)} disabled={held || outer !== null || p.state === "applying"} aria-describedby={[warns ? warning : "", outer === null ? "" : outerNote, wrong === null ? "" : wrongId].join(" ").trim() || undefined}>
             {p.state === "applying" ? "Applying…" : "Apply"}
           </button>
+          {inside > 0 && outer === null && waits(p) ? (
+            <button type="button" onClick={once(onApplyAll)}>
+              Apply all {inside + 1} pages
+            </button>
+          ) : null}
           <button type="button" className="link" onClick={once(onDiscard)} disabled={held || p.state === "applying"}>
             Discard
           </button>

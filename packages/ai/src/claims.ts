@@ -56,6 +56,26 @@ export function claimsChange(answer: string): boolean {
     .some((s) => !DENIED.test(s) && !PAST.test(s) && !(SUMMED.test(s) && !PLACED.test(s)) && [...CLAIMS, ...PASSIVE].some((r) => r.test(s)));
 }
 
+/**
+ * Whether what was asked for is a change chat has no tool for (decision 0173): how something looks, or a database's
+ * columns, views, filters and sorts. Read only where nothing was proposed, to offer no second try that would come to the
+ * same. Unsure, it isn't: "add a line about column widths" can be done.
+ */
+const START = "^(?:(?:can|could|would|will) you |please |now |then |and |also )*";
+const PART = "(?:calculated |computed |formula |number |date |text |new |extra |second |third )*(?:columns?|propert(?:y|ies)|views?|filters?|formulas?)";
+/** A word between "add a" and "column": not one that makes the column part of something else ("a table with columns"). */
+const BETWEEN = "(?!(?:with|about|of|on|in|into|to|from|for|and|saying)\\b)\\S+ ";
+const BEYOND = [
+  any(`${START}(?:(?:left|right|cent(?:er|re))[- ]?(?:justif|align)|align|cent(?:er|re) the|(?:re)?colou?r (?:the|this|my|all)|widen|resize|freeze)`),
+  any(`${START}(?:add|create|make|insert|remove|delete|hide|unhide|move|rename|turn on|turn off) (?:${BETWEEN}){0,3}${PART}\\b(?! (?:about|on|of|that|which|saying|describing|explaining)\\b)`),
+  any(`${START}(?:sort|filter|group) (?:the |this |my )?(?:table|database|rows|column|view)\\b`),
+  any("\\b(?:numbers?|text|columns?|values?|cells?) (?:(?:to|on) the (?:right|left)|(?:right|left|cent(?:er|re))[- ]?(?:justified|aligned))\\s*[.!?]?$"),
+];
+export const beyondChat = (said: string): boolean => {
+  const text = said.trim().replace(/[\u2018\u2019]/g, "'");
+  return text.length <= 300 && !onlyAsks(text) && !/\bpages?\b|\brows? (?:for|with|named|called)\b/i.test(text) && BEYOND.some((r) => r.test(text));
+};
+
 /** One question to answer, with nothing in it to change: "What is the total income?" Anything unsure isn't one. */
 const ASKS = /^(?!(?:how|what) about\b|what if\b|why not\b)(?:what|what's|which|who|whose|when|where|why|how)\b(?:[^.!?\n]|[.](?=\S))*\?$/i;
 const CHANGES = /\b(?:add|creat|renam|updat|chang|edit|delet|remov|mov|insert|append|replac|propos|sav|writ|rewrit|mak|made|put|set|fix|turn|giv|record|merg|need|should|could|would|can|please)(?:e|ed|es|s|ing|ting)?\b/i;

@@ -475,7 +475,7 @@ describe("positive, chat (M6 PR 2c)", () => {
     expect(JSON.parse(seen[0]!.init.body as string)).toEqual(chat);
     expect(headers(seen[0]!)[WORKSPACE_HEADER]).toBe("w_1");
     // What this app can show, which the server offers a model by (decision 0158).
-    expect(headers(seen[0]!)["x-chat-shows"]).toBe("database");
+    expect(headers(seen[0]!)["x-chat-shows"]).toBe("database, family");
     // Only when an earlier change stands, and beside the body: an earlier server refuses a field it doesn't know.
     expect(headers(seen[0]!)).not.toHaveProperty(STANDS_HEADER);
     await api.askChat({ ...chat, stands: true }, new AbortController().signal, () => {});

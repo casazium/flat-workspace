@@ -1454,12 +1454,12 @@ describe("asked for as a change, and still none", () => {
       t.line({ type: "done", stop: "end" });
       await t.end();
     };
-    t.send("add a column to this database");
-    await answered("Add a column called City.");
+    t.send("write it as a row");
+    await answered("Ann, Oslo.");
     fireEvent.click(screen.getByRole("button", { name: "Ask for it as a change" }));
     expect(t.asked[1]!.messages.at(-1)!.text).toBe(ASK_FOR_CHANGE);
     await answered("I can't do that.");
-    expect(screen.getByText("Chat couldn't make this change. It can make pages, databases and rows, and change pages and rows. It can't change a database's columns.")).toBeTruthy();
+    expect(screen.getByText("Chat couldn't make this change. It can make pages, databases and rows, and change pages and rows. It can't change a database's columns or views, or how things look.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Ask for it as a change" })).toBeNull();
     t.send("then write the text");
     await answered("Some text.");
@@ -1646,5 +1646,183 @@ describe("a card held still while it's pressed", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("asked for what chat has no tool for", () => {
+  const CANT = /Chat couldn't make this change\. .* or how things look\./;
+  const answered = async (asked: string, text: string) => {
+    const t = setup();
+    t.send(asked);
+    t.line({ type: "text", text });
+    t.line({ type: "done", stop: "end" });
+    await t.end();
+  };
+  it("positive: says what chat can change, with no button that would come to the same", async () => {
+    await answered("right justify the numbers in the monthly spend column", "I can't change how a column looks.");
+    expect(screen.getByText(CANT)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Ask for it as a change" })).toBeNull();
+  });
+  it("negative: still offers the button for what chat can do, and denies an answer that says it did it", async () => {
+    await answered("create a table with columns for name and city", "| Name | City |");
+    expect(screen.queryByText(CANT)).toBeNull();
+    expect(screen.getByRole("button", { name: "Ask for it as a change" })).toBeTruthy();
+    cleanup();
+    await answered("add a column to this database", "I added a column to the database.");
+    expect(screen.queryByText(CANT)).toBeNull();
+    expect(screen.getByText(WHATEVER)).toBeTruthy();
+  });
+});
+
+/** A page proposed with others inside it (decision 0173). */
+const newPage = (id: string, title: string, under: ChatProposal | null = null, isPrivate = false): ChatProposal => ({
+  id, tool: "create_page",
+  input: { parentId: null, ...(under === null ? {} : { under: under.id }), title, markdown: `On ${title}`, ...(isPrivate ? { private: true } : {}) },
+  preview: { parent: under === null ? null : { id: under.id, title: proposalPage(under) }, private: isPrivate, title, markdown: `On ${title}` },
+});
+const proposalPage = (p: ChatProposal) => String(p.input["title"]);
+const ANIMALS = newPage("pr_a", "Animals");
+const CATS = newPage("pr_c", "Cats", ANIMALS);
+const DOGS = newPage("pr_d", "Dogs", ANIMALS);
+const KITTENS = newPage("pr_k", "Kittens", CATS);
+const page = (title: string) => within(screen.getByRole("region", { name: new RegExp(`^Proposed: New page “${title}”`) }));
+const applyOf = (title: string) => page(title).getByRole<HTMLButtonElement>("button", { name: "Apply" });
+async function family(proposals: ChatProposal[] = [ANIMALS, CATS, DOGS, KITTENS], over: Partial<ChatPanelProps> = {}) {
+  const t = setup(over);
+  // The page's id is its title: p_Animals.
+  t.setApply(async () => ({ pageId: `p_${String(t.applied.at(-1)!.input["title"])}` }));
+  t.send("a page on animals with pages in it");
+  for (const proposal of proposals) t.line({ type: "proposal", proposal });
+  return t;
+}
+const sent = (t: Awaited<ReturnType<typeof family>>) => t.applied.map((a) => [a.input["title"], a.input["parentId"]]);
+
+describe("positive: a page and the pages inside it", () => {
+  it("applies them all from the outer one's card, each under the page just made", async () => {
+    const t = await family();
+    await t.end();
+    fireEvent.click(page("Animals").getByRole("button", { name: "Apply all 4 pages" }));
+    await waitFor(() => expect(screen.getAllByText(/Applied\./)).toHaveLength(4));
+    expect(sent(t)).toEqual([["Animals", null], ["Cats", "p_Animals"], ["Dogs", "p_Animals"], ["Kittens", "p_Cats"]]);
+    expect(t.applied.every((a) => !("under" in a.input))).toBe(true);
+    expect(new Set(t.applied.map((a) => a.idempotencyKey)).size).toBe(4);
+  });
+
+  it("applies one at a time too: one inside waits for the page above, then goes under it", async () => {
+    const t = await family();
+    await t.end();
+    expect(applyOf("Cats").disabled).toBe(true);
+    expect(page("Cats").getByText("This goes inside “Animals”: apply that one first.")).toBeTruthy();
+    fireEvent.click(applyOf("Animals"));
+    await waitFor(() => expect(applyOf("Cats").disabled).toBe(false));
+    expect(page("Cats").queryByText(/apply that one first/)).toBeNull();
+    fireEvent.click(page("Cats").getByRole("button", { name: "Apply all 2 pages" }));
+    await waitFor(() => expect(screen.getAllByText(/Applied\./)).toHaveLength(3));
+    expect(sent(t)).toEqual([["Animals", null], ["Cats", "p_Animals"], ["Kittens", "p_Cats"]]);
+    expect(applyOf("Dogs").disabled).toBe(false);
+  });
+});
+
+describe("negative: a page and the pages inside it", () => {
+  it("makes none inside a page that couldn't be made, and the same button tries again with the same keys", async () => {
+    const t = await family();
+    t.setApply(async () => Promise.reject(new ApiError(500, "no")));
+    await t.end();
+    fireEvent.click(page("Animals").getByRole("button", { name: "Apply all 4 pages" }));
+    await waitFor(() => expect(page("Animals").getByRole("alert")).toBeTruthy());
+    expect(t.applied).toHaveLength(1);
+    expect(applyOf("Cats").disabled).toBe(true);
+    t.setApply(async () => ({ pageId: `p_${String(t.applied.at(-1)!.input["title"])}` }));
+    fireEvent.click(page("Animals").getByRole("button", { name: "Apply all 4 pages" }));
+    await waitFor(() => expect(screen.getAllByText(/Applied\./)).toHaveLength(4));
+    expect(t.applied[1]!.idempotencyKey).toBe(t.applied[0]!.idempotencyKey);
+  });
+
+  it("goes on past one inside that couldn't be made, leaving only what is inside that one", async () => {
+    const t = await family();
+    t.setApply(async () => {
+      const title = String(t.applied.at(-1)!.input["title"]);
+      if (title === "Cats") throw new ApiError(500, "no");
+      return { pageId: `p_${title}` };
+    });
+    await t.end();
+    fireEvent.click(page("Animals").getByRole("button", { name: "Apply all 4 pages" }));
+    await waitFor(() => expect(screen.getAllByText(/Applied\./)).toHaveLength(2));
+    expect(sent(t).map(([title]) => title)).toEqual(["Animals", "Cats", "Dogs"]);
+    expect(page("Kittens").getByText("This goes inside “Cats”: apply that one first.")).toBeTruthy();
+    t.setApply(async () => ({ pageId: "p_x" }));
+    fireEvent.click(applyOf("Cats"));
+    await waitFor(() => expect(applyOf("Kittens").disabled).toBe(false));
+    // Tried again as the same request: the same key and the same page above.
+    expect(t.applied[3]).toEqual(t.applied[1]);
+  });
+
+  it("says when the page above won't be made, and one inside can go at the top instead", async () => {
+    const t = await family();
+    await t.end();
+    fireEvent.click(page("Animals").getByRole("button", { name: "Discard" }));
+    expect(page("Cats").getByText("This was to go inside “Animals”, which isn't being made.")).toBeTruthy();
+    expect(applyOf("Cats").disabled).toBe(true);
+    fireEvent.click(page("Cats").getByRole("button", { name: "Put it at the top of the workspace instead" }));
+    fireEvent.click(applyOf("Cats"));
+    await waitFor(() => expect(screen.getByText(/Applied\./)).toBeTruthy());
+    expect(t.applied[0]!.input).toEqual({ parentId: null, title: "Cats", markdown: "On Cats", private: false });
+  });
+});
+
+describe("edge cases: a page and the pages inside it", () => {
+  it("offers them all only once the answer is done, and not for a page with none left inside", async () => {
+    const t = await family([ANIMALS, CATS]);
+    expect(page("Animals").queryByRole("button", { name: /Apply all/ })).toBeNull();
+    await t.end();
+    expect(page("Animals").getByRole("button", { name: "Apply all 2 pages" })).toBeTruthy();
+    expect(page("Cats").queryByRole("button", { name: /Apply all/ })).toBeNull();
+    fireEvent.click(page("Cats").getByRole("button", { name: "Discard" }));
+    expect(page("Animals").queryByRole("button", { name: /Apply all/ })).toBeNull();
+  });
+
+  it("leaves out one that was discarded, and what is inside it", async () => {
+    const t = await family();
+    await t.end();
+    fireEvent.click(page("Cats").getByRole("button", { name: "Discard" }));
+    fireEvent.click(page("Animals").getByRole("button", { name: "Apply all 2 pages" }));
+    await waitFor(() => expect(screen.getAllByText(/Applied\./)).toHaveLength(2));
+    expect(sent(t)).toEqual([["Animals", null], ["Dogs", "p_Animals"]]);
+  });
+
+  it("can't be pressed twice while they are made, and the second click of a double one does nothing", async () => {
+    const t = await family([ANIMALS, CATS]);
+    let made: (() => void) | null = null;
+    t.setApply(() => new Promise((resolve) => (made = () => resolve({ pageId: "p_x" }))));
+    await t.end();
+    fireEvent.click(page("Animals").getByRole("button", { name: "Apply all 2 pages" }), { detail: 2 });
+    expect(t.applied).toEqual([]);
+    fireEvent.click(page("Animals").getByRole("button", { name: "Apply all 2 pages" }));
+    expect(screen.getAllByRole<HTMLButtonElement>("button", { name: "Applying…" }).map((b) => b.disabled)).toEqual([true, true]);
+    expect(screen.queryByRole("button", { name: /Apply all/ })).toBeNull();
+    await act(async () => made!());
+    await act(async () => made!());
+    expect(t.applied).toHaveLength(2);
+  });
+
+  it("isn't said to be for another page than the open one, and stays Private at the top", async () => {
+    const mine = newPage("pr_m", "Mine", null, true);
+    const t = await family([mine, newPage("pr_n", "Deeper", mine, true)]);
+    await t.end();
+    expect(screen.queryByText(/Check the page/)).toBeNull();
+    fireEvent.click(page("Deeper").getByRole("button", { name: "Put it at the top of your Private pages instead" }));
+    fireEvent.click(applyOf("Deeper"));
+    await waitFor(() => expect(t.applied).toHaveLength(1));
+    expect(t.applied[0]!.input["private"]).toBe(true);
+  });
+
+  it("goes back with the next question as it was applied, under the page made", async () => {
+    const t = await family([ANIMALS, CATS]);
+    await t.end();
+    fireEvent.click(page("Animals").getByRole("button", { name: "Apply all 2 pages" }));
+    await waitFor(() => expect(screen.getAllByText(/Applied\./)).toHaveLength(2));
+    t.send("thanks");
+    expect(t.asked[1]!.messages[1]!.proposals).toMatchObject([{ made: "p_Animals", state: "applied" }, { made: "p_Cats", input: { parentId: "p_Animals" } }]);
+    await t.end();
   });
 });

@@ -61,7 +61,7 @@ An admin types the endpoint's address and our server connects to it, so it must 
 - **Private networks:** public addresses only, unless `AI_PRIVATE_ENDPOINTS=on` on a self-hosted install, which also allows http. The server's own name is refused either way.
 - **Lookups:** the name is looked up once and every answer checked. The connection goes to an address that was checked, never to a second lookup.
 - **No redirect is followed.**
-- **Limits:** one clock of three minutes for everything, headers and a stalled body included, and at most 2 MB of reply, counted after decompression.
+- **Limits:** one clock of three minutes (ten for chat since [decision 0173](0173-chat-that-finishes.md)) for everything, headers and a stalled body included, and at most 2 MB of reply, counted after decompression.
 - **Isolation:** a connection of its own, no proxy from the environment, and none of the SDK's headers that describe our machine.
 
 The `openai` SDK is given this fetcher for endpoints and has no way round it.
