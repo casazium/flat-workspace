@@ -33,6 +33,17 @@ function run(command: string, args: string[], options: { cwd?: string; env?: Nod
   if (result.status !== 0) throw new Error(`e2e stack: ${command} ${args.join(" ")} failed (${result.status ?? result.signal})`);
 }
 
+/** Fetches PowerSync's image where it isn't there yet, three times at most: a registry that fails for a moment isn't a failed test. */
+async function fetchImage(): Promise<void> {
+  const pull = [...COMPOSE, "pull", "--policy", "missing", "powersync-e2e"];
+  for (let left = 2; left > 0; left--) {
+    if (spawnSync("docker", pull, { stdio: "inherit" }).status === 0) return;
+    console.error("e2e stack: the image couldn't be fetched; trying again in 10 seconds");
+    await new Promise((resolve) => setTimeout(resolve, 10_000));
+  }
+  run("docker", pull);
+}
+
 /**
  * Stops the e2e PowerSync, then makes its database and storage again. Its replication slot lives in flat_e2e and would
  * stop the drop, so it goes first; PowerSync makes a new one when it starts.
@@ -71,6 +82,7 @@ const stop = () => {
 if (import.meta.url === `file://${process.argv[1]}`) {
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
+  await fetchImage();
   await freshDatabases();
   writeFileSync(E2E_MAIL_FILE, "");
   // PowerSync replicates from the publication the migrations make, so they run before it starts.
