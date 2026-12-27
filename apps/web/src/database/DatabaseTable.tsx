@@ -302,6 +302,8 @@ export function DatabaseTable(props: DatabaseTableProps) {
     run(() => writes.setCells(row.id, { [property.id]: null }));
   };
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    // A total's menu is drawn outside the table, but React sends its keys here too.
+    if ((e.target as Element).closest('[role="menu"]') !== null) return;
     if (editing !== null) {
       // The table has the keyboard, though a cell is open: a press on its empty part took it.
       const field = e.target === grid.current ? grid.current?.querySelector<HTMLElement>(".cell input") : undefined;
@@ -309,8 +311,8 @@ export function DatabaseTable(props: DatabaseTableProps) {
       else field?.focus();
       return;
     }
-    // A total's menu is drawn outside the table, but React sends its keys here too; and an arrow opens it.
-    if (e.defaultPrevented || !e.currentTarget.contains(e.target as Element)) return;
+    // An arrow on a total opens its menu.
+    if (e.defaultPrevented) return;
     // A key on a button of the table's own is that button's (decision 0172), not the selected cell's. An arrow still goes
     // to the rows, and takes the keyboard with it.
     if ((e.target as Element).closest(BUTTONS) !== null) {
@@ -599,7 +601,6 @@ export function DatabaseTable(props: DatabaseTableProps) {
                 onTotal={onTotal}
                 properties={live}
                 drawn={shownCols}
-                people={people}
                 computed={computed}
                 titleWidth={titleWidth}
                 widths={colWidths}

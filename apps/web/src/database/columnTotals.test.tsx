@@ -157,7 +157,7 @@ describe("negative", () => {
     fireEvent.keyDown(figure(COST), { key: "ArrowDown" });
     const item = within(screen.getByRole("menu")).getByRole("menuitemradio", { name: "Highest" });
     expect(document.activeElement).not.toBe(grid());
-    for (const key of ["Enter", "7"]) expect([key, fireEvent.keyDown(item, { key })]).toEqual([key, true]);
+    for (const key of ["Enter", "7", "Delete", "Backspace"]) expect([key, fireEvent.keyDown(item, { key })]).toEqual([key, true]);
     fireEvent.keyDown(item, { key: "ArrowDown" });
     expect(document.activeElement).not.toBe(grid());
     fireEvent.keyDown(item, { key: "Escape" });
@@ -186,6 +186,34 @@ describe("negative", () => {
     await waitFor(() => expect(line()).toBeNull());
     await act(() => rows.put("database_property", { ...now, property: JSON.stringify(PROPS.number) }));
     await waitFor(() => expect(under(COST)).toBe(`Sum ${numbers.cell(6_000)}`));
+  });
+
+  it("keeps a refused value that is open when a total's menu is closed with Escape", async () => {
+    setup({ columnTotals: { [COST]: "sum" } });
+    await waitFor(() => expect(under(COST)).toBe(`Sum ${numbers.cell(6_000)}`));
+    fireEvent.click(grid().querySelector(`[data-cell="r_00001 ${COST}"]`)!);
+    fireEvent.change(screen.getByLabelText("Edit Cost"), { target: { value: "abc" } });
+    fireEvent.keyDown(screen.getByLabelText("Edit Cost"), { key: "Enter" });
+    fireEvent.click(figure(COST));
+    fireEvent.keyDown(within(screen.getByRole("menu")).getByRole("menuitemradio", { name: "Sum" }), { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.getByLabelText<HTMLInputElement>("Edit Cost").value).toBe("abc");
+  });
+
+  it("calls rows filtered only for a filter that applies", async () => {
+    const works = { propertyId: COST, operator: "greaterThan", value: 0 };
+    const none = [
+      { propertyId: COST, operator: "greaterThan" },
+      { propertyId: `p_${"gone".padEnd(22, "0")}`, operator: "isEmpty" },
+      { propertyId: DONE, operator: "greaterThan", value: 1 },
+    ];
+    for (const filter of none) {
+      setup({ columnTotals: { title: "rows" }, filters: [filter] as View["filters"] });
+      await waitFor(() => expect(under("title")).toBe("3 rows"));
+      cleanup();
+    }
+    setup({ columnTotals: { title: "rows" }, filters: [...none, works] as View["filters"] });
+    await waitFor(() => expect(under("title")).toBe("3 of 3 rows"));
   });
 
   it("doesn't call rows filtered for a filter that hides none yet, and has no line without a view", async () => {
@@ -227,6 +255,54 @@ describe("edge cases", () => {
     expect(grid().scrollTop).toBe(200 * ROW_HEIGHT - (DEFAULT_VIEWPORT.height - HEADER_HEIGHT - TOTALS_HEIGHT));
   });
 
+  it("scrolls what takes the keyboard clear of the line, only while there is one", async () => {
+    const { rows } = setup({ columnTotals: { [COST]: "sum" } });
+    await waitFor(() => expect(line()).not.toBeNull());
+    expect(grid().style.scrollPaddingBottom).toBe(`${TOTALS_HEIGHT}px`);
+    await arrives(rows, { columnTotals: {} });
+    await waitFor(() => expect(line()).toBeNull());
+    expect(grid().style.scrollPaddingBottom).toBe("");
+  });
+
+  it("leaves the keyboard with the table when the last total goes, and where it was otherwise", async () => {
+    const { rows } = setup({ columnTotals: { [COST]: "sum" } });
+    await waitFor(() => expect(line()).not.toBeNull());
+    act(() => figure(COST).focus());
+    fireEvent.click(figure(COST));
+    choose("None");
+    await waitFor(() => expect(line()).toBeNull());
+    expect(document.activeElement).toBe(grid());
+    await waitFor(() => expect(stored(rows)).toBeUndefined());
+    await arrives(rows, { columnTotals: { [COST]: "sum" } });
+    await waitFor(() => expect(line()).not.toBeNull());
+    const tab = screen.getByRole("tab", { name: "All" });
+    act(() => tab.focus());
+    await arrives(rows, { columnTotals: {} });
+    await waitFor(() => expect(line()).toBeNull());
+    expect(document.activeElement).toBe(tab);
+  });
+
+  it("never shows a figure under another's name, or beside a row count that isn't its own, while the next is worked out", async () => {
+    const real = totals.figureOf;
+    const seen: string[] = [];
+    vi.spyOn(totals, "figureOf").mockImplementation((...a) => {
+      // What the person sees while a figure is being worked out.
+      seen.push(`${under("title")} | ${under(COST)}`);
+      return real(...a);
+    });
+    const { rows } = setup({ columnTotals: { title: "rows", [COST]: "sum" } });
+    await waitFor(() => expect(under(COST)).toBe(`Sum ${numbers.cell(6_000)}`));
+    seen.length = 0;
+    await arrives(rows, { filters: [{ propertyId: COST, operator: "greaterThan", value: 1_000 }] });
+    await waitFor(() => expect(under(COST)).toBe(`Sum ${numbers.cell(5_000)}`));
+    expect(new Set(seen)).toEqual(new Set([`3 rows | Sum ${numbers.cell(6_000)}`]));
+    seen.length = 0;
+    fireEvent.click(figure(COST));
+    choose("Highest");
+    await waitFor(() => expect(under(COST)).toBe(`Highest ${numbers.cell(3_000)}`));
+    expect(new Set(seen)).toEqual(new Set(["2 of 3 rows | Highest "]));
+  });
+
   it("drags a row no lower than the last in sight, not behind the totals", async () => {
     const { rows } = setup({ columnTotals: { [COST]: "sum" } }, { count: 100 });
     await waitFor(() => expect(line()).not.toBeNull());
@@ -248,7 +324,7 @@ describe("edge cases", () => {
     fireEvent.pointerUp(window);
     grid().scrollTop = 900;
     fireEvent.scroll(grid());
-    await act(async () => {});
+    await act(() => new Promise((r) => setTimeout(r, 100)));
     expect(worked).not.toHaveBeenCalled();
     await setCells(rows, "r_00001", { [COST]: 0 });
     await waitFor(() => expect(under(COST)).toBe(`Sum ${numbers.cell(5_049_000)}`));
@@ -279,9 +355,23 @@ describe("edge cases", () => {
     await waitFor(() => expect([under("title"), under(NOTES), under(DONE)]).toEqual(["3 rows", "Empty 3", "Not checked 2"]));
   });
 
-  it("says Not available for a formula it can't work out, and doesn't add 0", async () => {
+  it("fits a column to its total when that is the longest thing in it", async () => {
+    const { rows } = setup({ columnTotals: { [COST]: "average" } }, { cells: () => ({ [COST]: 1 }) });
+    await waitFor(() => expect(under(COST)).toBe("Average 1"));
+    fireEvent.click(heading("Cost"));
+    const panel = screen.getByRole("dialog", { name: "Property Cost" });
+    // Without a canvas, a letter counts for 8 pixels: "Average 1" is longer than Cost and 1, and "Average 16,777,215" more so.
+    await act(() => rows.put("row_values", { ...(rows.db.prepare("SELECT * FROM row_values WHERE id = 'r_00001'").get() as { id: string }), cells: JSON.stringify({ [COST]: 50_331_643 }) }));
+    const longest = `Average ${numbers.average(16_777_215)}`;
+    await waitFor(() => expect(under(COST)).toBe(longest));
+    fireEvent.click(within(panel).getByRole("button", { name: "Fit to values" }));
+    await waitFor(() => expect(Number.parseInt(line()!.querySelector<HTMLElement>(`[data-total="${COST}"]`)!.style.width, 10)).toBe(longest.length * 8 + 18));
+  });
+
+  it("says what a formula's cells say when it can't be worked out, and doesn't add 0", async () => {
     const formula = { id: `p_${"formula".padEnd(22, "0")}`, name: "Worked", type: "formula", version: 0, deletedAt: null } as Property;
     setup({ columnTotals: { [formula.id]: "sum" } }, { properties: [PROPS.number, formula] });
-    await waitFor(() => expect(under(formula.id)).toMatch(/^Sum (–|Not available|Calculating…|Needs a newer app|\d errors)$/));
+    await waitFor(() => expect(under(formula.id)).toMatch(/^Sum \D+$/));
+    expect(under(formula.id)).toBe(`Sum ${grid().querySelector(`[data-cell="r_00001 ${formula.id}"]`)!.textContent}`);
   });
 });

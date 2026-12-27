@@ -176,6 +176,8 @@ test("a 10,000-row database filters and sorts on the real stack", async ({ brows
   const config = info.project.name;
   const workspaceId = `w_benchdb_${randomBytes(4).toString("hex")}`;
   const out = execFileSync("node", ["src/admin/bin.ts", "invite", workspaceId, "Bench", "Studio", "--uses", String(RUNS + 2), "--role", "member"], { cwd: `${root}apps/server`, env, encoding: "utf8" });
+  // Each run joins as a new member, and Free has three.
+  execFileSync("node", ["src/admin/bin.ts", "plan", workspaceId, "team"], { cwd: `${root}apps/server`, env, encoding: "utf8" });
   const invite = new URL(/link:\s+(\S+)/.exec(out)![1]!);
   const { tasks, notes } = await seed(workspaceId);
 

@@ -2,7 +2,7 @@ import { cellValue, exactTotal, extremeAt, displayValue, prepareStoredReader, ty
 import { TITLE_REF, type Property } from "@workspace/schema";
 import { cellProblem, isWritable } from "@workspace/schema/cells";
 import type { DatabaseRow } from "../rows/databases.ts";
-import { cellText, numbers, type Person } from "./cells.ts";
+import { cellText, numbers } from "./cells.ts";
 import { STATE_TEXT, type Computed } from "./computed.ts";
 import { UTC } from "./views.ts";
 
@@ -65,30 +65,32 @@ const rowsText = (n: number) => `${count(n)} ${n === 1 ? "row" : "rows"}`;
 export const rowCount = (shown: number, all: number, filtered: boolean): string => (filtered ? `${count(shown)} of ${rowsText(all)}` : rowsText(shown));
 
 /** A column's figure over `rows`, as text. `kind` is one `totalsFor` gives for it. */
-export function figureOf(kind: TotalKind, property: Property, rows: readonly DatabaseRow[], people: readonly Person[], computed: Computed | null): string {
+export function figureOf(kind: TotalKind, property: Property, rows: readonly DatabaseRow[], computed: Computed | null): string {
   if (property.type === "relation") {
     if (computed === null) return NO_FIGURE;
     const filled = rows.filter((row) => computed.links(row.id, property.id).length > 0).length;
     return count(kind === "filled" ? filled : rows.length - filled);
   }
-  return isWritable(property) ? storedFigure(kind, property, rows, people) : computedFigure(kind, property, rows, computed);
+  return isWritable(property) ? storedFigure(kind, property, rows) : computedFigure(kind, property, rows, computed);
 }
 
+const NOBODY: ReadonlySet<string> = new Set();
 /** Over cells a person writes. A value that doesn't fit the column's type, waiting to be converted, counts as empty. */
-function storedFigure(kind: TotalKind, property: Extract<Property, { type: "number" | "date" | "checkbox" | "text" | "url" | "person" | "select" | "multiSelect" }>, rows: readonly DatabaseRow[], people: readonly Person[]): string {
+function storedFigure(kind: TotalKind, property: Extract<Property, { type: "number" | "date" | "checkbox" | "text" | "url" | "person" | "select" | "multiSelect" }>, rows: readonly DatabaseRow[]): string {
   if (kind === "checked" || kind === "unchecked") {
     const checked = rows.filter((row) => row.cells[property.id] === true).length;
     return count(kind === "checked" ? checked : rows.length - checked);
   }
-  const members = new Set(people.map((p) => p.id));
-  const values = rows.map((row) => row.cells[property.id]).filter((v) => v !== undefined && v !== null && v !== "" && cellProblem(property, v, members) === null);
+  // Someone who has left, or whom this device may not know of, is still filled in, as the view's filters and chat have it.
+  const fits = (v: unknown) => (property.type === "person" ? typeof v === "string" : cellProblem(property, v, NOBODY) === null);
+  const values = rows.map((row) => row.cells[property.id]).filter((v) => v !== undefined && v !== null && v !== "" && fits(v));
   if (kind === "filled") return count(values.length);
   if (kind === "empty") return count(rows.length - values.length);
   if (property.type === "number") return numberFigure(kind, values as number[], property.format);
   // A date that isn't a real day, such as 31 February, reads as an error, which `extremeAt` passes over, as chat does.
   const read = prepareStoredReader(property);
   const at = extremeAt(values.map((v) => read(v as StoredValue)), kind === "latest" ? "highest" : "lowest", UTC);
-  return at === null ? NO_FIGURE : cellText(property, values[at], people);
+  return at === null ? NO_FIGURE : cellText(property, values[at], []);
 }
 
 function numberFigure(kind: TotalKind, values: readonly number[], format: Extract<Property, { type: "number" }>["format"] = "plain"): string {

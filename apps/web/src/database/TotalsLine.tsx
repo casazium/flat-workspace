@@ -1,8 +1,7 @@
 import { TITLE_REF, type Property } from "@workspace/schema";
-import { useDeferredValue, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { DatabaseRow } from "../rows/databases.ts";
 import { Menu } from "../ui/Menu.tsx";
-import type { Person } from "./cells.ts";
 import type { Computed } from "./computed.ts";
 import { figureOf, rowCount, totalOf, TOTALS, totalsFor, type OnTotal, type TotalKind, type Totals } from "./totals.ts";
 
@@ -17,7 +16,6 @@ export type TotalsLineProps = {
   /** The properties shown, and which of them are drawn. */
   properties: readonly Property[];
   drawn: { start: number; end: number };
-  people: readonly Person[];
   computed: Computed | null;
   titleWidth: number;
   widths: readonly number[];
@@ -34,26 +32,54 @@ function useSame<T>(list: readonly T[]): readonly T[] {
   return kept.current;
 }
 
-type Work = Pick<TotalsLineProps, "people" | "computed"> & { rows: readonly DatabaseRow[]; wanted: ReadonlyArray<readonly [Property, TotalKind]> };
+/**
+ * `value` once what was drawn with it is on the screen; null before the first. React's own deferred value is worked out
+ * before the browser has painted, so the rows would wait for it.
+ */
+function useAfterPaint<T>(value: T): T | null {
+  const [painted, setPainted] = useState<T | null>(null);
+  useEffect(() => {
+    let after: ReturnType<typeof setTimeout> | undefined;
+    const frame = requestAnimationFrame(() => (after = setTimeout(() => setPainted(value))));
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(after);
+    };
+  }, [value]);
+  return painted;
+}
+
+type Work = Pick<TotalsLineProps, "all" | "filtered" | "computed"> & { rows: readonly DatabaseRow[]; wanted: ReadonlyArray<readonly [Property, TotalKind]> };
 type Figure = { kind: TotalKind; text: string };
 
 /**
  * The line at the foot of a table with its columns' totals (decision 0172). The figures are worked out after the rows are
  * drawn, so a filter shows its rows as soon as it did before, and only when the rows or the choices change.
  */
-export function TotalsLine({ rows: shown, all, filtered, totals, onTotal, properties, drawn, people, computed, titleWidth, widths, edges, width, height }: TotalsLineProps) {
+export function TotalsLine({ rows: shown, all, filtered, totals, onTotal, properties, drawn, computed, titleWidth, widths, edges, width, height }: TotalsLineProps) {
   const rows = useSame(shown);
   const columns = useSame(properties);
-  const work = useMemo<Work>(() => ({ rows, people, computed, wanted: columns.flatMap((p) => (totalOf(totals, p) === null ? [] : [[p, totalOf(totals, p)!] as const])) }), [rows, columns, totals, people, computed]);
-  const now = useDeferredValue<Work | null>(work, null);
-  const figures = useMemo(() => new Map<string, Figure>(now === null ? [] : now.wanted.map(([p, kind]) => [p.id, { kind, text: figureOf(kind, p, now.rows, now.people, now.computed) }])), [now]);
+  const work = useMemo<Work>(() => ({ rows, all, filtered, computed, wanted: columns.flatMap((p) => (totalOf(totals, p) === null ? [] : [[p, totalOf(totals, p)!] as const])) }), [rows, all, filtered, columns, totals, computed]);
+  const now = useAfterPaint(work);
+  const figures = useMemo(() => new Map<string, Figure>(now === null ? [] : now.wanted.map(([p, kind]) => [p.id, { kind, text: figureOf(kind, p, now.rows, now.computed) }])), [now]);
+
+  // Taken away with the last total, or by someone else, it leaves the keyboard with the table.
+  const line = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = line.current!;
+    return () => {
+      if (el.contains(document.activeElement)) el.closest<HTMLElement>('[role="grid"]')?.focus({ preventScroll: true });
+    };
+  }, []);
 
   const place = (column: Property | typeof TITLE_REF) => {
     const [id, name] = column === TITLE_REF ? [TITLE_REF, "Name"] : [column.id, column.name];
     const kind = totalOf(totals, column);
     const figure = figures.get(id);
     // One just chosen, whose figure is still to come, has its name alone, never the figure of the last.
-    const text = column === TITLE_REF ? (kind !== null || filtered ? rowCount(shown.length, all, filtered) : null) : kind === null ? null : figure?.kind === kind ? figure.text : "";
+    // How many rows is of the same moment as the figures: beside a sum still to come, it would say the old one is its own.
+    const { rows: counted, ...of } = now ?? work;
+    const text = column === TITLE_REF ? (kind !== null || of.filtered ? rowCount(counted.length, of.all, of.filtered) : null) : kind === null ? null : figure?.kind === kind ? figure.text : "";
     const said = kind === null || kind === "rows" ? "" : TOTALS[kind];
     const whole = text === null ? null : `${said} ${text}`.trim();
     const label = whole === null ? `Add a total to ${name}` : column === TITLE_REF ? whole : `${said} of ${name}, ${text}`;
@@ -76,7 +102,7 @@ export function TotalsLine({ rows: shown, all, filtered, totals, onTotal, proper
     );
   };
   return (
-    <div className="grid-totals" role="row" aria-rowindex={shown.length + 2} style={{ width, height, lineHeight: `${height - 2}px` }}>
+    <div ref={line} className="grid-totals" role="row" aria-rowindex={shown.length + 2} style={{ width, height, lineHeight: `${height - 2}px` }}>
       <div className="cell title-cell" role="gridcell" aria-colindex={1} data-total={TITLE_REF} style={{ width: titleWidth }}>
         {place(TITLE_REF)}
       </div>

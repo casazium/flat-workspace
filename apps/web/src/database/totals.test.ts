@@ -3,7 +3,7 @@ import type { Property } from "@workspace/schema";
 import { describe, expect, it } from "vitest";
 import { newProperty, type DatabaseRow } from "../rows/databases.ts";
 import type { Computed } from "./computed.ts";
-import { PEOPLE, PROPS } from "./testing.tsx";
+import { PROPS } from "./testing.tsx";
 import { figureOf, NO_FIGURE, rowCount, totalOf, TOTALS, totalsFor, type TotalKind } from "./totals.ts";
 import { numbers } from "./cells.ts";
 
@@ -12,11 +12,11 @@ const id = (name: string) => `p_${name.padEnd(22, "0")}`;
 const FORMULA = { id: id("formula"), name: "Worked out", type: "formula", version: 0, deletedAt: null } as Property;
 const RELATION = { id: id("rel"), name: "Tasks", type: "relation", targetDatabaseId: "d_2", version: 0, deletedAt: null } as Property;
 const row = (i: number, cells: Record<string, unknown>): DatabaseRow => ({ id: `r_${i}`, title: `Row ${i}`, icon: null, sortKey: `a${i}`, cells, unconverted: {} }) as DatabaseRow;
-const over = (property: Property, values: readonly unknown[]) => (kind: TotalKind) => figureOf(kind, property, values.map((v, i) => row(i, v === undefined ? {} : { [property.id]: v })), PEOPLE, null);
+const over = (property: Property, values: readonly unknown[]) => (kind: TotalKind) => figureOf(kind, property, values.map((v, i) => row(i, v === undefined ? {} : { [property.id]: v })), null);
 /** A formula whose cells are these. */
 const worked = (cells: ReadonlyArray<Cell | undefined>) => {
   const computed = { cell: (rowId: string) => cells[Number(rowId.slice(2))] } as unknown as Computed;
-  return (kind: TotalKind) => figureOf(kind, FORMULA, cells.map((_, i) => row(i, {})), PEOPLE, computed);
+  return (kind: TotalKind) => figureOf(kind, FORMULA, cells.map((_, i) => row(i, {})), computed);
 };
 const value = (v: Value): Cell => ({ kind: "value", value: v, fuel: 0 });
 const all = (figure: (kind: TotalKind) => string, property: Property) => Object.fromEntries(totalsFor(property).map((k) => [k, figure(k)]));
@@ -44,7 +44,7 @@ describe("positive", () => {
     expect(all(over(PROPS.select, ["o_todo", undefined]), PROPS.select)).toEqual({ filled: "1", empty: "1" });
     expect(all(over(PROPS.person, ["u_ada", undefined]), PROPS.person)).toEqual({ filled: "1", empty: "1" });
     const links = { links: (rowId: string) => (rowId === "r_1" ? [{ edgeId: "e", id: "x", title: "X" }] : []) } as unknown as Computed;
-    expect((["filled", "empty"] as const).map((k) => figureOf(k, RELATION, [row(0, {}), row(1, {}), row(2, {})], PEOPLE, links))).toEqual(["1", "2"]);
+    expect((["filled", "empty"] as const).map((k) => figureOf(k, RELATION, [row(0, {}), row(1, {}), row(2, {})], links))).toEqual(["1", "2"]);
   });
 
   it("adds up a formula's numbers, and gives the ends of its numbers or of its dates", () => {
@@ -67,6 +67,7 @@ describe("negative", () => {
     expect(all(over(PROPS.date, [5, "soon"]), PROPS.date)).toEqual({ earliest: NO_FIGURE, latest: NO_FIGURE, filled: "0", empty: "2" });
     expect(over(PROPS.checkbox, ["yes"])("unchecked")).toBe("1");
     expect(over(PROPS.select, ["o_gone"])("filled")).toBe("0");
+    expect(over(PROPS.person, [5])("filled")).toBe("0");
   });
 
   it("puts what a cell isn't ready for in place of the figure, the strongest first, whatever the total", () => {
@@ -78,9 +79,9 @@ describe("negative", () => {
       expect(worked([update!, calculating!, away!])(kind)).toBe("Not available");
       // Nothing was worked out at all.
       expect(worked([value(1), undefined])(kind)).toBe(NO_FIGURE);
-      expect(figureOf(kind, FORMULA, [row(0, {})], PEOPLE, null)).toBe(NO_FIGURE);
+      expect(figureOf(kind, FORMULA, [row(0, {})], null)).toBe(NO_FIGURE);
     }
-    expect(figureOf("filled", RELATION, [row(0, {})], PEOPLE, null)).toBe(NO_FIGURE);
+    expect(figureOf("filled", RELATION, [row(0, {})], null)).toBe(NO_FIGURE);
   });
 
   it("says how many are in error rather than leaving them out, but counts them as filled in", () => {
@@ -100,6 +101,10 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("counts a person it doesn't know, who has left or is another guest, as filled in", () => {
+    expect(all(over(PROPS.person, ["u_ada", "u_gone", "", null]), PROPS.person)).toEqual({ filled: "2", empty: "2" });
+  });
+
   it("has a sum of nothing, and nothing else of it", () => {
     for (const values of [[], [undefined, null]]) {
       const n = String(values.length);
