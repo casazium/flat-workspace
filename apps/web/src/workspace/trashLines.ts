@@ -19,7 +19,7 @@ export function insideWords({ pages, tables, rows }: Inside): string | null {
  * a line of its own then. `live`: every page the reader has. `deleted`: those deleted for good since the app opened,
  * whose rows may still be on the device.
  */
-export function trashLines(trash: readonly TrashedPage[], live: readonly { id: string; title: string; parentId: string | null }[], restoring: ReadonlySet<string>, restored: ReadonlyMap<string, string | null> = new Map(), deleted: ReadonlySet<string> = new Set()): TrashLine[] {
+export function trashLines(trash: readonly TrashedPage[], live: readonly { id: string; title: string; parentId: string | null }[], restoring: ReadonlySet<string>, restored: ReadonlyMap<string, string> = new Map(), deleted: ReadonlySet<string> = new Set()): TrashLine[] {
   const there = new Map(live.map((p) => [p.id, p]));
   const comingBack = (page: TrashedPage): boolean => {
     const seen = new Set<string>();
