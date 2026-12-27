@@ -31,7 +31,7 @@ export type AiBillingDeps = {
 
 /** The smallest amount Stripe charges in dollars, in cents: a final invoice below it is waived. */
 export const MIN_CHARGE_CENTS = 50;
-/** A month is billed once it ended more than this long ago, so its last reservations have settled (they do in 10 minutes). */
+/** A month is billed once it ended more than this long ago, so its last reservations have settled (they do in 15 minutes). */
 export const SETTLE_MS = 24 * 60 * 60 * 1000;
 
 /** Micro-dollars to cents, rounded once, half up. */
@@ -231,7 +231,7 @@ export function createAiBilling(deps: AiBillingDeps): AiBilling {
     );
     const { open, micros, first } = rows[0]!;
     if (first === null) return;
-    // A request still running settles within ten minutes: the final invoice waits for the next night.
+    // A request still running settles within fifteen minutes: the final invoice waits for the next night.
     if (open > 0) return;
     if (centsOf(Number(micros)) < MIN_CHARGE_CENTS) {
       await record(workspaceId, customerId, null, "waived", null);

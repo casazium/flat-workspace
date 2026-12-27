@@ -309,7 +309,7 @@ void refreshMissingGraphStatus(pool).then(
 );
 const pruning = setInterval(() => void prune(), 24 * 60 * 60 * 1000);
 pruning.unref();
-// AI reservations a stopped server left unsettled are charged after ten minutes; usage past 13 months is deleted.
+// AI reservations a stopped server left unsettled are charged after fifteen minutes; usage past 13 months is deleted.
 const aiSweep = setInterval(
   () =>
     void sweepAi(pool, new Date()).then(

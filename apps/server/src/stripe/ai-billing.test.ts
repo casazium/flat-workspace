@@ -372,8 +372,12 @@ describe("edge cases", () => {
     await used(ws, "2027-01-01", 100_000, { state: "reserved", at: new Date("2027-01-17T09:55:00Z") });
     await ai.nightly(cus, false);
     expect(await ledger(ws)).toEqual([]);
-    // Ten minutes on, the meter charges the reservation and the invoice goes out.
-    clock = new Date("2027-01-17T10:06:00Z");
+    // Until fifteen minutes are over, its answer may still come.
+    clock = new Date("2027-01-17T10:09:00Z");
+    await ai.nightly(cus, false);
+    expect(await ledger(ws)).toEqual([]);
+    // Then the meter charges the reservation and the invoice goes out.
+    clock = new Date("2027-01-17T10:11:00Z");
     await ai.nightly(cus, false);
     expect((await ledger(ws)).map((r) => r.cents)).toEqual([210]);
     const small = await paying(false);
