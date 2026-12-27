@@ -1,6 +1,7 @@
 import { MAX_EARLIER, shortInput, type EarlierProposal } from "@workspace/ai/earlier";
 import { MAX_MESSAGE } from "@workspace/ai/prompts";
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { claimsChange, onlyAsks } from "@workspace/ai/claims";
 import { knownFigures, learnFigures, restyled } from "./figures.ts";
 import { useOnline } from "../workspace/online.ts";
 import { answerText } from "./answer.tsx";
@@ -148,6 +149,9 @@ const proposedBy = (a: Answer): EarlierProposal[] =>
     if (p.state === "replaced" || short === null) return [];
     return [{ tool: p.proposal.tool, input: short.input, state: p.state, ...(short.cut ? { cut: true } : {}), ...(p.made === null ? {} : { made: p.made }) }];
   });
+
+/** Whether a change proposed in these was applied, or still can be: "I added it" may be said of that one (decision 0170). */
+const stands = (entries: readonly Entry[]) => entries.some((e) => e.role === "assistant" && e.proposals.some((p) => p.state !== "discarded" && p.state !== "replaced"));
 
 /** The conversation as the server takes it back: the words and what was proposed, the latest that fit. */
 export function sentMessages(entries: readonly Entry[]): ChatMessage[] {
@@ -326,8 +330,10 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
     let between = false;
     let heard = false;
     let text_ = "";
+    /** An answer that claimed a change, while it is asked for again: the whole of it, and what came before its last round. */
+    let first: { whole: string; before: string } | null = null;
     try {
-      await ask({ chatId, pageId: sent, messages: sentMessages(asked) }, abort.signal, (line) => {
+      await ask({ chatId, pageId: sent, messages: sentMessages(asked), ...(stands(entries) ? { stands: true } : {}) }, abort.signal, (line) => {
         heard = true;
         if (line.type !== "text" && line.type !== "restart" && !between) {
           round = text_.length;
@@ -341,7 +347,9 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
           update((a) => ({ ...a, text, step: null }));
         } else if (line.type === "restart") {
           // The round's words start again, a paragraph of their own as before.
-          text_ = text_.slice(0, round);
+          if (line.claim === "again") first = { whole: text_, before: text_.slice(0, round) };
+          text_ = line.claim === "back" && first !== null ? first.before : text_.slice(0, round);
+          round = text_.length;
           between = true;
           const text = restyled(text_, figures.current);
           update((a) => ({ ...a, text }));
@@ -356,6 +364,7 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
             cites: a.cites.some((c) => c.pageId === line.pageId) ? a.cites : [...a.cites, { pageId: line.pageId, title: line.title }],
           }));
         } else if (line.type === "proposal") {
+          first = null;
           update((a) => ({ ...a, step: AFTER_CARD, proposals: withProposal(a.proposals, line.proposal, line.replaces) }));
         } else if (line.type === "private") {
           update((a) => ({ ...a, privateOff: true }));
@@ -367,6 +376,9 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
         }
       });
     } catch (e) {
+      // Stopped, or cut off, while it was asked for again: the first answer was whole.
+      const whole = (first as { whole: string } | null)?.whole;
+      if (whole !== undefined) update((a) => ({ ...a, text: restyled(whole, figures.current) }));
       if (!abort.signal.aborted && STALE.has((e as { code?: string }).code ?? "")) onStale?.();
       // Refused before the answer began: the question goes back in the box, to send again as it was.
       if (!heard && !abort.signal.aborted) setDraft((d) => (d === "" ? words : d));
@@ -491,9 +503,9 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
               ) : i === entries.length - 1 && entry.done && entry.text !== "" && entry.problem === null && entry.proposals.length === 0 && entry.again === true ? (
                 // Asked for as a change already: the same button would only come to the same.
                 <p className="chat-nothing">Chat couldn't make this change. It can make pages, databases and rows, and change pages and rows. It can't change a database's columns.</p>
-              ) : i === entries.length - 1 && entry.done && entry.text !== "" && entry.problem === null && entry.proposals.length === 0 ? (
+              ) : i === entries.length - 1 && entry.done && entry.text !== "" && entry.problem === null && entry.proposals.length === 0 && (claimsChange(entry.text) || !onlyAsks(entry.asked?.text ?? "")) ? (
                 <p className="chat-nothing">
-                  This answer didn't propose or make any changes.{" "}
+                  {claimsChange(entry.text) && !stands(entries.slice(0, i)) ? "Nothing was added or changed, whatever this answer says." : "This answer didn't propose or make any changes."}{" "}
                   <button type="button" className="link" disabled={busy || !available} onClick={() => {
                     // The button goes with the line; without this the focus would go with it, and Escape with the focus.
                     input.current?.focus();

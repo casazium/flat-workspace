@@ -1,5 +1,5 @@
 import { may, type Role } from "@workspace/access";
-import { AiError, bytesOf, CHAT_SYSTEM_PROMPT, OLDER_CHAT_SYSTEM_PROMPT, chatTurn, costOf, EARLIER_STATES, EARLIER_TOOLS, earlierCall, managedCharge, MAX_EARLIER, MAX_MESSAGE, PromptError, worstCase, type AssistantTurn, type ModelUsage, type EarlierProposal, type NamedPage, type ToolCall, type ToolResult, type ToolSpec, type Turn, GARBLED_CALL_TURN, WRITTEN_CALL_TURN } from "@workspace/ai";
+import { AiError, bytesOf, CHAT_SYSTEM_PROMPT, OLDER_CHAT_SYSTEM_PROMPT, chatTurn, CLAIMED_TURN, claimsChange, costOf, EARLIER_STATES, EARLIER_TOOLS, earlierCall, managedCharge, MAX_EARLIER, MAX_MESSAGE, PromptError, worstCase, type AssistantTurn, type ModelUsage, type EarlierProposal, type NamedPage, type ToolCall, type ToolResult, type ToolSpec, type Turn, GARBLED_CALL_TURN, WRITTEN_CALL_TURN } from "@workspace/ai";
 import { styleNamed, type NumberStyle } from "@workspace/schema/numbers";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -114,11 +114,14 @@ type Message = { role: "user" | "assistant"; text: string; /** What an answer pr
 type ChatBody = { chatId: string; pageId: string | null; messages: Message[] };
 type ApplyBody = { chatId: string; tool: string; input: Record<string, unknown>; idempotencyKey: string };
 
+/** Why chat can't be used any more: told even where the first answer could stand. */
+const TOLD = new Set(["off", "guest", "key", "key-broken", "plan", "not-set-up"]);
 /** What the tab is told while an answer is written, one JSON object a line. */
 export type ChatEvent =
   | { type: "text"; text: string }
   /** The model writing was declined and another starts this round again: drop the text since the round began. */
-  | { type: "restart" }
+  /** `claim`: this answer claims a change it didn't propose. It is asked for "again", or comes "back" as that failed (0170). */
+  | { type: "restart"; claim?: "again" | "back" }
   /** The model is using a tool. */
   | { type: "step"; tool: string }
   /** A page the answer read, to cite. */
@@ -198,6 +201,11 @@ const MAKES: ReadonlySet<string> = new Set(["create_page", "create_database"]);
 export const SHOWS_HEADER = "x-chat-shows";
 /** How the person's browser writes numbers, as a locale: a tab opened before this doesn't say (decision 0169). */
 export const NUMBERS_HEADER = "x-number-locale";
+/**
+ * "yes" when a change proposed earlier in the chat was applied, or still can be (decision 0170): the messages may not
+ * show it, for its input was too long to give back or the conversation was.
+ */
+export const STANDS_HEADER = "x-chat-stands";
 const showsDatabases = (header: unknown): boolean => typeof header === "string" && header.split(",").some((it) => it.trim() === "database");
 
 /** Whether two readings of a workspace's settings send requests to the same place, with the same key and model. */
@@ -398,13 +406,13 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
       }
       const provider = providerOf(providerDeps, caller.workspaceId, settings);
       if (provider === null) throw new AiRefusal(403, "key-broken", "the workspace's AI key can't be read on this server: an admin must save it again");
-      await answer(request, reply, { caller, settings, provider, turns, said: body.messages.at(-1)!.text, databases: showsDatabases(request.headers[SHOWS_HEADER]), numbers: styleNamed(request.headers[NUMBERS_HEADER]) });
+      await answer(request, reply, { caller, settings, provider, turns, said: body.messages.at(-1)!.text, stands: request.headers[STANDS_HEADER] === "yes" || body.messages.some((m) => m.proposals?.some((p) => p.state !== "discarded") ?? false), databases: showsDatabases(request.headers[SHOWS_HEADER]), numbers: styleNamed(request.headers[NUMBERS_HEADER]) });
     },
   );
 
-  type Answering = { caller: Caller; settings: AiSettings; provider: NonNullable<ReturnType<typeof providerOf>>; turns: Turn[]; /** The person's message, as they wrote it. */ said: string; /** Whether their tab can show a new database's card. */ databases: boolean; /** How their tables write numbers. */ numbers: NumberStyle | null };
+  type Answering = { caller: Caller; settings: AiSettings; provider: NonNullable<ReturnType<typeof providerOf>>; turns: Turn[]; /** The person's message, as they wrote it. */ said: string; /** Whether an earlier answer's proposal was applied or still can be: "I added it" may be of that one. */ stands: boolean; /** Whether their tab can show a new database's card. */ databases: boolean; /** How their tables write numbers. */ numbers: NumberStyle | null };
 
-  async function answer(request: FastifyRequest, reply: FastifyReply, { caller, settings, provider, turns, said, databases, numbers }: Answering): Promise<void> {
+  async function answer(request: FastifyRequest, reply: FastifyReply, { caller, settings, provider, turns, said, stands, databases, numbers }: Answering): Promise<void> {
     const system = databases ? CHAT_SYSTEM_PROMPT : OLDER_CHAT_SYSTEM_PROMPT;
     const stopped = (code: string, why: string, advice = "ask again, perhaps for less at once"): ChatEvent => ({ type: "error", code, message: proposed ? `${why}. ${STOPPED_AFTER}` : `${why}: ${advice}` });
     const tooSlow = () => stopped("time", "the answer took longer than three minutes", /\b(?:tables?|databases?|rows?|columns?)\b/i.test(said) ? "ask again, perhaps for fewer rows or columns" : undefined);
@@ -420,9 +428,16 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
       if (!raw.writableFinished) controller.abort();
     });
     let proposed = false;
+    /** What this round says, so far. */
+    let words = "";
+    /** An answer that claimed a change it didn't propose, once the model was told so. */
+    let claim: string | null = null;
     const line = (event: ChatEvent) => {
       if (event.type === "proposal") proposed = true;
-      if (!raw.destroyed) raw.write(`${JSON.stringify(event)}\n`);
+      // The second try came to nothing: the first answer was whole, so it comes back, and the tab says what it didn't do.
+      const lost = claim !== null && !proposed && ((event.type === "error" && !TOLD.has(event.code)) || (event.type === "done" && (event.stop !== "end" || words.trim() === "")));
+      const events: ChatEvent[] = lost ? [{ type: "restart", claim: "back" }, { type: "text", text: claim! }, { type: "done", stop: "end" }] : [event];
+      if (!raw.destroyed) raw.write(events.map((e) => `${JSON.stringify(e)}\n`).join(""));
     };
     const model = modelOf(settings);
     const managed = settings.mode === "managed";
@@ -469,11 +484,14 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         let settled = false;
         let stop = "end";
         let raw_ = "";
+        words = "";
         let called: { calls: readonly ToolCall[]; turn: AssistantTurn } | null = null;
         try {
           for await (const event of provider.stream({ model, system, turns: sent, tools: offered, maxTokens: CHAT_MAX_TOKENS, effort: "medium", signal })) {
-            if (event.type === "text" || event.type === "restart") line(event);
-            else if (event.type === "tools") called = { calls: event.calls, turn: event.turn };
+            if (event.type === "text" || event.type === "restart") {
+              words = event.type === "text" ? words + event.text : "";
+              line(event);
+            } else if (event.type === "tools") called = { calls: event.calls, turn: event.turn };
             else {
               usage = event.usage;
               stop = event.stop;
@@ -536,7 +554,17 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           turns = [...turns, { role: "assistant", text: "(A tool call written as text, left out.)" }, WRITTEN_CALL_TURN];
           continue;
         }
-        if (stop !== "tools" || called === null) return line({ type: "done", stop });
+        if (stop !== "tools" || called === null) {
+          // It says it changed something and proposed nothing: told once, it proposes it or says so no more (decision 0170).
+          // Not where Private was refused: the tab says why nothing was proposed, and the page isn't to come back elsewhere.
+          if (stop === "end" && claim === null && !proposed && !stands && keep.refused === null && keep.tables.length === 0 && calls < MAX_CALLS && claimsChange(words)) {
+            claim = words;
+            line({ type: "restart", claim: "again" });
+            turns = [...turns, { role: "assistant", text: words }, CLAIMED_TURN];
+            continue;
+          }
+          return line({ type: "done", stop });
+        }
 
         // The model asked for tools: run the readers, turn the writers into proposals, and give it what they came to.
         // Private pages as the person allows them now: they may have withdrawn it while the model was answering.

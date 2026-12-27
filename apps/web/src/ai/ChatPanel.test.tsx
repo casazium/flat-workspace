@@ -18,6 +18,7 @@ const HELD = "Nothing has changed. You can apply this once the answer is finishe
 const REPLACED = "Replaced by a newer one below.";
 const card = (title: string) => within(screen.getByRole("region", { name: `Proposed: Rename “Untitled” to “${title}”` }));
 const NOTHING = "This answer didn't propose or make any changes.";
+const WHATEVER = "Nothing was added or changed, whatever this answer says.";
 
 /** An answer the test feeds line by line, ended when it says. */
 function answer() {
@@ -214,7 +215,7 @@ describe("positive", () => {
   it("says nothing was changed under a finished answer that proposed nothing, the latest one only", async () => {
     const t = setup();
     t.send("go ahead");
-    t.line({ type: "text", text: "The title has been changed." });
+    t.line({ type: "text", text: "I can't tell which page you mean." });
     expect(screen.queryByText(NOTHING)).toBeNull();
     t.line({ type: "done", stop: "end" });
     await t.end();
@@ -224,6 +225,95 @@ describe("positive", () => {
     t.line({ type: "text", text: "No." });
     await t.end();
     expect(screen.getAllByText(NOTHING)).toHaveLength(1);
+  });
+
+  it("says plainly that nothing changed under an answer that claims it did, whatever was asked, with the way to ask for it", async () => {
+    const t = setup();
+    t.send("What is the total income?");
+    t.line({ type: "text", text: "The total is 5. I added this as a new row." });
+    expect(screen.queryByText(WHATEVER)).toBeNull();
+    await t.end();
+    expect(screen.getByText(WHATEVER)).toBeTruthy();
+    expect(screen.queryByText(NOTHING)).toBeNull();
+    expect(screen.getByRole("button", { name: "Ask for it as a change" })).toBeTruthy();
+  });
+
+  it("says nothing about changes under the answer to a plain question", async () => {
+    const t = setup();
+    t.send("What is the total income?");
+    t.line({ type: "text", text: "The total is 5." });
+    await t.end();
+    for (const note of [NOTHING, WHATEVER]) expect(screen.queryByText(note)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Ask for it as a change" })).toBeNull();
+  });
+
+  it("keeps a note under a claim after a plain question, when an earlier change was proposed too", async () => {
+    const t = setup();
+    t.send("Add a line");
+    expect(t.asked[0]).not.toHaveProperty("stands");
+    t.line({ type: "proposal", proposal: EDIT });
+    await t.end();
+    t.send("What is the total income?");
+    expect(t.asked[1]!.stands).toBe(true);
+    t.line({ type: "text", text: "The total is 5. I added this as a new row." });
+    await t.end();
+    expect(screen.getByText(NOTHING)).toBeTruthy();
+  });
+
+  it("swaps an answer that is asked for again for the second, and puts the first back once when that fails", async () => {
+    for (const fails of [false, true]) {
+      const t = setup();
+      t.send("add the incomes");
+      const shown = () => document.querySelector(".chat-answer .chat-text")?.textContent;
+      t.line({ type: "text", text: "Looking." });
+      t.line({ type: "step", tool: "summarize_rows" });
+      t.line({ type: "text", text: "The total is 5. I added a row." });
+      t.line({ type: "restart", claim: "again" });
+      expect(shown()).toBe("Looking.");
+      t.line({ type: "text", text: "The total is 5." });
+      if (fails) {
+        t.line({ type: "step", tool: "search" });
+        t.line({ type: "text", text: "It" });
+        t.line({ type: "restart", claim: "back" });
+        t.line({ type: "text", text: "The total is 5. I added a row." });
+      }
+      t.line({ type: "done", stop: "end" });
+      await t.end();
+      expect(shown()).toBe(`Looking.\n\nThe total is 5.${fails ? " I added a row." : ""}`);
+      cleanup();
+    }
+  });
+
+  it("puts the whole first answer back when it is stopped, or cut off, while asked for again, unless a change was proposed", async () => {
+    for (const how of ["stop", "cut", "proposed"]) {
+      const t = setup();
+      t.send("add the incomes");
+      t.line({ type: "text", text: "The total is 5. I added a row." });
+      t.line({ type: "restart", claim: "again" });
+      if (how === "proposed") t.line({ type: "proposal", proposal: EDIT });
+      t.line({ type: "text", text: "The" });
+      if (how === "stop") {
+        fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+        await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+      } else await t.fail(new Error("cut off"));
+      expect(document.querySelector(".chat-answer .chat-text")!.textContent).toBe(how === "proposed" ? "The" : "The total is 5. I added a row.");
+      cleanup();
+    }
+  });
+
+  it("doesn't contradict an answer that may mean what an earlier one proposed, unless that was discarded", async () => {
+    for (const discard of [false, true]) {
+      const t = setup();
+      t.send("Add a line");
+      t.line({ type: "proposal", proposal: EDIT });
+      await t.end();
+      if (discard) fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+      t.send("Did you?");
+      t.line({ type: "text", text: "Yes, I added it to the page." });
+      await t.end();
+      expect(screen.getByText(discard ? WHATEVER : NOTHING)).toBeTruthy();
+      cleanup();
+    }
   });
 
   it("discards a proposal, and starts a new chat with a new id", async () => {

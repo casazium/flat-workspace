@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AiError } from "./errors.ts";
-import { chatTurn, inlineTurn, SYSTEM_PROMPT, WRITTEN_CALL_TURN } from "./prompts.ts";
+import { CLAIMED_TURN, chatTurn, inlineTurn, SYSTEM_PROMPT, WRITTEN_CALL_TURN } from "./prompts.ts";
 import { chunks, scriptedProvider, standinProvider } from "./standin.ts";
 import type { StreamEvent, StreamRequest } from "./types.ts";
 
@@ -44,6 +44,10 @@ describe("positive", () => {
     expect(last(await chat("[[written]]"))).toMatchObject({ type: "done", stop: "written" });
     const told = [{ role: "assistant", text: "x" }, WRITTEN_CALL_TURN] as const;
     expect((await chat("[[written]]", ...told)).events[0]).toEqual(proposed);
+    // The same for a change it claims and didn't propose.
+    const caught = [{ role: "assistant", text: "x" }, CLAIMED_TURN] as const;
+    for (const said of [await chat("[[claims]]"), await chat("[[boasts]]"), await chat("[[boasts]]", ...caught)]) expect(said.events.map((e) => (e.type === "text" ? e.text : "")).join("")).toBe("I renamed the page.");
+    expect((await chat("[[claims]]", ...caught)).events[0]).toEqual(proposed);
     expect(last(await chat("[[stubborn]]", ...told))).toMatchObject({ type: "done", stop: "written" });
   });
 

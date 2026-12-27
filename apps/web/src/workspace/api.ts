@@ -197,7 +197,7 @@ export type InlineLine =
 
 /** One message of a chat, as the server takes the conversation back: its words, and what an answer proposed (decision 0138). */
 export type ChatMessage = { role: "user" | "assistant"; text: string; proposals?: EarlierProposal[] };
-export type ChatRequest = { chatId: string; pageId: string | null; messages: ChatMessage[] };
+export type ChatRequest = { chatId: string; pageId: string | null; messages: ChatMessage[]; /** Whether a change proposed earlier in the chat was applied, or still can be: sent beside the body, which an earlier server is strict about. */ stands?: boolean };
 /** A change chat proposes: the input Apply takes, and what it would do. */
 export type ChatProposal = { id: string; tool: "edit_page" | "create_page" | "create_database" | "rename_page" | "create_row" | "update_row"; input: Record<string, unknown>; preview: ProposalPreview };
 export type ProposalPreview =
@@ -219,7 +219,8 @@ export type ProposedTable = {
 export type ChatLine =
   | { type: "text"; text: string }
   /** A fallback model took over: the text since the round began is dropped. */
-  | { type: "restart" }
+  /** `claim`: the answer claims a change it didn't propose. It is asked for "again", or comes "back" as that failed. */
+  | { type: "restart"; claim?: "again" | "back" }
   | { type: "step"; tool: string }
   | { type: "cite"; pageId: string; title: string }
   /** `replaces` is the id of an earlier proposal in this answer that this one corrects. */
@@ -240,6 +241,7 @@ export const WORKSPACE_HEADER = "x-workspace-id";
 export const CHAT_SHOWS = { "x-chat-shows": "database" } as const;
 /** How this browser writes numbers, so that chat gives a total as the table would (decision 0169). */
 export const NUMBERS_HEADER = "x-number-locale";
+export const STANDS_HEADER = "x-chat-stands";
 /** Digits in an emailed sign-in code (apps/server's CODE_DIGITS). */
 export const CODE_DIGITS = 8;
 
@@ -579,8 +581,8 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
     askInline: async (request: InlineRequest, signal: AbortSignal, onLine: (line: InlineLine) => void): Promise<void> =>
       readLines(await send("POST", "/api/ai/inline", request, true, signal), signal, onLine),
     /** Asks chat (M6 PR 2c), as `askInline` asks: its lines are text, the tools it uses, pages it read and proposals. */
-    askChat: async (request: ChatRequest, signal: AbortSignal, onLine: (line: ChatLine) => void): Promise<void> =>
-      readLines(await send("POST", "/api/ai/chat", request, true, signal, { ...CHAT_SHOWS, [NUMBERS_HEADER]: ownLocale() }), signal, onLine),
+    askChat: async ({ stands = false, ...request }: ChatRequest, signal: AbortSignal, onLine: (line: ChatLine) => void): Promise<void> =>
+      readLines(await send("POST", "/api/ai/chat", request, true, signal, { ...CHAT_SHOWS, [NUMBERS_HEADER]: ownLocale(), ...(stands ? { [STANDS_HEADER]: "yes" } : {}) }), signal, onLine),
     /** Makes a change chat proposed, as the person, now; a 409 says the page changed since. */
     applyChat: (request: ApplyRequest) => scoped<Record<string, string>>("POST", "/api/ai/apply", request),
     /** A token for PowerSync (M2 PR 9a). It names only the account, so it needs no workspace. */
