@@ -23,12 +23,12 @@ Math was read as Markdown. `$a*b*c$` lost its asterisks to italics, and `\{` its
 **Math is covered while the page is parsed, and put back after.** What's between the signs is replaced, character for character, by a character the page doesn't use. Every place in the page stays the same, and nothing in a covered formula can be read as formatting, nor pair with a sign outside it. No package, and the parser isn't extended.
 
 - **In a line,** a `$` followed by a formula and a closing `$`, within one line of one paragraph, heading or cell. Money and names are none: `$5 or $10`, `US$`, `($)`, `$HOME`, or words between two signs.
-- **A `$$` block** runs from one that starts or ends its line to the very next, with no blank line between. They're taken in order, so what's between two blocks isn't one.
-- **What holds a link, a picture, a tag, an address, a hidden note or bold isn't math.** A first version took `Budget ($) vs [[Plan]] ($)` for a formula, and lost the link.
-- **It's checked before it's used.** Covering can change how the text round a formula is read. If any cover ends up outside a text's words, or out of order, that formula is read as it was before.
+- **A `$$` block** runs from one that starts its line to the very next, which ends its line, with no blank line between. After words, `$$` is often a price (`- Nopa $$`), so it starts none, and none starts or ends in a table. They're taken in order, so what's between two blocks isn't one.
+- **What holds a link, a picture, a tag, an address, a hidden note, a highlight, bold or a word in italics isn't math.** A first version took `Budget ($) vs [[Plan]] ($)` for a formula, and lost the link.
+- **It's checked before it's used.** Covering can change how the text round a formula is read. If any cover ends up outside a text's words, or out of order, or the page loses a heading, a list's item, a table or a link outside the formula, that formula is read as it was before. So is one in a text whose place in the page isn't known, beside a link in double brackets or a hidden note.
 - **Each is reported** as kept as text, not drawn.
 
-**When in doubt it isn't math,** and is read as before. Calling prose math would lose its links and formatting, while missing a formula loses what it lost already.
+**When in doubt it isn't math,** and is read as before. Calling prose math would lose its links and formatting, while missing a formula loses what it lost already. Some are missed: a formula with a word in italics in it, or `Area: $$` with its formula on the lines below.
 
 ## Consequences
 
@@ -37,5 +37,5 @@ Math was read as Markdown. `$a*b*c$` lost its asterisks to italics, and `\{` its
 - An import of the same files again no longer finds pages it made from a hidden folder. Those stay as they are.
 - A ZIP holding one ordinary folder beside hidden ones is now a ZIP of one folder, which isn't made a page, unless a hidden one has a file a page could show. Importing it again, after an import that did make one, makes its pages anew.
 - Math with a blank line in a `$$` block, or over two lines between single signs, is still read as text.
-- Pages with math are parsed twice, and up to five times where a formula has to be left out.
+- Pages with math are parsed twice, and a few times more where a formula has to be left out.
 - An import previewed before this is deployed and applied after it may not find some of its files. Checking it again puts that right.

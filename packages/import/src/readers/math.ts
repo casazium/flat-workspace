@@ -1,4 +1,4 @@
-import { blankLines, endsLine, escaped, inside, merged, pairs, quoted, skipRanges, startsLine, type Range, type SignNode } from "./signs.ts";
+import { blankLines, endsLine, escaped, inside, merged, pairs, quoted, skipRanges, type Range, type SignNode } from "./signs.ts";
 
 /**
  * Math in a page of Markdown (decision 0167): `$a*b*c$` in a line and `$$ … $$`. The parser knows nothing of it, so its
@@ -11,6 +11,10 @@ import { blankLines, endsLine, escaped, inside, merged, pairs, quoted, skipRange
 const COVERS = ["\ue000", "\ue5a5", "\uf123", "\uf8d0"];
 const MAX_INLINE = 1_000;
 const LETTER_OR_DIGIT = /[\p{L}\p{N}_]/u;
+/** Words of scripts that put no spaces between them. */
+const UNSPACED = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]{2}/u;
+/** What signs.ts reads in a text, which it can only in one whose place is known. */
+const SIGNS = /\[\[|%%|==|\^/;
 /** Tries at covering a page, each without the formulas that went wrong in the last. */
 const TRIES = 4;
 
@@ -34,9 +38,11 @@ export type CoveredMath = {
  * formatting, so anything that has them isn't math.
  */
 function isProse(inner: string): boolean {
-  if (/\[\[|%%|`|<\/?[a-z][^<>]*>|\S@\S|https?:|www\./i.test(inner)) return true;
+  if (/\[\[|%%|==|`|<\/?[a-z][^<>]*>|\S@\S|https?:|www\./i.test(inner)) return true;
+  // `*50* - *40`, and `a *word* b`: formatting has its signs against its words and a space outside them.
+  if (/[^\s^_{\\][*_]\s(?:.*\s)?[*_][^\s*_]/.test(inner) || /(?:^|[\s/(])([*_])[^\s*_](?:[^*_\r\n]*[^\s*_])?\1(?=$|[\s/).,;:!?])/.test(inner)) return true;
   const bare = inner.replace(/\{[^{}]*\}/g, " ").replace(/\\[A-Za-z]+/g, " ");
-  return /\*\*|~~|__/.test(bare) || /\p{L}{3,}[*_~]*\s+[*_~]*\p{L}{3,}/u.test(bare) || (/^\d/.test(inner) && /\p{L}{2,}/u.test(bare));
+  return /\*\*|~~|__/.test(bare) || UNSPACED.test(bare) || /\p{L}{3,}[*_~]*\s+[*_~]*\p{L}{3,}/u.test(bare) || (/^\d/.test(inner) && /\p{L}{2,}/u.test(bare));
 }
 
 /** `skipped`: where no sign is one. `holds`: whether a link, a picture or a note's number starts or ends in a range. */
@@ -72,29 +78,47 @@ function within(text: string, { start, end }: Range, { skipped, holds }: Around)
   return out;
 }
 
+/** What a line starts with before its words: quotes' signs, then a list's marker. */
+const LEAD = /^((?:[ \t]*>)*)([ \t]*)((?:[-+*]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)?/;
+
 /**
- * `$$` blocks: from one that starts or ends its line to the very next, when that starts or ends its line, with no blank
- * line between. Taken in order, so the end of one block and the start of the next are never a block.
+ * `$$` blocks: from one that starts its line to the very next, when that ends its line, with no blank line between.
+ * After words, `$$` is often a price (`- Nopa $$`), so it starts none. Taken in order, so the end of one block and the
+ * start of the next are never a block.
  */
 function blocks(text: string, { skipped, holds }: Around): Formula[] {
   const out: Formula[] = [];
   const blanks = blankLines(text);
   let blank = 0;
   let open: number | null = null;
+  const lineOf = (at: number) => text.lastIndexOf("\n", at - 1) + 1;
   for (const at of pairs(text, "$")) {
     if (skipped(at)) continue;
     while (blank < blanks.length && blanks[blank]! < at) if (blanks[blank++]! > (open ?? at)) open = null;
-    const edge = startsLine(text, at) || endsLine(text, at + 2);
-    if (open !== null && edge) {
+    const ends = endsLine(text, at + 2);
+    const from = lineOf(at);
+    const before = text.slice(from, at);
+    const [lead, quotes, , marker] = LEAD.exec(before)!;
+    const starts = lead.length === before.length;
+    if (open !== null && ends) {
       const inner = { start: open + 2, end: at };
       const words = text.slice(inner.start, inner.end);
-      if (words.trim() !== "" && !isProse(words) && !holds(inner)) {
+      const first = text.slice(lineOf(open), open);
+      const top = LEAD.exec(first)!;
+      // In a list's item, every line of a block is as far in as the item's words are.
+      const kept = top[3] === undefined || words.split("\n").slice(1).concat(before).every((line) => /^[ \t]*/.exec(line.replace(/^(?:[ \t]*>)*/, ""))![0].length >= top[2]!.length + top[3]!.length || quoted(first) > 0);
+      if (top[0].length === first.length && quoted(first) === quoted(quotes!) && (marker === undefined || from < open) && kept && words.trim() !== "" && !isProse(words) && !holds(inner)) {
         out.push({ inner, size: 2 });
         open = null;
         continue;
       }
+      // `Area: $$`, a formula and `$$`: not covered, but a pair, so the next block isn't taken from its end.
+      if (starts && top[0].length !== first.length) {
+        open = null;
+        continue;
+      }
     }
-    open = edge ? at : null;
+    open = starts || ends ? at : null;
   }
   return out;
 }
@@ -143,10 +167,11 @@ function find(text: string, root: SignNode): { found: Formula[]; cells: Range[] 
   const skipped = (at: number) => inside(skips, at);
   held.sort((a, b) => a - b);
   const holds = ({ start, end }: Range) => (held[firstAt(held.length, (i) => held[i]! >= start)] ?? Infinity) < end;
-  const found = blocks(text, { skipped, holds });
+  const inCells = merged(cells);
+  const found = blocks(text, { skipped: (at) => skipped(at) || inside(inCells, at), holds });
   const whole = merged(found.map(placeOf));
   for (const leaf of leaves) found.push(...within(text, leaf, { skipped: (at) => skipped(at) || inside(whole, at), holds }));
-  return { found: found.sort((a, b) => a.inner.start - b.inner.start), cells: merged(cells) };
+  return { found: found.sort((a, b) => a.inner.start - b.inner.start), cells: inCells };
 }
 
 /** The page with these formulas covered, and where each run of covered characters is. */
@@ -197,6 +222,7 @@ function astray(root: SignNode, runs: readonly Run[], covered: RegExp): Readonly
       for (let i = (node.children?.length ?? 0) - 1; i >= 0; i--) stack.push({ node: node.children![i]!, leaving: false });
       continue;
     }
+    const first = next;
     if (node.type === "text") node.run = next;
     for (const field of FIELDS) {
       for (const run of (node as Fields)[field]?.match(covered) ?? []) {
@@ -206,8 +232,37 @@ function astray(root: SignNode, runs: readonly Run[], covered: RegExp): Readonly
         if (node.type !== "text" || run.length !== should.end - should.start || (place !== undefined && should.start < place)) wrong.add(should.formula);
       }
     }
+    if (node.type === "text" && next > first && node.position === undefined && SIGNS.test(node.value ?? "")) for (const run of runs.slice(first, next)) wrong.add(run.formula);
   }
   for (; next < runs.length; next++) wrong.add(runs[next]!.formula);
+  return wrong;
+}
+
+/** What a formula may change where it is: its own signs were read as these. */
+const OWN = new Set(["text", "emphasis", "strong", "delete"]);
+const keyOf = (node: SignNode) => `${node.type} ${node.position!.start.offset}`;
+
+/** The formulas whose covers cost the page something outside them: a list's item, a heading, a table, a link. */
+function costly(before: SignNode, after: SignNode, formulas: readonly Formula[]): ReadonlySet<Formula> {
+  const left = new Set<string>();
+  const each = (root: SignNode, visit: (node: SignNode) => void) => {
+    const stack = [root];
+    while (stack.length > 0) {
+      const node = stack.pop()!;
+      if (node.position?.start.offset !== undefined) visit(node);
+      for (const child of node.children ?? []) stack.push(child);
+    }
+  };
+  each(after, (node) => left.add(keyOf(node)));
+  const wrong = new Set<Formula>();
+  each(before, (node) => {
+    if (OWN.has(node.type) || left.has(keyOf(node))) return;
+    const start = node.position!.start.offset!;
+    // The first formula to end after it starts: the one it starts in, if any does.
+    const at = firstAt(formulas.length, (i) => placeOf(formulas[i]!).end > start);
+    if (at < formulas.length && placeOf(formulas[at]!).start <= start && formulas[at]!.size === 2) return;
+    wrong.add(formulas[Math.max(0, at < formulas.length && placeOf(formulas[at]!).start <= start ? at : at - 1)]!);
+  });
   return wrong;
 }
 
@@ -225,8 +280,9 @@ export function coverMath(text: string, root: SignNode, parse: (text: string) =>
     const tree = parse(page.text);
     const wrong = astray(tree, page.runs, covered);
     if (wrong === null) return null;
-    if (wrong.size > 0) {
-      formulas = formulas.filter((f) => !wrong.has(f));
+    const cost = wrong.size > 0 ? wrong : costly(root, tree, formulas);
+    if (cost.size > 0) {
+      formulas = formulas.filter((f) => !cost.has(f));
       continue;
     }
     const { runs } = page;
