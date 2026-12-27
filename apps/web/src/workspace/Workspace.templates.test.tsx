@@ -140,8 +140,11 @@ describe("negative", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
     pick("Task board");
     expect(await screen.findByText("Opening…")).toBeTruthy();
-    act(() => void vi.advanceTimersByTime(ARRIVAL_MS + 1));
-    expect(await screen.findByText(/This page isn't in the workspace/)).toBeTruthy();
+    const missing = () => screen.queryByText(/This page isn't in the workspace/);
+    expect(missing()).toBeNull();
+    // More than once: "Opening…" can be on the screen a moment before the wait it stands for has begun.
+    for (let n = 0; n < 5 && missing() === null; n++) await act(() => vi.advanceTimersByTimeAsync(ARRIVAL_MS + 1));
+    expect(missing()).not.toBeNull();
     expect(s.visited.at(-1)).toMatch(/^\/p\/p_copy_/);
   });
 
