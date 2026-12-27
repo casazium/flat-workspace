@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { pageAccess, type AccessView, type Page } from "@workspace/access";
 import { validateStored, type PropertyContext } from "@workspace/formula";
 import { Property, PropertyNameInput, TITLE_REF, View } from "@workspace/schema";
-import { isViewPart, withViewParts } from "@workspace/schema/view-parts";
+import { isViewPart, keepColumns, namedColumns, withViewParts } from "@workspace/schema/view-parts";
 import type pg from "pg";
 import { cellProblem, convertOne, isWritable, type Unconverted } from "@workspace/schema/cells";
 import { formulaReferences } from "@workspace/schema/title";
@@ -307,7 +307,7 @@ function parseView(raw: unknown, id: string, database: Page, props: Map<string, 
     ...v.sorts.map((s) => s.propertyId),
     ...(v.groupByPropertyId === undefined ? [] : [v.groupByPropertyId]),
     ...v.hiddenPropertyIds,
-    ...Object.keys(v.columnWidths ?? {}),
+    ...namedColumns(v),
   ].filter((p) => p !== TITLE_REF);
   for (const p of named) if (!props.has(p)) throw invalid(`the view names property ${p}, which this database doesn't have`);
   if (v.type === "board" && props.get(v.groupByPropertyId!)?.type !== "select") throw invalid("a board groups by a select property");
@@ -316,22 +316,23 @@ function parseView(raw: unknown, id: string, database: Page, props: Map<string, 
 
 /**
  * A view as this write leaves it: only the parts it names changed (decision 0161). An app from before that sends the view
- * whole, without widths, which it doesn't know of: those stay.
+ * whole, without widths or totals (0172), which it doesn't know of: those stay.
  */
 async function changedView(db: pg.ClientBase, op: Op, database: Page): Promise<View> {
   const { rows } = await db.query<{ view: View }>("SELECT view FROM app.database_view WHERE id = $1", [op.id]);
   const current = rows[0]!.view;
   const props = await propertiesOf(db, database.id);
   if (op.props === undefined) {
-    const v = parseView(op.data["view"], op.id, database, props);
-    return v.columnWidths === undefined && current.columnWidths !== undefined ? { ...v, columnWidths: current.columnWidths } : v;
+    return keepColumns(parseView(op.data["view"], op.id, database, props), current);
   }
   const unknown = op.props.find((p) => !isViewPart(p));
   if (unknown !== undefined) throw invalid(`a view has no ${unknown}`);
   const given = json(op.data["view"], "view") as Partial<View> | null;
   if (given === null || typeof given !== "object" || Array.isArray(given)) throw invalid("not a view");
   if (given.id !== op.id || given.databaseId !== database.id) throw invalid("a view's id and database are its row's");
-  if (given.columnWidths !== undefined && (typeof given.columnWidths !== "object" || given.columnWidths === null)) throw invalid("not a view: widths are by column");
+  for (const field of ["columnWidths", "columnTotals"] as const) {
+    if (given[field] !== undefined && (typeof given[field] !== "object" || given[field] === null)) throw invalid("not a view: widths and totals are by column");
+  }
   return parseView(JSON.stringify(withViewParts(current, given, op.props)), op.id, database, props);
 }
 

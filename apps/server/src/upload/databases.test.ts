@@ -722,6 +722,22 @@ describe("edge cases", () => {
     expect(await stored()).toEqual({ ...v, name: "After", columnWidths: { [d.text]: 90 } });
   });
 
+  it("keeps each column's total by itself, one it doesn't know too, and through an app that knows of none (decision 0172)", async () => {
+    const d = await setup();
+    const { v, stored, edit } = await withView(d);
+    const filters = [{ propertyId: d.text, operator: "isEmpty" }];
+    expect(statuses(await upload(d.owner, [edit({ ...v, filters }, ["filters"])]))).toEqual(["applied"]);
+    // Someone who had the view as it was adds totals, and the filter stays.
+    expect(statuses(await upload(await person(d.ws), [edit({ ...v, columnTotals: { [d.num]: "sum", [d.text]: "median" } }, [`total:${d.num}`, `total:${d.text}`])]))).toEqual(["applied"]);
+    expect(await stored()).toEqual({ ...v, filters, columnTotals: { [d.num]: "sum", [d.text]: "median" } });
+    await upload(d.owner, [edit({ ...v, columnWidths: { title: 300 } }, ["width:title"])]);
+    const whole: RawOp = { op: "PATCH", table: "database_view", id: v.id, data: { view: JSON.stringify({ ...v, name: "Old app" }) } };
+    expect(statuses(await upload(d.owner, [whole]))).toEqual(["applied"]);
+    expect(await stored()).toEqual({ ...v, name: "Old app", columnWidths: { title: 300 }, columnTotals: { [d.num]: "sum", [d.text]: "median" } });
+    expect(statuses(await upload(d.owner, [edit(v, [`total:${d.num}`, `total:${d.text}`])]))).toEqual(["applied"]);
+    expect(await stored()).toEqual({ ...v, name: "Old app", columnWidths: { title: 300 } });
+  });
+
   it("refuses parts and widths a view can't have, changing nothing, and only from those who may edit", async () => {
     const d = await setup();
     const { v, stored, edit } = await withView(d);
@@ -731,8 +747,13 @@ describe("edge cases", () => {
       [edit({ ...v, columnWidths: { [d.text]: 0 } }, [`width:${d.text}`]), "rejected:invalid", /not a view/],
       [edit({ ...v, columnWidths: { [d.text]: 10_001 } }, [`width:${d.text}`]), "rejected:invalid", /not a view/],
       [edit({ ...v, columnWidths: { [d.text]: "wide" } }, [`width:${d.text}`]), "rejected:invalid", /not a view/],
-      [edit({ ...v, columnWidths: null }, [`width:${d.text}`]), "rejected:invalid", /widths are by column/],
-      [edit({ ...v, columnWidths: 5 }, [`width:${d.text}`]), "rejected:invalid", /widths are by column/],
+      [edit({ ...v, columnWidths: null }, [`width:${d.text}`]), "rejected:invalid", /widths and totals are by column/],
+      [edit({ ...v, columnWidths: 5 }, [`width:${d.text}`]), "rejected:invalid", /widths and totals are by column/],
+      [edit({ ...v, columnTotals: { [none]: "sum" } }, [`total:${none}`]), "rejected:invalid", /doesn't have/],
+      [edit({ ...v, columnTotals: { [d.num]: "" } }, [`total:${d.num}`]), "rejected:invalid", /not a view/],
+      [edit({ ...v, columnTotals: { [d.num]: "s".repeat(31) } }, [`total:${d.num}`]), "rejected:invalid", /not a view/],
+      [edit({ ...v, columnTotals: { [d.num]: 5 } }, [`total:${d.num}`]), "rejected:invalid", /not a view/],
+      [edit({ ...v, columnTotals: null }, [`total:${d.num}`]), "rejected:invalid", /widths and totals are by column/],
       [edit({ ...v, id: "v_other" }, ["name"]), "rejected:invalid", /id and database/],
       [edit({ ...v, databaseId: "d_other" }, ["name"]), "rejected:invalid", /id and database/],
       [edit({ ...v, name: " " }, ["name"]), "rejected:invalid", /not a view/],
@@ -757,7 +778,7 @@ describe("edge cases", () => {
     const viewer = await person(d.ws, "guest");
     expect(statuses(await upload(viewer, [wide]))).toEqual(["rejected:not_found"]);
     await upload(d.owner, [{ op: "PUT", table: "page_share" as Table, id: `${viewer}:${d.database}`, data: { user_id: viewer, page_id: d.database, level: "view" } }]);
-    expect(statuses(await upload(viewer, [wide]))).toEqual(["rejected:forbidden"]);
+    expect(statuses(await upload(viewer, [wide, edit({ ...v, columnTotals: { title: "rows" } }, ["total:title"])]))).toEqual(["rejected:forbidden", "rejected:forbidden"]);
     expect(await stored()).toEqual(v);
   });
 

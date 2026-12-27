@@ -277,6 +277,7 @@ describe("edge cases", () => {
     expect(views.map((v) => (v.data["view"] as { name: string }).name)).not.toContain("By project");
     for (const v of views) expect(JSON.stringify(v.data["view"])).not.toContain(id("property", pid("rel")));
     expect(views.map((v) => (v.data["view"] as { columnWidths?: object }).columnWidths)).toContainEqual({ title: 340, [id("property", pid("text"))]: 420 });
+    expect(views.map((v) => (v.data["view"] as { columnTotals?: object }).columnTotals)).toContainEqual({ title: "rows", [id("property", pid("number"))]: "sum" });
     expect(views.some((v) => ((v.data["view"] as { hiddenPropertyIds?: string[] }).hiddenPropertyIds ?? []).includes(id("property", pid("url"))))).toBe(true);
     expect(plan.left).toContainEqual({ path: "Tasks", what: "database", why: "a formula named a property that was left out, so it comes back empty" });
     expect(plan.left).toContainEqual({ path: "Tasks", what: "database", why: 'the view "By project" was grouped by a property that was left out, so it was left out too' });

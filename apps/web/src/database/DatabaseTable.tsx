@@ -6,12 +6,14 @@ import { CellEditor, CellValue, commitCell, isChosen } from "./Cell.tsx";
 import { CellPicker } from "./CellPicker.tsx";
 import type { Person } from "./cells.ts";
 import { useComputed } from "./computed.ts";
-import { columnsIn, DEFAULT_VIEWPORT, edgesOf, HEADER_HEIGHT, inOrder, moved, ROW_HEIGHT, scrollTo, scrollToSpan, windowOf, type Cell } from "./grid.ts";
+import { columnsIn, DEFAULT_VIEWPORT, edgesOf, HEADER_HEIGHT, inOrder, moved, PHONE_TOTALS_HEIGHT, ROW_HEIGHT, scrollTo, scrollToSpan, TOTALS_HEIGHT, windowOf, type Cell } from "./grid.ts";
 import { useNarrow } from "../workspace/narrow.ts";
 import { NewProperty } from "./NewProperty.tsx";
-import { keptOnName, PropertyMenu, WidthMenu, type WidthProps } from "./PropertyMenu.tsx";
+import { keptOnName, PropertyMenu, WidthMenu, type TotalProps, type WidthProps } from "./PropertyMenu.tsx";
 import { useColumnDrag } from "./columnDrag.ts";
-import { cutOff, drawnWidth, FIT_ROWS, fitTitleWidth, fitWidth, MAX_WIDTH, textMeasure, WIDTH_STEP, type OnWidth, type Widths } from "./widths.ts";
+import { TotalsLine } from "./TotalsLine.tsx";
+import { totalOf, totalsFor, type OnTotal, type Totals } from "./totals.ts";
+import { bounded, cutOff, drawnWidth, FIT_ROWS, fitTitleWidth, fitWidth, MAX_WIDTH, textMeasure, WIDTH_STEP, type OnWidth, type Widths } from "./widths.ts";
 import { swallowSecondClick } from "../ui/Menu.tsx";
 import type { Closing } from "../ui/Popover.tsx";
 import { Icon } from "../ui/Icon.tsx";
@@ -20,6 +22,11 @@ import { Icon } from "../ui/Icon.tsx";
 type Place = { rowId: string; propertyId: string | null };
 /** How long after a press ends its click may still come. */
 const CLICK_MS = 100;
+
+/** A total's padding, its cell's and its line. */
+const TOTAL_SPACE = 18;
+/** The headings, the totals, and a row's Open and ×. */
+const BUTTONS = ".grid-header button, .grid-totals button, .title-cell button";
 
 /** The width of the column holding the "add a property" button. */
 const ADD_WIDTH = 48;
@@ -48,11 +55,18 @@ export type DatabaseTableProps = {
   /** The view's column widths (decision 0161), and what changes one: absent where they can't be changed. */
   widths?: Widths;
   onWidth?: OnWidth;
+  /** The view's totals (decision 0172), and what changes one: absent where there is no view to hold them. */
+  totals?: Totals;
+  onTotal?: OnTotal;
+  /** Whether a filter of the view applies. */
+  filtered?: boolean;
   /** Opens a formula's editor (M3 PR 5b), from its settings or once it is made. */
   onEditFormula?: (propertyId: string) => void;
   /** The databases a new relation may link to; only this one if not given. */
   loadDatabases?: () => Promise<DatabaseChoice[]>;
 };
+
+const NO_TOTALS: Totals = {};
 
 const rowTitle = (row: DatabaseRow) => (row.title.trim() === "" ? "Untitled" : row.title);
 
@@ -63,7 +77,7 @@ const rowTitle = (row: DatabaseRow) => (row.title.trim() === "" ? "Untitled" : r
  * the server, so the table works offline; what the server refuses goes to "couldn't save".
  */
 export function DatabaseTable(props: DatabaseTableProps) {
-  const { data, people, editable, writes, renameRow, trashRow, openRow, onError, rows: shown, order = "", hidden = [], onReorder, onHide, widths = {}, onWidth } = props;
+  const { data, people, editable, writes, renameRow, trashRow, openRow, onError, rows: shown, order = "", hidden = [], onReorder, onHide, widths = {}, onWidth, totals = NO_TOTALS, onTotal, filtered = false } = props;
   const loadDatabases = props.loadDatabases ?? (async () => [{ id: data.id, title: data.title, propertyNames: [] }]);
   const grid = useRef<HTMLDivElement>(null);
   const [scroll, setScroll] = useState({ top: 0, left: 0 });
@@ -110,6 +124,9 @@ export function DatabaseTable(props: DatabaseTableProps) {
     if (!holding || drawn.current.order !== order) drawn.current = { rows, order };
   }, [holding, order, rows]);
   const columns = live.length + 1;
+  /** The line of totals, once a column shown has one, and the height it takes from the rows. */
+  const totalled = onTotal !== undefined && ([TITLE_REF, ...live] as const).some((c) => totalOf(totals, c) !== null);
+  const foot = !totalled ? 0 : narrow ? PHONE_TOTALS_HEIGHT : TOTALS_HEIGHT;
   const find = (at: Place | null): Cell | null => {
     if (at === null) return null;
     const row = rows.findIndex((r) => r.id === at.rowId);
@@ -185,7 +202,7 @@ export function DatabaseTable(props: DatabaseTableProps) {
     };
   }, []);
 
-  const shownRows = windowOf(scroll.top, viewport.height - HEADER_HEIGHT, ROW_HEIGHT, rows.length);
+  const shownRows = windowOf(scroll.top, viewport.height - HEADER_HEIGHT - foot, ROW_HEIGHT, rows.length);
   const inView = columnsIn(scroll.left, viewport.width - titleWidth, edges);
   // The open cell is drawn wherever the table has been scrolled to: undrawn, it would lose what is typed in it.
   const openColumn = editing === null || editing.column === 0 ? null : editing.column - 1;
@@ -200,7 +217,7 @@ export function DatabaseTable(props: DatabaseTableProps) {
   const show = (cell: Cell) => {
     const el = grid.current;
     if (el === null) return;
-    const top = scrollTo(cell.row, el.scrollTop, viewport.height, ROW_HEIGHT, HEADER_HEIGHT);
+    const top = scrollTo(cell.row, el.scrollTop, viewport.height, ROW_HEIGHT, HEADER_HEIGHT, foot);
     const left = cell.column === 0 ? el.scrollLeft : showColumn(cell.column - 1, el.scrollLeft);
     el.scrollTop = top;
     el.scrollLeft = left;
@@ -254,13 +271,16 @@ export function DatabaseTable(props: DatabaseTableProps) {
     const cell = el.querySelector('[role="gridcell"]');
     const some = [...rows.slice(0, FIT_ROWS), ...drawnRows.filter(({ r }) => r >= FIT_ROWS).map(({ row }) => row)];
     const property = live.find((p) => p.id === column);
+    // Its total as well, which is often the longest thing in it.
+    const total = el.querySelector(`[data-total="${CSS.escape(column)}"] .total:not(.none)`);
+    const under = total === null ? 0 : bounded(column, Math.ceil(measure(total.textContent ?? "", fontOf(total))) + TOTAL_SPACE);
     if (property !== undefined) {
       const fonts = { cell: fontOf(cell), chip: fontOf(el.querySelector(".chip") ?? cell), heading: fontOf(el.querySelector(".grid-header")) };
-      return onWidth(column, fitWidth(property, some, people, computed, fonts, measure), true);
+      return onWidth(column, Math.max(fitWidth(property, some, people, computed, fonts, measure), under), true);
     }
     const name = el.querySelector<HTMLElement>(".row-title");
     const beside = name === null ? 0 : titleWidth - name.clientWidth;
-    onWidth(TITLE_REF, fitTitleWidth(some.map(rowTitle), beside, fontOf(name), measure), true);
+    onWidth(TITLE_REF, Math.max(fitTitleWidth(some.map(rowTitle), beside, fontOf(name), measure), under), true);
   };
   const widthProps = (column: string): WidthProps => ({
     width: widthOf(column),
@@ -271,6 +291,8 @@ export function DatabaseTable(props: DatabaseTableProps) {
     onFit: () => fit(column),
     onReset: () => onWidth?.(column, null, true),
   });
+  const totalProps = (column: Property | typeof TITLE_REF | undefined): TotalProps | undefined =>
+    onTotal === undefined || column === undefined ? undefined : { kinds: totalsFor(column), kind: totalOf(totals, column), onChange: (kind) => onTotal(column === TITLE_REF ? column : column.id, kind) };
   /** A column's right edge, which a mouse drags. By keyboard and by touch, the column's menu does the same. */
   const edge = (column: string) => (onWidth === undefined ? null : <span className="col-edge" data-edge={column} aria-hidden="true" onMouseDown={(e) => e.preventDefault()} onPointerDown={(e) => resize.start(e, column, widthOf(column), drawnAt(column, MAX_WIDTH), () => fit(column))} />);
   const clear = (cell: Cell) => {
@@ -287,6 +309,12 @@ export function DatabaseTable(props: DatabaseTableProps) {
       else field?.focus();
       return;
     }
+    // A key on a button of the table's own is that button's (decision 0172), not the selected cell's. An arrow still goes
+    // to the rows, and takes the keyboard with it.
+    if ((e.target as Element).closest(BUTTONS) !== null) {
+      if (e.altKey || moved({ row: 0, column: 0 }, e.key, 1, 1) === undefined) return;
+      focusGrid();
+    }
     if (early.current !== null && active === null && keepEarly(early.current, e)) return;
     if (e.altKey && e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
       e.preventDefault();
@@ -298,7 +326,7 @@ export function DatabaseTable(props: DatabaseTableProps) {
       return reorder(active.row, active.row + (e.key === "ArrowUp" ? -1 : 1));
     }
     const at = active ?? selected?.cell ?? { row: 0, column: 0 };
-    const next = moved(at, e.key, rows.length, columns, Math.max(1, Math.floor((viewport.height - HEADER_HEIGHT) / ROW_HEIGHT) - 1));
+    const next = moved(at, e.key, rows.length, columns, Math.max(1, Math.floor((viewport.height - HEADER_HEIGHT - foot) / ROW_HEIGHT) - 1));
     if (next !== undefined) {
       e.preventDefault();
       return activate(next);
@@ -348,7 +376,9 @@ export function DatabaseTable(props: DatabaseTableProps) {
     if (el === null || onReorder === undefined) return;
     e.preventDefault();
     const top = el.getBoundingClientRect().top;
-    const at = (y: number) => Math.max(0, Math.min(rows.length - 1, Math.floor((y - top + el.scrollTop - HEADER_HEIGHT) / ROW_HEIGHT)));
+    // Over the totals, or past them, is the last row in sight, not one behind them.
+    const lowest = foot === 0 ? Number.POSITIVE_INFINITY : top + el.clientHeight - foot - 1;
+    const at = (y: number) => Math.max(0, Math.min(rows.length - 1, Math.floor((Math.min(y, lowest) - top + el.scrollTop - HEADER_HEIGHT) / ROW_HEIGHT)));
     setDrag({ id, index: from });
     const move = (m: PointerEvent) => setDrag({ id, index: at(m.clientY) });
     const up = (u: PointerEvent) => {
@@ -420,10 +450,12 @@ export function DatabaseTable(props: DatabaseTableProps) {
         className={resize.dragged === null ? "grid" : "grid resizing"}
         role="grid"
         aria-label="Rows"
-        aria-rowcount={rows.length + 1}
+        aria-rowcount={rows.length + (totalled ? 2 : 1)}
         aria-colcount={columns}
         aria-readonly={!editable}
         tabIndex={0}
+        // What takes the keyboard is scrolled clear of the totals, too.
+        style={foot === 0 ? undefined : { scrollPaddingBottom: foot }}
         onKeyDown={onKey}
         onMouseOver={(e) => {
           const over = (e.target as Element).closest<HTMLElement>(".cell");
@@ -433,7 +465,7 @@ export function DatabaseTable(props: DatabaseTableProps) {
         }}
         onScroll={(e) => setScroll({ top: e.currentTarget.scrollTop, left: e.currentTarget.scrollLeft })}
       >
-        <div className="grid-inner" style={{ height: HEADER_HEIGHT + rows.length * ROW_HEIGHT, width }}>
+        <div className="grid-inner" style={{ height: HEADER_HEIGHT + rows.length * ROW_HEIGHT + foot, width }}>
           <div className="grid-header" role="row" aria-rowindex={1} style={{ width, height: HEADER_HEIGHT }}>
             <div className="cell title-cell" data-heading={TITLE_REF} role="columnheader" aria-colindex={1} style={{ width: titleWidth }}>
               {/* On a phone the names' column keeps its width, so there is nothing to set. */}
@@ -553,6 +585,28 @@ export function DatabaseTable(props: DatabaseTableProps) {
               </div>
             );
           })}
+          {onTotal === undefined || !totalled ? null : (
+            <>
+              {/* The rows are placed by where they are, so without this the line would stand under the header. */}
+              <div style={{ height: rows.length * ROW_HEIGHT }} />
+              <TotalsLine
+                rows={rows}
+                all={data.rows.length}
+                filtered={filtered}
+                totals={totals}
+                onTotal={onTotal}
+                properties={live}
+                drawn={shownCols}
+                people={people}
+                computed={computed}
+                titleWidth={titleWidth}
+                widths={colWidths}
+                edges={edges}
+                width={width}
+                height={foot}
+              />
+            </>
+          )}
         </div>
       </div>
       {rows.length === 0 ? (
@@ -609,6 +663,7 @@ export function DatabaseTable(props: DatabaseTableProps) {
           key={menu}
           name={sizing}
           width={widthProps(menu!)}
+          total={totalProps(menu === TITLE_REF ? TITLE_REF : open)}
           anchor={() => heading(menu!)}
           onClose={(how) => {
             setMenu(null);
@@ -628,6 +683,7 @@ export function DatabaseTable(props: DatabaseTableProps) {
           onMove={(d) => run(() => writes.swap(open.id, live[openIndex + d]!.id))}
           onDelete={() => deleteProperty(open)}
           {...(onWidth === undefined ? {} : { width: widthProps(open.id) })}
+          {...(onTotal === undefined ? {} : { total: totalProps(open)! })}
           {...(props.onEditFormula === undefined
             ? {}
             : {

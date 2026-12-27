@@ -41,12 +41,12 @@ export function drawnWidth(column: string, widths: Widths, room: number, phone: 
   return phone ? Math.min(bounded(column, stored), Math.max(MIN_WIDTH, room - PHONE_TITLE_WIDTH)) : bounded(column, stored);
 }
 
-/** `widths` with `changes` made. */
-export function withChanges(widths: Widths, changes: WidthChanges): Widths {
-  const next = new Map(Object.entries(widths));
-  for (const [column, width] of Object.entries(changes)) {
-    if (width === null) next.delete(column);
-    else next.set(column, width);
+/** What a view holds by column, its widths or its totals, with `changes` made. */
+export function withChanges<T>(held: Readonly<Record<string, T>>, changes: Readonly<Record<string, T | null>>): Record<string, T> {
+  const next = new Map(Object.entries(held));
+  for (const [column, value] of Object.entries(changes)) {
+    if (value === null) next.delete(column);
+    else next.set(column, value);
   }
   return Object.fromEntries(next);
 }
@@ -113,7 +113,7 @@ export function fitTitleWidth(titles: Iterable<string>, beside: number, font: st
 }
 
 /** What a cell clips itself, inside it: each cuts off its own text. */
-const CLIPPED = ".computed, .chips, .kept, .row-title, .column-name, a";
+const CLIPPED = ".computed, .chips, .kept, .row-title, .column-name, .total, a";
 /** The whole text of a table's cell when some of it is cut off, for its tooltip; null when all of it shows. */
 export function cutOff(cell: HTMLElement): string | null {
   const parts = [cell, ...cell.querySelectorAll<HTMLElement>(CLIPPED)];

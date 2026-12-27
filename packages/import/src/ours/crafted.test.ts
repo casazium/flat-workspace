@@ -194,6 +194,13 @@ describe("edge cases", () => {
     expect(read.threads.get("pg_q1")![0]!.comments.length).toBe(1);
   });
 
+  it("keeps a view whose totals name another database's column, without that total, and says so", async () => {
+    const archive = editRecords(await files(), "databases", tasks((d) => ({ ...d, views: d.views.map((v, i) => (i === 0 ? { ...v, view: { ...v.view, columnTotals: { title: "rows", [pid("back")]: "filled" } } } : v)) })));
+    const read = await readWorkspaceExport(archiveOf(archive));
+    expect(read.databases.find((d) => d.id === "db_tasks")!.views.map((v) => v.view.columnTotals)).toEqual([{ title: "rows" }, undefined]);
+    expect(codes(read)).toEqual(["view-reference-invalid"]);
+  });
+
   it("keeps a view whose widths name another database's column, without that width, and says so", async () => {
     const archive = editRecords(await files(), "databases", tasks((d) => ({ ...d, views: d.views.map((v, i) => (i === 0 ? { ...v, view: { ...v.view, columnWidths: { title: 200, [pid("back")]: 300 } } } : v)) })));
     const read = await readWorkspaceExport(archiveOf(archive));

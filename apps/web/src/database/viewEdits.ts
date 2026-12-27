@@ -1,7 +1,8 @@
 import type { View } from "@workspace/schema";
 import { viewParts, withViewParts } from "@workspace/schema/view-parts";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { DatabaseWrites } from "../rows/databases.ts";
+import type { OnTotal, TotalKind, Totals } from "./totals.ts";
 import type { OnWidth, WidthChanges, Widths } from "./widths.ts";
 import { withChanges } from "./widths.ts";
 
@@ -77,6 +78,26 @@ export function useViewEdits(stored: readonly View[], read: unknown, writes: Pic
 }
 
 /**
+ * The open view's totals (decision 0172). Someone who may edit the database chooses them for everyone; someone who may
+ * not, for themselves, in that view, until they leave the page.
+ */
+export function useColumnTotals(view: View | undefined, editable: boolean, { latest, change }: Pick<ReturnType<typeof useViewEdits>, "latest" | "change">): { totals: Totals; onTotal: OnTotal | undefined } {
+  const [mine, setMine] = useState<Readonly<Record<string, Readonly<Record<string, TotalKind | null>>>>>({});
+  useEffect(() => setMine((m) => (Object.keys(m).length === 0 ? m : {})), [editable]);
+  const id = view?.id;
+  const held = view?.columnTotals;
+  const own = id === undefined ? undefined : mine[id];
+  const totals = useMemo(() => withChanges<string>(held ?? {}, own ?? {}), [held, own]);
+  if (id === undefined) return { totals, onTotal: undefined };
+  const onTotal: OnTotal = (column, kind) => {
+    if (!editable) return setMine((m) => ({ ...m, [id]: { ...m[id], [column]: kind } }));
+    const v = latest.current.find((x) => x.id === id);
+    if (v !== undefined) change({ ...v, columnTotals: withChanges<string>(v.columnTotals ?? {}, { [column]: kind }) });
+  };
+  return { totals, onTotal };
+}
+
+/**
  * The open view's column widths (decision 0161). Someone who may edit the database changes them for everyone: a drag at
  * once, keys and buttons once they stop, and in any case when the view or the page is left. Someone who may not changes
  * them for themselves, in that view, until they leave the page.
@@ -91,7 +112,7 @@ export function useColumnWidths(view: View | undefined, editable: boolean, { lat
     waiting.current.clear();
     for (const [id, changes] of all) {
       const v = latest.current.find((x) => x.id === id);
-      if (v !== undefined) change({ ...v, columnWidths: withChanges(v.columnWidths ?? {}, changes) as Record<string, number> });
+      if (v !== undefined) change({ ...v, columnWidths: withChanges(v.columnWidths ?? {}, changes) });
     }
     if (all.length > 0) setMine((m) => Object.fromEntries(Object.entries(m).filter(([id]) => !all.some(([saved]) => saved === id))));
   };

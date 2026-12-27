@@ -10,7 +10,7 @@ import { numberStyle } from "@workspace/schema/numbers";
 /** Someone a person cell can name: the workspace's people, as the device holds them. */
 export type Person = { id: string; name: string };
 
-const numbers = numberStyle();
+export const numbers = numberStyle();
 const days = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
 const times = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 

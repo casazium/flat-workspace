@@ -22,3 +22,5 @@ export type { Cell, ReasonCode, Value } from "./eval/value.ts";
 export { cellValue, displayValue, filterCellOf } from "./eval/view.ts";
 export { createZoneContext } from "./eval/zone.ts";
 export type { ZoneContext, ZoneData } from "./eval/zone.ts";
+export { exactTotal, extremeAt } from "./totals.ts";
+export type { ExactTotal } from "./totals.ts";

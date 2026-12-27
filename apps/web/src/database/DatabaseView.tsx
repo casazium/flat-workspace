@@ -7,7 +7,7 @@ import { ViewFilters, ViewSettings, ViewSorts } from "./ViewControls.tsx";
 import { ComputedContext, computeDatabase } from "./computed.ts";
 import { FormulaEditor } from "./FormulaEditor.tsx";
 import { keptOnName, OptionsPanel } from "./PropertyMenu.tsx";
-import { useColumnWidths, useViewEdits } from "./viewEdits.ts";
+import { useColumnTotals, useColumnWidths, useViewEdits } from "./viewEdits.ts";
 import { applyView, boardColumns, placement, UTC, viewProperties } from "./views.ts";
 import { Icon } from "../ui/Icon.tsx";
 
@@ -49,6 +49,7 @@ export function DatabaseView(props: DatabaseViewProps) {
   const view = views.find((v) => v.id === chosen) ?? views[0];
   const shape = view ?? NO_VIEW;
   const { widths, onWidth } = useColumnWidths(view, editable, viewEdits);
+  const { totals, onTotal } = useColumnTotals(view, editable, viewEdits);
   const live = data.properties.map((p) => p.property).filter((p) => p.deletedAt === null);
   const editingProperty = formula === null ? undefined : data.properties.find((p) => p.property.id === formula)?.property;
   const editing = editingProperty?.type === "formula" && editingProperty.deletedAt === null && editable ? editingProperty : undefined;
@@ -203,6 +204,9 @@ export function DatabaseView(props: DatabaseViewProps) {
             hidden={shape.hiddenPropertyIds}
             widths={widths}
             {...(onWidth === undefined ? {} : { onWidth })}
+            totals={totals}
+            filtered={shape.filters.length > new Set(result.notes.filter((n) => n.reason !== "undecodable").map((n) => n.index)).size}
+            {...(onTotal === undefined ? {} : { onTotal })}
             {...(canReorder ? { onReorder: reorder } : {})}
             {...(view === undefined || !editable ? {} : { onHide: (id: string) => change({ ...view, hiddenPropertyIds: [...view.hiddenPropertyIds, id] }) })}
           />

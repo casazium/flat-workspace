@@ -7,6 +7,9 @@
 /** Pixels: a row's height, the header's, the frozen title column's width and every other column's. */
 export const ROW_HEIGHT = 34;
 export const HEADER_HEIGHT = 36;
+/** The line of totals (decision 0172), and on a phone, where each is for a finger. */
+export const TOTALS_HEIGHT = 36;
+export const PHONE_TOTALS_HEIGHT = 44;
 export const TITLE_WIDTH = 280;
 /** The names' column on a phone (M1b PR 5): narrow enough to leave room for a column of cells beside it. */
 export const PHONE_TITLE_WIDTH = 150;
@@ -56,14 +59,14 @@ export function columnsIn(offset: number, viewport: number, edges: readonly numb
 
 /**
  * The scroll offset that shows item `index` whole in a viewport of `viewport` pixels now at `offset`, changing it as
- * little as possible. `before` is what covers the start of the viewport (a sticky header or column).
+ * little as possible. `before` is what covers the start of the viewport (a sticky header or column), `after` its end.
  */
-export function scrollTo(index: number, offset: number, viewport: number, size: number, before = 0): number {
-  return scrollToSpan(index * size, (index + 1) * size, offset, viewport, before);
+export function scrollTo(index: number, offset: number, viewport: number, size: number, before = 0, after = 0): number {
+  return scrollToSpan(index * size, (index + 1) * size, offset, viewport, before + after);
 }
-/** `scrollTo` for what lies from `start` to `end`: one wider than the view is shown from its start. */
-export function scrollToSpan(start: number, end: number, offset: number, viewport: number, before = 0): number {
-  const visible = Math.max(end - start, viewport - before);
+/** `scrollTo` for what lies from `start` to `end`, `covered` pixels of the view being taken: one wider than the rest is shown from its start. */
+export function scrollToSpan(start: number, end: number, offset: number, viewport: number, covered = 0): number {
+  const visible = Math.max(end - start, viewport - covered);
   if (start < offset) return start;
   if (end > offset + visible) return end - visible;
   return offset;
