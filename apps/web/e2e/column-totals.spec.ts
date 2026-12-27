@@ -96,7 +96,7 @@ test.describe("negative", () => {
     await dialog.getByLabel("Access", { exact: true }).selectOption("view");
     await dialog.getByRole("button", { name: "Share", exact: true }).click();
     await expect(dialog.getByLabel("Access for Gus")).toHaveValue("view");
-    await dialog.getByRole("button", { name: "Close" }).click();
+    await dialog.getByRole("button", { name: "Done" }).click();
 
     await openAs(gus.page, id);
     await expect(under(gus.page, "Cost")).toHaveText("Sum 12", { timeout: 30_000 });
@@ -128,7 +128,7 @@ test.describe("edge cases", () => {
     // It is what is drawn there, over the rows, and as wide as its column, wherever the table is scrolled to.
     for (const left of [0, 10_000]) {
       await grid(page).evaluate((el, x) => (el.scrollLeft = x), left);
-      const [figure, value] = [(await under(page, "Cost").boundingBox())!, (await cell(page, "Cost", "Fourth").boundingBox())!];
+      const [figure, value] = [(await under(page, "Cost").locator("..").boundingBox())!, (await cell(page, "Cost", "Fourth").boundingBox())!];
       expect(Math.abs(figure.x - value.x)).toBeLessThan(1);
       expect(Math.abs(figure.width - value.width)).toBeLessThan(1);
     }

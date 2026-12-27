@@ -309,6 +309,8 @@ export function DatabaseTable(props: DatabaseTableProps) {
       else field?.focus();
       return;
     }
+    // A total's menu is drawn outside the table, but React sends its keys here too; and an arrow opens it.
+    if (e.defaultPrevented || !e.currentTarget.contains(e.target as Element)) return;
     // A key on a button of the table's own is that button's (decision 0172), not the selected cell's. An arrow still goes
     // to the rows, and takes the keyboard with it.
     if ((e.target as Element).closest(BUTTONS) !== null) {

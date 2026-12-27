@@ -152,6 +152,16 @@ describe("negative", () => {
         expect(screen.queryByLabelText("Edit Cost")).toBeNull();
       }
     }
+    // Nor one in a total's menu, which an arrow opens.
+    act(() => figure(COST).focus());
+    fireEvent.keyDown(figure(COST), { key: "ArrowDown" });
+    const item = within(screen.getByRole("menu")).getByRole("menuitemradio", { name: "Highest" });
+    expect(document.activeElement).not.toBe(grid());
+    for (const key of ["Enter", "7"]) expect([key, fireEvent.keyDown(item, { key })]).toEqual([key, true]);
+    fireEvent.keyDown(item, { key: "ArrowDown" });
+    expect(document.activeElement).not.toBe(grid());
+    fireEvent.keyDown(item, { key: "Escape" });
+    expect(screen.queryByLabelText("Edit Cost")).toBeNull();
     expect(cellsOf(rows, "r_00001")[COST]).toBe(1_000);
     // An arrow goes back to the rows, and what is typed next to the cell there.
     act(() => heading("Cost").focus());
