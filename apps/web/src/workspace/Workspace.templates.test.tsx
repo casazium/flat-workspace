@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { offered, pickNow } from "../ui/testing.ts";
 import type { LocalServices } from "../offline/local.ts";
@@ -26,21 +27,25 @@ function setup({ path = "/", pages = PAGES(), account = ACCOUNT, offline = false
   const { api, rows } = fakeWorld(pages, account);
   if (offline) api.account = () => Promise.reject(new ApiError(0, "can't reach the server"));
   const visited: string[] = [];
-  let rendered: ReturnType<typeof render>;
-  const view = (at: string) => (
-    <Workspace
-      api={api}
-      connect={fakeConnector().connect}
-      rows={rows}
-      path={at}
-      navigate={(p) => {
-        visited.push(p);
-        rendered.rerender(view(p));
-      }}
-      {...(local === undefined ? {} : { local })}
-    />
-  );
-  rendered = render(view(path));
+  const { connect } = fakeConnector();
+  // The address is a state, as in the app: a place can be gone to while something is being drawn.
+  function World() {
+    const [at, setAt] = useState(path);
+    return (
+      <Workspace
+        api={api}
+        connect={connect}
+        rows={rows}
+        path={at}
+        navigate={(p) => {
+          visited.push(p);
+          setAt(p);
+        }}
+        {...(local === undefined ? {} : { local })}
+      />
+    );
+  }
+  render(<World />);
   return { api, rows, visited };
 }
 const picker = () => within(screen.getByRole("dialog", { name: "Start a page" }));
