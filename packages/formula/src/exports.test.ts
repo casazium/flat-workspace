@@ -28,7 +28,7 @@ import type {
  */
 
 const PARSER_AND_FORMS = ["BINARY_OPS", "ERROR_CODES", "FUNCTIONS", "LANGUAGE_VERSION", "LIMITS", "MAX_STORED_UNITS", "checkArity", "displayText", "parseFormula", "print", "references", "rewriteRefs", "toDisplay", "toStored", "validateStored"];
-const EVALUATOR = ["cellKey", "cellValue", "createZoneContext", "displayValue", "evaluate", "filterCellOf", "formulaGraphStatus", "groupRows", "prepareFilter", "prepareStoredReader", "sortRows"];
+const EVALUATOR = ["exactTotal", "extremeAt", "cellKey", "cellValue", "createZoneContext", "displayValue", "evaluate", "filterCellOf", "formulaGraphStatus", "groupRows", "prepareFilter", "prepareStoredReader", "sortRows"];
 
 /** Compile-time only: each exported type is importable and has the shape views rely on. */
 type Exported = {
