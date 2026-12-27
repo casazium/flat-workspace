@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Menu, placeMenu, type MenuItem } from "./Menu.tsx";
+import { Menu, placeMenu, withoutArrivals, type MenuItem } from "./Menu.tsx";
 
 /** The shared menu (decision 0128). */
 afterEach(cleanup);
@@ -230,6 +230,74 @@ describe("negative", () => {
       expect(heard).toHaveBeenCalledTimes(1);
       cleanup();
     }
+  });
+
+  it("shows an item that arrives while it's open, until a pointer is on it", () => {
+    const { list, show } = setup();
+    show(list.slice(1));
+    fireEvent.click(button());
+    show(list);
+    expect(items().map((i) => i.textContent)).toEqual(["History", "Move", "Trash"]);
+  });
+
+  it("shows what a pointer on it held back once that has gone, though not for a finger, whose click is still to come", () => {
+    const { list, show } = setup();
+    show(list.slice(1));
+    fireEvent.click(button());
+    const menu = screen.getByRole("menu");
+    fireEvent.pointerEnter(menu);
+    show(list);
+    fireEvent.pointerLeave(menu, { pointerType: "touch" });
+    expect(items()).toHaveLength(2);
+    fireEvent.pointerLeave(menu, { pointerType: "mouse" });
+    expect(items().map((i) => i.textContent)).toEqual(["History", "Move", "Trash"]);
+  });
+
+  it("moves nothing under a pointer for an item that arrives: that one is there next time", () => {
+    const { chosen, list, show } = setup();
+    show(list.slice(1));
+    fireEvent.click(button());
+    fireEvent.pointerEnter(screen.getByRole("menu"));
+    const second = items()[1]!;
+    show(list);
+    expect(items().map((i) => i.textContent)).toEqual(["Move", "Trash"]);
+    fireEvent.click(second);
+    expect(chosen).toEqual(["Trash"]);
+    fireEvent.click(button());
+    expect(items().map((i) => i.textContent)).toEqual(["History", "Move", "Trash"]);
+  });
+
+  it("tells an item that arrives from one renamed, whatever is called the same", () => {
+    const of = (...labels: string[]) => labels.map((label) => ({ label, onSelect: () => {} }));
+    const after = (had: string[], now: string[]) => withoutArrivals(of(...now), had).map((i) => i.label);
+    const pages = ["Untitled", "Untitled", "Plan"];
+    expect(after(pages, pages)).toEqual(pages);
+    expect(after(pages, ["Untitled", "Untitled", "Plan 2"])).toEqual(["Untitled", "Untitled", "Plan 2"]);
+    expect(after(pages, ["New", ...pages])).toEqual(pages);
+    expect(after(pages, ["Untitled", ...pages])).toEqual(pages);
+    expect(after(pages, ["Plan"])).toEqual(["Plan"]);
+    expect(after(pages, [])).toEqual([]);
+    expect(after(["A", "B"], ["B", "A"])).toEqual(["B", "A"]);
+  });
+
+  it("with a pointer on it, follows an item that is renamed, and drops one that goes until the next time", () => {
+    const { list, show } = setup();
+    fireEvent.click(button());
+    fireEvent.pointerEnter(screen.getByRole("menu"));
+    show([{ ...list[0]!, label: "Close history" }, ...list.slice(1)]);
+    expect(items().map((i) => i.textContent)).toEqual(["Close history", "Move", "Trash"]);
+    show(list.slice(1));
+    show(list);
+    expect(items().map((i) => i.textContent)).toEqual(["Move", "Trash"]);
+  });
+
+  it("shows what comes when it was opened with nothing to show", () => {
+    const { list, show } = setup();
+    show([]);
+    fireEvent.click(button());
+    expect(screen.queryByRole("menu")).toBeNull();
+    show(list);
+    expect(items()).toHaveLength(3);
   });
 
   it("goes, choosing nothing, when its button is put out of reach", () => {

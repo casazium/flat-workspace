@@ -65,6 +65,7 @@ import { pagesAbove, pageTitle, pageTree, type PageNode } from "./tree.ts";
 import { useNarrow } from "./narrow.ts";
 import { describeUnsaved, unsavedReason, unsavedText } from "./unsaved.ts";
 import { Icon } from "../ui/Icon.tsx";
+import { useStill } from "../ui/still.ts";
 import { Menu, type MenuItem } from "../ui/Menu.tsx";
 
 /**
@@ -146,6 +147,8 @@ export function sameStatus(a: AiStatus | null, b: AiStatus | null): boolean {
 export const INBOX_PATH = "/inbox";
 /** What was moved to the trash (decision 0131). */
 export const TRASH_PATH = "/trash";
+/** How long the page list waits for what stands over it, which a slow server could otherwise hold up. */
+export const LIST_WAIT_MS = 500;
 /** How often the text waiting to be sent is looked at again; unlike rows, nothing tells when it changes. */
 const WAITING_MS = 3_000;
 /** How long Reload waits for a write it may have caused. */
@@ -317,21 +320,30 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   // Whether the browser is online isn't kept here: a change would draw the whole workspace again, its 10,000 pages
   // too, in every open tab; Ask AI and chat each follow it themselves.
   const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
+  const knownStatus = useRef(aiStatus);
+  knownStatus.current = aiStatus;
   const role = ready ? load.role : null;
   const onAiScreen = path === AI_PATH;
   // Only the latest question's answer counts: an earlier one that comes back later is out of date.
   const aiAsked = useRef(0);
   const askAiStatus = () => {
     const n = ++aiAsked.current;
-    if (workspaceId === null || role === null || role === "guest") return setAiStatus(null);
+    if (workspaceId === null || role === null || role === "guest") {
+      setAiToldFor(workspaceId);
+      return setAiStatus(null);
+    }
     const asked = workspaceId;
+    // Neither is set to what it is already: React may draw the workspace again even then.
+    const told = () => (aiToldFor === asked ? undefined : setAiToldFor(asked));
     api.aiStatus().then(
       (status) => {
         // The same answer again keeps what's there, so asking on focus or on coming back online draws nothing.
-        if (n === aiAsked.current && api.workspace() === asked) setAiStatus((known) => (sameStatus(known, status) ? known : status));
+        if (n === aiAsked.current && api.workspace() === asked && !sameStatus(knownStatus.current, status)) setAiStatus(status);
+        if (n === aiAsked.current) told();
       },
       (error: unknown) => {
         if (n !== aiAsked.current) return;
+        told();
         // A definite no (an earlier server without AI, or access gone) takes AI away. Anything else, from no connection
         // to a server restarting, leaves what was last known, so an open panel and its answer stay.
         if (error instanceof ApiError && (error.status === 401 || error.status === 403 || error.status === 404)) setAiStatus(null);
@@ -356,6 +368,30 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       window.removeEventListener("online", back);
     };
   }, []);
+  // What stands under the Inbox is drawn once both of what can stand over it are known: Chat, which the server says, and
+  // Favorites, read from this device. Drawn sooner, "New" and the pages would move down just as someone presses them.
+  const sidebar = useRef<HTMLElement>(null);
+  const [aiToldFor, setAiToldFor] = useState<string | null>(null);
+  const [readFor, setReadFor] = useState<string | null>(null);
+  const [lateFor, setLateFor] = useState<string | null>(null);
+  // Each opening waits for its own, one come back to as well.
+  useEffect(
+    () => () => {
+      setAiToldFor(null);
+      setReadFor(null);
+      setLateFor(null);
+    },
+    [workspaceId],
+  );
+  const listReady = lateFor === workspaceId || (readFor === workspaceId && aiToldFor === workspaceId);
+  useEffect(() => {
+    if (workspaceId === null || listReady) return;
+    const timer = setTimeout(() => setLateFor(workspaceId), LIST_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [workspaceId, listReady]);
+  // Nothing that is being pressed is moved by the list, or by what comes later, as from a first sync or an admin turning
+  // AI on. The list is of the workspace it was ready for: a switch takes it away at once.
+  const [listFor, listFavorites, chatOffered, listPages, listPrivate] = useStill([listReady ? workspaceId : null, favorites, aiStatus?.available === true, pages, privatePages], sidebar);
   const showingTrash = path === TRASH_PATH;
   useEffect(() => {
     if (!showingTrash) setTrash(null);
@@ -609,6 +645,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       setNotifications(told);
       setElsewhere(toldElsewhere);
       setFavorites(starred);
+      setReadFor(workspaceId);
       setPages(list);
       setPrivatePages(mine);
       setWorkspaces(all);
@@ -1040,7 +1077,6 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     setChatOpen(false);
     requestAnimationFrame(() => (narrow ? drawerButton : chatButton).current?.focus({ preventScroll: true }));
   };
-  const sidebar = useRef<HTMLElement>(null);
   useEffect(() => setDrawer(null), [path, workspaceId, narrow]);
   // Opened by its button, it takes the keyboard; closed, it gives it back to the button.
   useEffect(() => {
@@ -1539,7 +1575,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             </span>
           )}
         </a>
-        {guest || aiStatus?.available !== true ? null : (
+        {guest || !chatOffered ? null : (
           <button
             type="button"
             className="chat-button nav-row"
@@ -1560,62 +1596,66 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             ) : null}
           </button>
         )}
-        <Favorites
-          favorites={favorites}
-          selected={selected}
-          hrefOf={pagePath}
-          onOpen={(id) => navigate(pagePath(id))}
-          onRemove={(id) => act(async () => void (await rows?.favoriteWrites.remove(load.me.user.id, id)))()}
-          onMove={(id, by) => act(async () => void (await rows?.favoriteWrites.move(load.me.user.id, load.me.workspace.id, id, by)))()}
-        />
-        {guest ? (
-          <section className="shared" aria-label="Shared with you">
-            <h2>Shared with you</h2>
-            {pages.length === 0 && (synced || load.offline === true) ? <p className="hint">Nothing in this workspace is shared with you yet.</p> : null}
-          </section>
-        ) : (
-          <div className="pages-heading">
-            <h2>Pages</h2>
-            <Menu
-              align="end"
-              items={[
-                { label: "New page", icon: "page", onSelect: newPage(null) },
-                { label: "New database", icon: "table", onSelect: newDatabase(null) },
-                {
-                  label: "From a template",
-                  icon: "pages",
-                  onSelect: () => {
-                    setDrawer(null);
-                    setPicking(true);
-                  },
-                },
-              ]}
-            >
-              <Icon name="plus" /> New
-            </Menu>
-          </div>
+        {listFor !== workspaceId ? null : (
+          <>
+            <Favorites
+              favorites={listFavorites}
+              selected={selected}
+              hrefOf={pagePath}
+              onOpen={(id) => navigate(pagePath(id))}
+              onRemove={(id) => act(async () => void (await rows?.favoriteWrites.remove(load.me.user.id, id)))()}
+              onMove={(id, by) => act(async () => void (await rows?.favoriteWrites.move(load.me.user.id, load.me.workspace.id, id, by)))()}
+            />
+            {guest ? (
+              <section className="shared" aria-label="Shared with you">
+                <h2>Shared with you</h2>
+                {pages.length === 0 && (synced || load.offline === true) ? <p className="hint">Nothing in this workspace is shared with you yet.</p> : null}
+              </section>
+            ) : (
+              <div className="pages-heading">
+                <h2>Pages</h2>
+                <Menu
+                  align="end"
+                  items={[
+                    { label: "New page", icon: "page", onSelect: newPage(null) },
+                    { label: "New database", icon: "table", onSelect: newDatabase(null) },
+                    {
+                      label: "From a template",
+                      icon: "pages",
+                      onSelect: () => {
+                        setDrawer(null);
+                        setPicking(true);
+                      },
+                    },
+                  ]}
+                >
+                  <Icon name="plus" /> New
+                </Menu>
+              </div>
+            )}
+            <PageList nodes={pageTree(listPages)} selected={selected} navigate={navigate} onAdd={(id: string) => newPage(id)} canAdd={canEdit} />
+            {writer ? (
+              <section className="private" aria-label="Private">
+                <h2>
+                  Private
+                  <Menu
+                    className="add"
+                    label="New in Private"
+                    align="end"
+                    items={[
+                      { label: "New private page", icon: "page", onSelect: newPage(null, "private") },
+                      { label: "New private database", icon: "table", onSelect: newDatabase(null, "private") },
+                    ]}
+                  >
+                    <Icon name="plus" />
+                  </Menu>
+                </h2>
+                {listPrivate.length === 0 ? <p className="hint">Pages here are yours alone: nobody else in the workspace sees them.</p> : null}
+                <PageList nodes={pageTree(listPrivate)} selected={selected} navigate={navigate} onAdd={(id) => newPage(id)} />
+              </section>
+            ) : null}
+          </>
         )}
-        <PageList nodes={pageTree(pages)} selected={selected} navigate={navigate} onAdd={(id: string) => newPage(id)} canAdd={canEdit} />
-        {writer ? (
-          <section className="private" aria-label="Private">
-            <h2>
-              Private
-              <Menu
-                className="add"
-                label="New in Private"
-                align="end"
-                items={[
-                  { label: "New private page", icon: "page", onSelect: newPage(null, "private") },
-                  { label: "New private database", icon: "table", onSelect: newDatabase(null, "private") },
-                ]}
-              >
-                <Icon name="plus" />
-              </Menu>
-            </h2>
-            {privatePages.length === 0 ? <p className="hint">Pages here are yours alone: nobody else in the workspace sees them.</p> : null}
-            <PageList nodes={pageTree(privatePages)} selected={selected} navigate={navigate} onAdd={(id) => newPage(id)} />
-          </section>
-        ) : null}
         {deviceState?.install === "steps" && !showingDevice ? <InstallSteps onDismiss={() => device?.dismissSteps()} /> : null}
         <footer>
           <a
