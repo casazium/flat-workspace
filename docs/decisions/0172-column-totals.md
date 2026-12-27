@@ -23,7 +23,7 @@ A table couldn't say what a column adds up to. People asked chat, which needs AI
 
 **What isn't ready or is in error is said, not left out.** A formula or rollup cell without a result puts its words in the figure's place; cells in error are counted ("3 errors").
 
-**The rows are drawn first and the figures after**, and a press or a scroll works nothing out again.
+**The rows are drawn first and the figures after**, once the browser has painted: React's own deferred value is worked out before that. Until then the row count and the figures are those of the moment before, together, so a sum never stands beside a count that isn't its own. A press or a scroll works nothing out again.
 
 **A key pressed on a button in the table is that button's.** With a cell selected, Enter on a column's heading used to open the cell. An arrow key still goes to the rows.
 
@@ -31,5 +31,6 @@ A table couldn't say what a column adds up to. People asked chat, which needs AI
 
 - A total agrees with what chat says of the same stored column without a filter. The exception is an average past a thousand million million, where Postgres keeps 16 digits and chat's answer loses its decimals.
 - The server goes first. An earlier server refuses changes to totals, and drops them from any view changed there.
-- SPEED
+- With ten totals on 10,000 rows and a CPU slowed four times, every filter and sort showed its rows within 163 ms at the 95th percentile, by the bench of [decision 0054](0054-database-performance.md) (`BENCH_TOTALS=1`). Without totals the same machine took at most 87. The bench hears of the rows and the figures almost together, as the page is busy between. Timed inside the page, after removing a filter, the rows were on the screen about 20 ms after the click and the figures 50 to 70 ms after them.
+- Someone who has left the workspace, or whom a guest's device doesn't know of, counts as filled in, as in filters and chat.
 - Not included: totals on boards, per group and medians, and chat reading a view's totals.
