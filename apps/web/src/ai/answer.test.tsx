@@ -176,7 +176,7 @@ describe("ids written with unusual spaces", () => {
       const at = JSON.stringify(s);
       expect(said(`The change${s}(proposal${s}ID:${s}${PROPOSAL}) waits`), at).toBe("The change waits");
       expect(said(`The proposal${s}${PROPOSAL} waits`), at).toBe("The proposal waits");
-      expect(said(`The proposal${s}ID${s}is${s}${PROPOSAL}`), at).toBe(`The proposal${s}is${s}the card below`);
+      expect(said(`The proposal${s}ID${s}is${s}${PROPOSAL}`), at).toBe(`The proposal${s}is${s}the card below`.replace(/[\u202f\u2009]/g, " "));
       expect(said(`Open it (page${s}ID${s}p_1)`), at).toBe("Open it (Plan)");
     }
   });
@@ -194,7 +194,7 @@ describe("ids written with unusual spaces", () => {
 
   it("negative: ID stays where it isn't about a proposal, and a line's end is no space", () => {
     for (const text of [`Text\n(${PROPOSAL})`, `Text (ID\n${PROPOSAL})`]) expect(said(text), text).toContain("\n");
-    expect(said("Its number (ID 42) and (ID\u202f42).")).toBe("Its number (ID 42) and (ID\u202f42).");
+    expect(said("Its number (ID 42) and (ID\u202f42).")).toBe("Its number (ID 42) and (ID 42).");
     expect(said(`A grid ${PROPOSAL}`)).toBe("A grid the card below");
     expect(said(`(grid ${PROPOSAL}, x)`)).toBe("(grid the card below, x)");
     expect(said(`The proposal\n${PROPOSAL}`)).toBe("The proposal\nthe card below");
@@ -203,5 +203,37 @@ describe("ids written with unusual spaces", () => {
   it("edge case: nothing of the bracket shows while its id is being written", () => {
     const whole = `Check the proposal (ID\u202f${PROPOSAL})`;
     for (let i = whole.indexOf("pr_") + 3; i <= whole.length; i++) expect(said(whole.slice(0, i), true)!.trimEnd(), String(i)).toBe("Check the proposal");
+  });
+});
+
+describe("narrow spaces (seen on staging: the total income is5,628,000)", () => {
+  const NARROW = ["\u202f", "\u2009", "\u200a", "\u2006", "\u2007", "\u2008"];
+
+  it("positive: are as wide as any other between words, before a number and beside bold and links", () => {
+    for (const s of NARROW) {
+      const at = JSON.stringify(s);
+      expect(words(`The total${s}income is${s}5,628,000.`), at).toBe("The total income is 5,628,000.");
+      expect(shown(`It is${s}**5,628,000**${s}in **all${s}of** [the${s}plan](fw-page:p_1)`).html, at).toBe(`It is <strong>5,628,000</strong> in <strong>all of</strong> ${link("p_1", "the plan")}`);
+    }
+  });
+
+  it("positive: after a number or before a mark, the line doesn't break there", () => {
+    for (const s of NARROW) expect(words(`5${s}km, 25${s}%, now${s}! «${s}so${s}»`), JSON.stringify(s)).toBe("5\u00a0km, 25\u00a0%, now\u00a0! « so\u00a0»");
+  });
+
+  it("negative: stay inside a number and in code, and other spaces stay as they are", () => {
+    for (const text of ["5\u202f628\u202f000", "`a\u202fb`", "```\na\u202fb\n```", "a\u00a0b\u3000c  d\n e"]) expect(words(text), JSON.stringify(text)).toBe(text);
+  });
+
+  it("edge cases: at either end, alone, in a run, across lines, while written, and in a page's title said twice", () => {
+    expect(words("\u202fa\u202f")).toBe(" a ");
+    expect([words("\u202f"), words(""), words("a\u202f\u2009b"), words("a\n\u202fb"), words("🏠\u202f首")]).toEqual([" ", "", "a  b", "a\n b", "🏠 首"]);
+    // The next digit may still come: what is shown then is the number whole.
+    expect([shown("It is\u202f5\u202f", true).words, shown("It is\u202f5\u202f6", true).words]).toEqual(["It is 5\u00a0", "It is 5\u202f6"]);
+    const { container } = render(<p>{answerText("I read Q1\u202fplan (p_q)", { titleOf: () => "Q1\u202fplan", pageHref: (id) => id, open: () => {} })}</p>);
+    expect(container.textContent).toBe("I read Q1\u00a0plan");
+    const from = performance.now();
+    for (const piece of ["\u202f", "a\u202f", "`\u202f", "```\u202f"]) words(piece.repeat(20_000));
+    expect(performance.now() - from).toBeLessThan(3_000);
   });
 });
