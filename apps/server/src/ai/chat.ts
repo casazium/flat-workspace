@@ -522,6 +522,17 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
       const open = !mayKnowPrivate && !caller.privateAllowed && nothingPrivate(asks) && !/"private"\s*:\s*(?!false\b)/i.test(words);
       return saysNothing(words, open ? offered : offered.filter((t) => READS.has(t.name)), asks);
     };
+    /**
+     * The pages the person named that have no card. Only where this answer proposed the page they go in, or some of
+     * them, so that it is a list of new pages; and where nothing may be Private, as a model told to go on may write that
+     * where others see it.
+     */
+    const leftOut = (): string[] => {
+      if (family === null || family.size === 0 || mayKnowPrivate || caller.privateAllowed || !nothingPrivate(asks) || holds(keep) || refusedPrivate) return [];
+      const names = pagesAsked(said);
+      const without = withoutPage(names, [...family.values()].map((p) => p.title));
+      return without.length < names.length || family.size === 1 ? without : [];
+    };
     const line = (given: ChatEvent) => {
       // Asked to go on, it couldn't: what it proposed before stands as a whole answer.
       const event: ChatEvent = quiet && proposed && given.type === "error" && !TOLD.has(given.code) ? { type: "done", stop: "end" } : given;
@@ -652,13 +663,14 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           continue;
         }
         if (stop !== "tools" || called === null) {
-          // It ended with pages left out that the person named: told once which, it goes on (decision 0176). Not where
-          // anything was meant for Private, as for an answer that says nothing.
-          const missing = stop !== "end" || toldMissing || family === null || (claim !== null && !proposed) || holds(keep) || refusedPrivate || calls >= MAX_CALLS ? [] : withoutPage(pagesAsked(said), [...family.values()].map((p) => p.title));
-          if (missing.length > 0) {
+          // It ended with pages left out that the person named: told once which, it goes on (decision 0176). Its words
+          // stay, and so does all it proposed if it can't.
+          const missing = stop === "end" && !toldMissing ? leftOut() : [];
+          if (missing.length > 0 && calls + missing.length < MAX_CALLS) {
+            const spoke = words.trim() !== "";
+            if (spoke) line({ type: "text", text: "\n\n" });
             toldMissing = quiet = true;
-            if (words !== "") line({ type: "restart" });
-            turns = [...turns, { role: "assistant", text: words.trim() === "" ? "(No answer.)" : words }, missingTurn(missing)];
+            turns = [...turns, { role: "assistant", text: spoke ? words.trim() : "(No answer.)" }, missingTurn(missing)];
             continue;
           }
           // It says it changed something and proposed nothing: told once, it proposes it or says so no more (decision 0170).
@@ -744,7 +756,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
             continue;
           }
           const same = `${call.name} ${JSON.stringify(call.input)}`;
-          if (blank && carded.has(same)) {
+          if ((blank || toldMissing) && carded.has(same)) {
             results.push({ callId: call.id, content: CARD_ALREADY, error: true });
             continue;
           }

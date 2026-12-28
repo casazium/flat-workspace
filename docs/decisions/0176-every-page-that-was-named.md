@@ -10,18 +10,18 @@ Asked for a page with three named pages inside it, `gpt-oss:20b` proposed exactl
 
 ## Decision
 
-**An answer that leaves out a page the person named is asked once to go on.** The names are read from the message by patterns, in English: "add three child pages: Cats, Dogs, and Birds", or a list under such a line. When the answer ends and no card's title is for a name, the answer's words are taken back and the model is told which pages have no card. If it can't go on, the cards it proposed stand.
+**An answer that leaves out a page the person named is asked once to go on.** The names are read from the message by patterns, in English: "add three child pages: Cats, Dogs, and Birds", or a list under such a line. When the answer ends and some of those pages have no card, the model is told which. What it said and proposed stays, also if it can't go on.
 
-The reading is only used to ask. A wrong guess costs another try, and the model is told to leave out a page that is there already or wasn't asked for.
+The reading can be wrong, so it is only used to ask, and only where the answer proposed some of the named pages, or one page they may go in. The model is told to leave out a page that is there already or wasn't asked for.
 
-It isn't done where anything in the answer was meant for Private, as for an answer that says nothing ([decision 0175](0175-an-answer-that-says-nothing.md)), nor after the answer has used its tool calls.
+**It isn't done where anything may be Private**, since a model told to go on may write that where others see it: where the AI may see Private pages, where the person's words mention Private, where the answer meant anything for Private or made a call too broken to tell, or after the chat's first message, as an earlier answer may have used a Private page. Nor when too few tool calls are left.
 
-**A page proposed again with other text is asked about once.** The model may have lost count, or be putting its text right. If it makes the call again, it is a second card. This changes [decision 0174](0174-small-models-and-families.md), where it was one at once.
+**A page proposed again with other text is asked about once.** The model may have lost count, or be putting its text right. If it makes the call again, it is a second card. A model that was putting its text right and doesn't make it again leaves the first card, which the person sees before applying it. This changes [decision 0174](0174-small-models-and-families.md), where it was one at once.
 
-**Narrow and unbroken spaces in a title chat proposes become plain ones.**
+**Narrow and unbroken spaces in a title chat proposes become plain ones**, and in the name of the page it goes in.
 
 ## Consequences
 
 - Named pages are only known in English, and only in a list after "pages:". A number alone ("three pages about cats") isn't counted.
-- The person may see an answer appear, go, and be written again, as for a claim ([decision 0170](0170-an-answer-that-claims-a-change.md)).
+- A workspace on the hosted AI isn't covered, as that AI may see Private pages; nor is a follow-up in the same chat.
 - A model that writes its calls as text twice still ends the answer ([decision 0132](0132-chat-rename-and-written-calls.md)).

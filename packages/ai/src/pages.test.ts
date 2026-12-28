@@ -11,7 +11,13 @@ describe("positive", () => {
     ["Add subpages called: Node.js, C#.", ["Node.js", "C#"]],
     ["Write pages:\n- Cats: what they eat\n- Dogs – how they play\n* Birds\n\nThanks", ["Cats", "Dogs", "Birds"]],
     ["Please add two new pages:\n\n1. Alpha\n2) Beta (short)\nThen stop", ["Alpha", "Beta"]],
-    ["Set up pages for the team: one for Goals, one on Risks", ["Goals", "Risks"]],
+    ["Add three pages: Cats, Dogs and Birds, and write two paragraphs on each", ["Cats", "Dogs", "Birds"]],
+    ["Add three pages: Cats, Dogs and Birds, each with two paragraphs", ["Cats", "Dogs", "Birds"]],
+    ["Make a page called Team handbook with four pages inside it: Onboarding, Holidays, Expenses and Remote work. Give each a few lines.", ["Onboarding", "Holidays", "Expenses", "Remote work"]],
+    ["Add these pages: C, C++, C#", ["C", "C++", "C#"]],
+    ["I need three pages: Goals (this year, next year), Risks", ["Goals", "Risks"]],
+    ["Create my pages:\r\n\r\n- Cats\r\n\r\n- Dogs\r\n", ["Cats", "Dogs"]],
+    ["Add pages:\n- Cats\n  - food\n  - play\n- Dogs: a, b", ["Cats", "Dogs"]],
   ])("the pages named in %j", (message, names) => {
     expect(pagesAsked(message)).toEqual(names);
   });
@@ -34,6 +40,16 @@ describe("negative", () => {
     "Add links to the following pages: Plan, Notes",
     "Which pages: Plan or Notes?",
     "Create three pages about cats.",
+    "Create three pages about cats with these sections: Intro, Food",
+    "Write two pages on the French Revolution: causes, events",
+    "Create pages for the meeting at 10:30, and link them",
+    "Create pages from https://example.com/a",
+    "Do not create new pages: just answer",
+    "Don’t add pages: Cats, Dogs",
+    "Generate a summary for the pages: Plan, Notes",
+    "Put a link on both pages: Plan, Notes",
+    "Add pages to the Seeded database: Cats, Dogs",
+    "Set up pages for the team: one for Goals, one on Risks",
     "Create a page: Cats",
     "Add rows: Cats, Dogs",
     "I made it. Pages: Plan, Notes",
@@ -42,9 +58,13 @@ describe("negative", () => {
     expect(pagesAsked(message)).toEqual([]);
   });
 
-  it("a page whose title holds the name, or is within it, is for it", () => {
+  it("a page with nearly the name is for it, and one page may be for two of them", () => {
+    expect(withoutPage(["Our common uses", "Café", "Salt & pepper"], ["Common uses: an overview", "Cafe", "Salt and Pepper"])).toEqual([]);
     expect(withoutPage(["Search", "replace"], ["Search and replace"])).toEqual([]);
-    expect(withoutPage(["Our common uses"], ["Common uses"])).toEqual([]);
+  });
+
+  it("but one that only has the name within a longer title isn't", () => {
+    expect(withoutPage(["Go", "Cats", "C", "C++"], ["Goals", "All about cats and other animals", "C#"])).toEqual(["Go", "Cats", "C", "C++"]);
   });
 });
 
