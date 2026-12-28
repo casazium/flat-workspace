@@ -101,7 +101,7 @@ describe("negative", () => {
   it("gives a member no Members link, and only a sentence at its address", async () => {
     setup(as("member"));
     expect(await screen.findByText("Only the workspace's owners and admins manage its members.")).toBeTruthy();
-    expect(settingsListed()).toEqual(["General", "Import", "Export", "Connected AI tools"]);
+    expect(settingsListed()).toEqual(["General", "AI", "Import", "Export", "Connected AI tools"]);
     expect(screen.queryByRole("list", { name: "Members" })).toBeNull();
   });
 
