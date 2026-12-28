@@ -716,7 +716,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
               continue;
             }
             // A card says what was proposed, and the tab why nothing Private was; without either there is nothing to see.
-            if (!proposed && asked.short === null && !refusedPrivate) return line({ type: "error", code: "blank", message: BLANK_AGAIN });
+            if (!proposed && !refusedPrivate) return line({ type: "error", code: "blank", message: BLANK_AGAIN });
           }
           return line({ type: "done", stop });
         }
@@ -1060,6 +1060,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     }
     if (preview.private) keep.tables = withoutOffered(keep.tables, title, heading, round);
     const short = asked.short !== null && (asked.short.proposal.preview as DatabasePreview).private === preview.private ? asked.short : null;
+    // One of the other kind waits: a shared one isn't offered after anything was meant for Private (`line`).
     if (short !== null) asked.short = null;
     // Made again it may be further off, as when it is cut short.
     return short !== null && short.off < off ? short.proposal : proposal;

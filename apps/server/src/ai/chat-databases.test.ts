@@ -1,4 +1,4 @@
-import { AiError, chatPrompt, rowsAreOff, scriptedProvider, type Provider, type Step, type StreamRequest, type ToolCall, type Turn } from "@workspace/ai";
+import { AiError, chatPrompt, CLAIMED_TURN, rowsAreOff, scriptedProvider, type Provider, type Step, type StreamRequest, type ToolCall, type Turn } from "@workspace/ai";
 import { testDatabase } from "@workspace/db/testing";
 import { TERMS_VERSION } from "@workspace/schema/terms";
 import { memberAccess } from "@workspace/sync/access";
@@ -221,10 +221,13 @@ describe("a table with another number of rows than was asked for", () => {
     const fail = () => {
       throw new AiError("unavailable", "gone");
     };
-    for (const next of [say("I made 5 people."), say(""), fail]) {
+    for (const next of [say("I've added the table to your workspace."), say(""), fail]) {
+      asked.length = 0;
       script = [use(people(4)), next, say("")];
       const res = await ask(member, "a table of 5 people");
       expect(shown(res)).toEqual([4]);
+      // Its words aren't taken for a claim of something never proposed.
+      expect(asked.flatMap((r) => r.turns)).not.toContainEqual(CLAIMED_TURN);
       expect(ended(res)).toEqual({ type: "done", stop: "end" });
     }
   });
@@ -253,8 +256,19 @@ describe("a table with another number of rows than was asked for", () => {
     script = [use(people(4, { private: true })), use(people(5)), use(people(5, { private: true })), say("Done.")];
     const res = await ask(member, "a private table of 5 people");
     expect(cardsOf(res).map((c) => [c.preview.table.count, c.preview.private])).toEqual([[5, true]]);
-    script = [use(people(4, { private: true })), use(people(5)), say("Done.")];
+    // Nor under another title and with other people.
+    script = [use(people(4, { private: true })), use(table({ title: "Others", csv: "Who,Age\nA,1\nB,2\nC,3\nD,4\nE,5" })), say("Done.")];
     expect(cardsOf(await ask(member, "a private table of 5 people")).map((c) => [c.preview.table.count, c.preview.private])).toEqual([[4, true]]);
+    // Private only the second time: the first isn't offered beside it, though it was nearer.
+    script = [use(people(4)), use(people(2, { private: true })), say("Done.")];
+    expect(cardsOf(await ask(member, "a table of 5 people")).map((c) => [c.preview.table.count, c.preview.private])).toEqual([[2, true]]);
+  });
+
+  it("edge case: the first isn't offered to others once the second was refused as Private", async () => {
+    await pool.query("INSERT INTO app.ai_setting (workspace_id, mode, model, endpoint_url, updated_by) VALUES ($1, 'endpoint', 'small', 'https://ai.example.test/v1', $2)", [WS, owner.id]);
+    script = [use(people(4)), use(people(5, { private: true })), say("I can't.")];
+    expect(cardsOf(await ask(member, "a table of 5 people"))).toEqual([]);
+    expect(said()).toEqual([rowsAreOff(4, 5), PRIVATE_OFF_TABLE]);
   });
 });
 
