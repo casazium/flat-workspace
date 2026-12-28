@@ -63,12 +63,27 @@ function settled(text: string): string {
 }
 const UNFINISHED = new RegExp(String.raw`(^|[\s"“'*:(（])(?:${SPACE}*[(（]${LABEL})?${"`?"}(?:fw-[page]{0,4}|fw-page:(?:p[\w-]*)?|pr?_[\w-]*)${"`?"}$`, "i");
 
+/** Code, which stays as written; or a space narrower than a letter's gap, outside a number. */
+const NARROW = /```[^]*?(?:```|$)|`[^`\n]+`|[\u2006-\u200a\u202f]/g;
+/**
+ * Narrow spaces as wide as any other (decision 0144): "is\u202f5" looks like "is5". One between two digits stays, as it
+ * holds a number together; after a number or before a mark, the line still doesn't break there.
+ */
+const widened = (text: string): string =>
+  text.replace(NARROW, (found, at: number) => {
+    if (found.startsWith("`")) return found;
+    const [before, after] = [text[at - 1] ?? "", text[at + 1] ?? ""];
+    if (/\d/.test(before)) return /\d/.test(after) ? found : "\u00a0";
+    return /[!?;:%»]/.test(after) ? "\u00a0" : " ";
+  });
+
 export function answerText(text: string, view: AnswerView): ReactNode[] {
-  return parts(view.writing === true ? settled(text) : text, view);
+  const wide = widened(text);
+  return parts(view.writing === true ? settled(wide) : wide, view);
 }
 
 /** To compare a title by: models write curly quotes for straight ones, and marks around it. */
-const sayable = (words: string) => words.replace(/[‘’]/g, "'").replace(/[\s*"'`”]+$/, "").toLowerCase();
+const sayable = (words: string) => words.replace(/[‘’]/g, "'").replace(/[\s*"'`”]+$/, "").replace(/\s/g, " ").toLowerCase();
 /** Whether `title` stands at the end of `before`, as a name of its own and not the end of a longer word. */
 function says(before: string, title: string): boolean {
   const [words, name] = [sayable(before), sayable(title)];
