@@ -203,7 +203,7 @@ export type ChatProposal = { id: string; tool: "edit_page" | "create_page" | "cr
 export type ProposalPreview =
   /** `private` is whether the page is the person's own Private page; a server older than this app doesn't say. */
   | { page: { id: string; title: string }; markdown: string; removed: string | null; private?: boolean }
-  | { parent: { id: string; title: string } | null; private: boolean; title: string; markdown: string }
+  | { parent: { id: string; title: string } | null; private: boolean; title: string; markdown: string; /** Chat called it Private, though others will see it (decision 0174). */ saidPrivate?: boolean }
   /** A new database: its columns, its first rows and how many there are. A select's value is its option's name. */
   | { parent: { id: string; title: string } | null; private: boolean; title: string; table: ProposedTable }
   /** A new title for a page; `page.title` is the one it has. */

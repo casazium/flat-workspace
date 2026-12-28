@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 
 /**
  * A chat answer's words as the panel shows them (decision 0144). The model works with ids and may write them, and may
@@ -29,7 +29,7 @@ const LABEL = String.raw`(?:(?:page|row|database|proposal)${SPACE}+)?(?:id\b:?${
 const PART = new RegExp(
   [
     "```[^]*?(?:```|$)",
-    String.raw`\[([^\]\n]{1,500})\]\((?:fw-page:([^)\n]{1,200})|(p_[\w-]{1,64}))\)`,
+    String.raw`\[([^\]\n]{1,500})\]\((?:fw-page:((?:[^()\n]|\([^()\n]{0,100}\)){1,200})|(p_[\w-]{1,64}))\)`,
     String.raw`\*\*(?=[^\s*])([^\n]{0,1000}?[^\s*])\*\*(?!\*)`,
     "`(?!(?:pr?_|fw-page:)[\\w-]+`)[^`\\n]+`",
     String.raw`${SPACE}?[(（]${LABEL}${"`?"}(?:fw-page:)?(${PROPOSAL}|p_[\w-]{1,64})${"`?"}[)）]`,
@@ -51,7 +51,7 @@ function settled(text: string): string {
   const at = Math.max(0, text.length - 700);
   const tail = text
     .slice(at)
-    .replace(/\[[^\]\n]{1,500}\](?:\((?:fw-page:[^)\n]*|[fp][\w:-]*)?)?$/, "")
+    .replace(/\[[^\]\n]{1,500}\](?:\((?:fw-page:[^)\n]{0,200}|[fp][\w:-]*)?)?$/, "")
     .replace(UNFINISHED, "$1")
     .replace(/\*+$/, (marks, i: number, all: string) => (/\S/.test(all[i - 1] ?? " ") ? marks : ""))
     .replace(/([^*])\*$/, "$1");
@@ -132,17 +132,18 @@ function parts(text: string, view: AnswerView): ReactNode[] {
     const linked = marked ?? plain;
     let shown: ReactNode[] | null = null;
     // Short, it may be anything: a new page's card only where there are that many.
-    const cardId = proposal ?? bracketed;
+    const cardId = proposal ?? bracketed ?? (strong !== undefined && ONLY_PROPOSAL.test(strong) ? strong.replaceAll("`", "") : undefined);
     const other = cardId !== undefined && /^pr_\d{1,2}$/i.test(cardId) && view.hasCard?.(cardId.toLowerCase()) !== true;
     let from = at;
     if (linked !== undefined) {
       const words = label!.replaceAll("**", "");
-      // A page that is only proposed, by its title or its card's id: there is nothing to open yet.
-      if (marked !== undefined && !/^p_[\w-]{1,62}$/.test(marked)) shown = /^`?pr?_[\w-]+`?$/.test(words) ? ["the card below"] : parts(words, view);
+      // A page that is only proposed, by its title or its card's id: there is nothing to open yet. An imported page's id
+      // has no underscore.
+      if (marked !== undefined && named(marked) === undefined && !/^p(?:_[\w-]{1,62}|[\w-]{22})$/.test(marked)) shown = /^`?pr?_[\w-]+`?$/.test(words) ? ["the card below"] : [<Fragment key={at}>{parts(words, view)}</Fragment>];
       else if (marked !== undefined || named(linked) !== undefined || isMade(linked)) shown = [link(at, linked, /^`?p_[\w-]+`?$/.test(words) ? (named(linked) ?? "page") : words)];
     } else if (strong !== undefined) {
       if (startsBold(text, at) && !/[\w*/]/.test(text[at + whole.length] ?? " ")) shown = [<strong key={at}>{parts(strong, view)}</strong>];
-      if (shown !== null && ONLY_PROPOSAL.test(strong)) {
+      if (shown !== null && ONLY_PROPOSAL.test(strong) && !other) {
         if (saidBefore(at) > 0) [shown, from] = [[], at - saidBefore(at)];
         else beforeId(at);
       }
