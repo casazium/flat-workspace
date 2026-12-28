@@ -47,6 +47,180 @@ describe("positive", () => {
   });
 });
 
+describe("positive: line breaks written out", () => {
+  const read = (markdown: string, tool = "append_to_page") => given(tool, { markdown })["markdown"];
+
+  it("makes real ones of them: what was seen on staging", () => {
+    expect(given("create_page", { title: "Holidays", markdown: String.raw`# Holidays\n\nOur team values work-life balance.\n\nFor travel, follow the travel policy.` })["markdown"]).toBe(
+      "Our team values work-life balance.\n\nFor travel, follow the travel policy.",
+    );
+  });
+
+  it.each([
+    [String.raw`One.\n\nTwo\nand three`, "One.\n\nTwo\nand three"],
+    [String.raw`To do:\n- milk\n\t- oat\n- bread`, "To do:\n- milk\n\t- oat\n- bread"],
+    [String.raw`Steps\n1. Ask\n2. Wait`, "Steps\n1. Ask\n2. Wait"],
+    [String.raw`# Plan\nWe start in May`, "# Plan\nWe start in May"],
+    [String.raw`We start.\nDana leads.`, "We start.\nDana leads."],
+    [String.raw`| A | B |\n| --- | --- |\n| 1 | 2 |`, "| A | B |\n| --- | --- |\n| 1 | 2 |"],
+    [String.raw`She said "go."\n\nWe went (all of us)\n\nThen "rest"\n\nEnd`, 'She said "go."\n\nWe went (all of us)\n\nThen "rest"\n\nEnd'],
+    [String.raw`One.\r\n\r\nTwo.`, "One.\n\nTwo."],
+    [String.raw`One.\\n\\nTwo.`, "One.\n\nTwo."],
+    [String.raw`One.\n\nTwo.` + "\n", "One.\n\nTwo.\n"],
+    [String.raw`Intro\n**Bold** words`, "Intro\n**Bold** words"],
+    [String.raw`See\n[the plan](https://a.test).\n[More](https://b.test)`, "See\n[the plan](https://a.test).\n[More](https://b.test)"],
+    [String.raw`Text\n---\nMore`, "Text\n---\nMore"],
+    [String.raw`Run\n~~~\nls\n~~~`, "Run\n~~~\nls\n~~~"],
+    [String.raw`Run\n${"```"}\nls\n${"```"}`, "Run\n```\nls\n```"],
+    [String.raw`Bring\n• a cup`, "Bring\n• a cup"],
+    [String.raw`Bring\n* a cup`, "Bring\n* a cup"],
+    [String.raw`Bring\n+ a cup`, "Bring\n+ a cup"],
+    [String.raw`He said\n> go`, "He said\n> go"],
+    [String.raw`Then\n### Next`, "Then\n### Next"],
+    [String.raw`Last\n100) a cup`, "Last\n100) a cup"],
+    [String.raw`Done!\n🎉 party`, "Done!\n🎉 party"],
+    [String.raw`Party?\nÉlan`, "Party?\nÉlan"],
+    [String.raw`第一段。\n第二段。`, "第一段。\n第二段。"],
+    [String.raw`One. \n\n Two.`, "One. \n\n Two."],
+    [String.raw`- e\n\ne também`, "- e\n\ne também"],
+    [String.raw`See C:\new\notes.\n\nThen go`, "See C:\\new\\notes.\n\nThen go"],
+  ])("%s", (written, meant) => {
+    for (const tool of ["append_to_page", "update_page", "create_page"]) expect(read(written, tool)).toBe(meant);
+  });
+});
+
+describe("negative: line breaks written out", () => {
+  it.each([
+    ["in what the text is about", String.raw`Write \n for a new line, and \n\n for an empty one.`],
+    ["in code", "End a paragraph with `one\\n\\ntwo`."],
+    ["in quotes", String.raw`Split it at "\n\n" first.`],
+    ["in a folder's name", String.raw`It is in C:\new\notes.txt.`],
+    ["in a formula", String.raw`Here $a \neq b$ and $\nabla f = \nu$.`],
+    ["in what a command prints", String.raw`Use printf "Hello.\nWorld" in the shell.`],
+    ["in single quotes", String.raw`Use printf 'a\n\nb' here.`],
+    ["in what is replaced", String.raw`Try s/a\n\nb/c/ or s/\n\n/\n/g.`],
+    ["in sample data", String.raw`{"text": "Hello\n\nWorld"}`],
+    ["in a format", String.raw`git log --format="%H\n\n%b"`],
+    ["in curly quotes", String.raw`Use “Hello.\nWorld” here.`],
+    ["in a pattern", String.raw`The regex .\n[a-z]+ matches, and (.*)\n\n(.*) too.`],
+    ["in code between two marks", "Use ``a\\n\\nb`` here."],
+    ["in a sentence without spaces", String.raw`区切りは\n\nです。`],
+    ["in low quotes", String.raw`Schreib „\n\n“ dazwischen.`],
+    ["in a heading that names a folder", String.raw`# C:\n8n setup`],
+    ["in a heading, before a small letter", String.raw`# The file\name`],
+    ["at the end", String.raw`One line.\n`],
+    ["in text that has real ones", "One.\n\nPrint `a\\n\\nb`, or a\\n\\nb."],
+  ])("stays %s", (_, markdown) => {
+    for (const tool of ["append_to_page", "create_page"]) expect(given(tool, { title: "T", markdown })["markdown"]).toBe(markdown);
+  });
+
+  it("stays in a table, which is mended where it is read, and in a title", () => {
+    for (const csv of ['Mark,Means\n"\\n",a new line', String.raw`Constant,Value\npi,3.14\ne,2.718`]) {
+      const input = { title: String.raw`One\n\nTwo`, csv };
+      expect(given("create_database", input)).toEqual(input);
+    }
+  });
+});
+
+describe("edge cases: line breaks written out", () => {
+  const read = (markdown: unknown) => given("append_to_page", { markdown })["markdown"];
+
+  it("keeps code, formulas and code's own breaks in text whose breaks it mends", () => {
+    expect(read("Use `\\n` here.\\n\\nWhere $a \\neq b$.\\n\\n```js\\nprint(\"a\\\\nb\");\\n```")).toBe('Use `\\n` here.\n\nWhere $a \\neq b$.\n\n```js\nprint("a\\nb");\n```');
+  });
+
+  it.each(["abla", "cong", "e", "earrow", "eg", "eq", "eqq", "geq", "leq", "ot", "otin", "subseteq", "supseteq", "u", "vdash", "warrow"])("keeps \\n%s in a formula", (name) => {
+    for (const formula of [`$a \\n${name} b$`, `$\\n${name}$`, `$(\\n${name})$`, `$x\\n${name} 0$`]) expect(read(`One.\\n\\n${formula} is it.`)).toBe(`One.\n\n${formula} is it.`);
+    // Not where a word goes on.
+    expect(read(`One.\\n\\nTwo\\n${name}xyz`)).toBe(`One.\n\nTwo\n${name}xyz`);
+  });
+
+  it("keeps the ends of a formula's rows", () => {
+    expect(read("One.\\n\\n$$\\na \\\\\\nb\\n$$")).toBe("One.\n\n$$\na \\\\\nb\n$$");
+  });
+
+  it("keeps the other kind of break where code says it", () => {
+    expect(read("One.\\n\\nHeaders end with `\\r\\n` always.")).toBe("One.\n\nHeaders end with `\\r\\n` always.");
+    expect(read('Run\\n```\\nsend("a\\\\r\\\\nb")\\n```')).toBe('Run\n```\nsend("a\\r\\nb")\n```');
+  });
+
+  it.each([
+    ["what code prints", 'One.\\n\\n```python\\nprint("Hello\\nWorld")\\n```', 'One.\n\n```python\nprint("Hello\\nWorld")\n```'],
+    ["a break in quotes", String.raw`Use '\n'.join(x).\nThen print.`, "Use '\\n'.join(x).\nThen print."],
+    ["a break in curly quotes", String.raw`Say “a\nb” or «c\nd».\n\nThen go.`, "Say “a\\nb” or «c\\nd».\n\nThen go."],
+    ["a break in quotes that start with their other mark", String.raw`Sag »a\nb« dazu.\n\nDann los.`, "Sag »a\\nb« dazu.\n\nDann los."],
+    ["a break in quotes that start a line", String.raw`One.\n\n"a\nb" is it.`, 'One.\n\n"a\\nb" is it.'],
+    ["the name of a break", String.raw`One.\n\nThe \n character.`, "One.\n\nThe \\n character."],
+    ["what is replaced", String.raw`One.\n\nTry s/a\nb/c/ now.`, "One.\n\nTry s/a\\nb/c/ now."],
+    ["a folder with spaces", String.raw`See C:\Program Files\new\app.\n\nThen go`, "See C:\\Program Files\\new\\app.\n\nThen go"],
+    ["a formula without its marks", String.raw`One.\n\nSo a \ne b here.`, "One.\n\nSo a \\ne b here."],
+    ["a folder, and none of the lines after it", String.raw`Open C:\new.\n\nThen wait\nand go`, "Open C:\\new.\n\nThen wait\nand go"],
+    ["a folder on a server", String.raw`See \\server\new.\n\nThen go`, "See \\\\server\\new.\n\nThen go"],
+  ])("keeps %s in text it mends", (_, markdown, meant) => {
+    expect(read(markdown)).toBe(meant);
+  });
+
+  it.each([
+    ['"We are ready," Dana said.', "We start in May."],
+    ["The „Start“ im Team.", "Dann «los» und »weiter« gehts."],
+    ["So “one”, ‘two’, 'three' and \"four\": done.", "It's 'five' then."],
+    ["This is for him, s/he knows.", "They, s/he.", "Next"],
+  ])("goes on after quotes that are closed: %s", (...lines) => {
+    expect(read(`# Notes\\n\\n${lines.join("\\n\\n")}\\n\\n- Ask early`)).toBe(`# Notes\n\n${lines.join("\n\n")}\n\n- Ask early`);
+  });
+
+  it("goes on after code whose strings end after a space, to the end of its block", () => {
+    const code = ["```python", 'who = input("Your name: ")', 'print(", ".join(who))', "print('Total: ', 5)", "```", "After."];
+    expect(read(`Run.\\n\\n${code.join("\\n")}`)).toBe(`Run.\n\n${code.join("\n")}`);
+  });
+
+  it("two spaces that end a line are not a space on each side", () => {
+    expect(read(String.raw`One.\n\nRoses  \n  are red`)).toBe("One.\n\nRoses  \n  are red");
+  });
+
+  it("takes a mark after a number, and one that shortens a year, for no quote", () => {
+    expect(read(String.raw`A 5" pipe.\n\nNext`)).toBe('A 5" pipe.\n\nNext');
+    expect(read(String.raw`In the '90s.\n\nNext`)).toBe("In the '90s.\n\nNext");
+    expect(read(String.raw`Go get 'em.\n\nNext`)).toBe("Go get 'em.\n\nNext");
+    expect(read(String.raw`Press the " key.\n\nNext`)).toBe('Press the " key.\n\nNext');
+    // A quote is over where its line is.
+    expect(read(String.raw`Dana's plan.\n\n"Go."\n\nIt's done.`)).toBe('Dana\'s plan.\n\n"Go."\n\nIt\'s done.');
+  });
+
+  it("comes to the same when read twice, and leaves what isn't text", () => {
+    const once = read(String.raw`Print a\\nb.\n\nThen \\n\\n again.`);
+    expect(once).toBe("Print a\\nb.\n\nThen \\n\\n again.");
+    expect(read(once)).toBe(once);
+    for (const odd of [undefined, null, 5, "", "\\n", "\\n\\n", "\\", "n"]) expect(read(odd)).toBe(odd);
+  });
+
+  it("is quick with the longest text, whatever is in it", () => {
+    // By how time grows with the length, which a busy machine doesn't change: eight times the text takes eight times as
+    // long, and 64 times where each break reads the whole of it again. The best of three; too short a time tells nothing.
+    const best = (text: string) => {
+      const times = [0, 1, 2].map(() => {
+        const at = performance.now();
+        read(text);
+        return performance.now() - at;
+      });
+      return Math.min(...times);
+    };
+    const slow: string[] = [];
+    for (const piece of ["\\", "`", "\\n", "# ", "`a", "\\\\n\\t", "a\\n\\n", ". ", "\\r", "# a ", "' ", '"a.\\nB" ', "C:\\n", "$\\n", "'s/", "s/", "\\n ", ".\\n["]) {
+      const texts = (length: number) => {
+        const long = piece.repeat(Math.floor(length / piece.length));
+        return [`${long} x.\\n\\nB`, `One.\\n\\n${long}`, `${long}\\n`, `# a${long}\\n\\nB`];
+      };
+      const short = texts(25_000);
+      for (const [i, text] of texts(200_000).entries()) {
+        const took = best(text);
+        if (took > 50 && took > 20 * best(short[i]!)) slow.push(`${text.slice(0, 20)}…`);
+      }
+    }
+    expect(slow).toEqual([]);
+  });
+});
+
 describe("negative", () => {
   it("keeps anything else said about Private, to be refused rather than guessed at", () => {
     for (const odd of ["", " ", "None", "1", "truefalse", "yes please", 1, 0, {}, []]) expect(given("create_page", { private: odd })).toEqual({ private: odd });

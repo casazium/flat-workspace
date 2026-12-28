@@ -16,7 +16,7 @@ import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { memoryTransport } from "../mail.ts";
 import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
-import { BLANK_AGAIN, CARD_ALREADY, fit, historyOf, MAX_CALLS, MAX_RESULT, NUMBERS_HEADER, STANDS_HEADER, PRIVATE_OFF, PRIVATE_ONLY, RENAME_AGAIN, RENAME_PROPOSED, RENAME_SETTLED, resultText, STOPPED_AFTER, WRITTEN_AFTER, WRITTEN_AGAIN, NO_TEXT_YET, GARBLED_AFTER, GARBLED_AGAIN, ONE_LINE, SHORT_LINE } from "./chat.ts";
+import { BLANK_AGAIN, CARD_ALREADY, fit, historyOf, MAX_CALLS, MAX_RESULT, NUMBERS_HEADER, STANDS_HEADER, PRIVATE_OFF, PRIVATE_ONLY, PROPOSED_ALREADY, RENAME_AGAIN, RENAME_PROPOSED, RENAME_SETTLED, resultText, STOPPED_AFTER, WRITTEN_AFTER, WRITTEN_AGAIN, NO_TEXT_YET, GARBLED_AFTER, GARBLED_AGAIN, ONE_LINE, SHORT_LINE } from "./chat.ts";
 
 /**
  * Chat (M6 PR 2c, decision 0082) against Postgres and a real page service, with a scripted model: the model reads the
@@ -1431,6 +1431,42 @@ describe("a new page whose text starts with its title", () => {
   it("edge case: a title alone is a page with no text, so the model is asked for some", async () => {
     script = [use(call("create_page", { title: "Ferries", markdown: "# Ferries" })), use(call("create_page", { title: "Ferries", markdown: "# Ferries\nBoats" })), say("Proposed.")];
     expect(cardsOf(await ask(member, "add a page about ferries")).map((c) => c.preview)).toMatchObject([{ markdown: "Boats" }]);
+  });
+});
+
+/** Line breaks a small model escaped twice (decision 0178). */
+describe("text whose line breaks came written out", () => {
+  const HOLIDAYS = String.raw`# Holidays\n\nEveryone has 25 days!\n\n- Ask early\n- Tell the team`;
+  const MEANT = "Everyone has 25 days!\n\n- Ask early\n- Tell the team";
+
+  it("positive: a new page, and text added to one, have real ones on the card and in the page", async () => {
+    script = [use(call("create_page", { title: "Holidays", markdown: HOLIDAYS })), say("Proposed.")];
+    const [card] = cardsOf(await ask(member, "add a page about holidays"));
+    expect(card!.input).toMatchObject({ markdown: MEANT });
+    const res = await member.call("POST", "/api/ai/apply", { chatId: chatId(), tool: "create_page", input: card!.input, idempotencyKey: key() });
+    expect(res.statusCode).toBe(200);
+    const { pageId } = res.json() as { pageId: string };
+    const { blocks } = await read(member, pageId);
+    expect(blocks.map((b) => b.type)).toEqual(["paragraph", "bulletList"]);
+    script = [use(call("append_to_page", { pageId, markdown: String.raw`One.\n\nTwo.` })), say("Proposed.")];
+    expect(cardsOf(await ask(member, "add two lines to it"))[0]).toMatchObject({ input: { markdown: "One.\n\nTwo." } });
+  });
+
+  it("negative: text refused as Private isn't offered to others with its breaks mended, nor with them written out", async () => {
+    await pool.query("INSERT INTO app.ai_setting (workspace_id, mode, model, endpoint_url, updated_by) VALUES ($1, 'endpoint', 'small', 'https://ai.example.test/v1', $2)", [WS, owner.id]);
+    for (const [first, again] of [[HOLIDAYS, MEANT], [MEANT, HOLIDAYS]] as const) {
+      script = [use(call("create_page", { title: "Holidays", markdown: first, private: true }), call("create_page", { title: "Other", markdown: again.replace("# Holidays\\n\\n", "") })), say("No.")];
+      expect(cardsOf(await ask(member, "a private page"))).toEqual([]);
+      expect(resultsSent().map((r) => r.content)).toEqual([PRIVATE_OFF, PRIVATE_ONLY]);
+    }
+  });
+
+  it("edge case: the same page again, its breaks now real, is the page there is a card for", async () => {
+    script = [use(call("create_page", { title: "Holidays", markdown: HOLIDAYS })), use(call("create_page", { title: "Holidays", markdown: MEANT })), say("Proposed.")];
+    const body = { chatId: chatId(), pageId: null, messages: [{ role: "user", text: "add a page about holidays" }] };
+    expect(cardsOf(await member.call("POST", "/api/ai/chat", body, { "x-chat-shows": "family" }))).toHaveLength(1);
+    // Known for the same text, not only for its title.
+    expect(asked.flatMap((r) => r.turns).some((t) => t.role === "tool" && t.results.some((r) => r.content.startsWith(PROPOSED_ALREADY)))).toBe(true);
   });
 });
 
