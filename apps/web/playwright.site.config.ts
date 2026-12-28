@@ -13,6 +13,7 @@ const PHONE = { viewport: { width: 375, height: 812 }, hasTouch: true, isMobile:
 export default defineConfig({
   testDir: "site/e2e",
   use: { baseURL: external ?? "http://localhost:4335", trace: "retain-on-failure" },
+  ...(external === undefined ? { globalSetup: "./site/e2e/still.setup.ts" } : {}),
   webServer: external !== undefined ? [] : { command: `pnpm run build:site && exec ${SERVE}`, url: "http://localhost:4335/", reuseExistingServer: false, timeout: 180_000, gracefulShutdown: { signal: "SIGTERM", timeout: 10_000 } },
   projects: [
     { name: "chromium", use: { browserName: "chromium" } },
