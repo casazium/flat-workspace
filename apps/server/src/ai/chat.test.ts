@@ -16,7 +16,7 @@ import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { memoryTransport } from "../mail.ts";
 import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
-import { BLANK_AGAIN, fit, historyOf, MAX_CALLS, MAX_RESULT, NUMBERS_HEADER, STANDS_HEADER, PRIVATE_OFF, PRIVATE_ONLY, RENAME_AGAIN, RENAME_PROPOSED, RENAME_SETTLED, resultText, STOPPED_AFTER, WRITTEN_AFTER, WRITTEN_AGAIN, NO_TEXT_YET, GARBLED_AFTER, GARBLED_AGAIN, ONE_LINE, SHORT_LINE } from "./chat.ts";
+import { BLANK_AGAIN, CARD_ALREADY, fit, historyOf, MAX_CALLS, MAX_RESULT, NUMBERS_HEADER, STANDS_HEADER, PRIVATE_OFF, PRIVATE_ONLY, RENAME_AGAIN, RENAME_PROPOSED, RENAME_SETTLED, resultText, STOPPED_AFTER, WRITTEN_AFTER, WRITTEN_AGAIN, NO_TEXT_YET, GARBLED_AFTER, GARBLED_AGAIN, ONE_LINE, SHORT_LINE } from "./chat.ts";
 
 /**
  * Chat (M6 PR 2c, decision 0082) against Postgres and a real page service, with a scripted model: the model reads the
@@ -1646,6 +1646,58 @@ describe("an answer that says nothing (decision 0175; seen of gpt-oss:20b)", () 
     }
     script = [say("Yes."), say("Never asked.")];
     expect(heard(await ask(member, "Hello?"))).toEqual(["Yes.", "done"]);
+  });
+
+  it("negative: what was meant for Private isn't gone on with, refused or proposed, a page or a table, and its bare input stays", async () => {
+    const own = (name: string, input: Record<string, unknown>) => use(call(name, { ...input, private: true }));
+    const notes = { title: "Diary", markdown: "Dear diary\n\nToday" };
+    const rows = { title: "Pay", csv: "Name,Pay\nAnn,3\nBo,4\n" };
+    const askAs = async (text: string) => heard(await member.call("POST", "/api/ai/chat", { chatId: "chat_blank_private_x", pageId: null, messages: [{ role: "user", text }] }, { "x-chat-shows": "database, family" }));
+    // Proposed there.
+    script = [own("create_page", notes), nothing, use(call("create_page", { ...notes, markdown: "Reworded\n\nHere" }))];
+    expect(await askAs("Make a private page")).toEqual(["step", "proposal", "done"]);
+    // Written as text: as before.
+    script = [say(JSON.stringify({ ...notes, private: true })), use(call("create_page", notes))];
+    expect(await askAs("Make a private page")).toEqual([JSON.stringify({ ...notes, private: true }), "done"]);
+    await ownAi();
+    script = [own("create_database", rows), nothing, use(call("create_page", notes))];
+    expect(await askAs("Make a private table")).toEqual(["step", "private", "done"]);
+    // Refused for its form, which the tab isn't told: there it says that no answer came.
+    await pool.query("DELETE FROM app.ai_setting");
+    script = [own("create_page", { title: "Diary", markdown: "" }), nothing, use(call("create_page", notes))];
+    expect(await askAs("Make a private page")).toEqual(["step", "blank"]);
+  });
+
+  it("negative: a second try that can't start leaves the card and no fault, and one that breaks off says so", async () => {
+    const pageId = await page(owner);
+    const rename = use(call("rename_page", { pageId, title: "New" }));
+    script = [rename, nothing, () => [{ error: new AiError("busy", "busy", 7) }]];
+    expect(heard(await ask(member, "Rename it", { pageId }))).toEqual(["step", "proposal", "done"]);
+    script = [rename, nothing, () => [{ text: "Half" }, { error: new AiError("unavailable", "gone") }]];
+    expect(heard(await ask(member, "Rename it", { pageId }))).toEqual(["step", "proposal", "Half", "unavailable"]);
+    script = [nothing, () => [{ error: new AiError("busy", "busy", 7) }]];
+    expect(heard(await ask(member, "Hello?"))).toEqual(["busy"]);
+  });
+
+  it("negative: told to go on, the same change isn't proposed twice, and another is", async () => {
+    const pageId = await page(owner);
+    const add = (markdown: string) => use(call("append_to_page", { pageId, markdown }));
+    script = [add("One"), nothing, add("One"), add("Two"), say("Both.")];
+    const res = await ask(member, "Add two lines", { pageId });
+    expect(of(lines(res), "proposal")).toHaveLength(2);
+    expect(JSON.stringify(asked.at(-1)!.turns)).toContain(CARD_ALREADY);
+  });
+
+  it("edge cases: JSON asked for earlier in the conversation is an answer, and so is what a claim is put right with only if it says something", async () => {
+    const messages = [{ role: "user", text: "Give me example JSON" }, { role: "assistant", text: "{}" }, { role: "user", text: "another one" }];
+    script = [say('{"query":"Refund"}'), say("Never asked.")];
+    expect(heard(await ask(member, "", { messages }))).toEqual(['{"query":"Refund"}', "done"]);
+    script = [say("I added a row."), say('{"query":"Refund"}'), say("Never asked.")];
+    expect(heard(await ask(member, "Add a row"))).toEqual(["I added a row.", "restart", '{"query":"Refund"}', "restart", "I added a row.", "done"]);
+    // Claimed, then proposed, then silent: it goes on.
+    const pageId = await page(owner);
+    script = [say("I renamed the page."), use(call("rename_page", { pageId, title: "New" })), nothing, say("It waits for you.")];
+    expect(heard(await ask(member, "Rename it", { pageId }))).toEqual(["I renamed the page.", "restart", "step", "proposal", "It waits for you.", "done"]);
   });
 
   it("edge cases: after a claim put right it gives the claim back, and before one it still is put right", async () => {

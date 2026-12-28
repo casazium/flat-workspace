@@ -10,18 +10,19 @@ A small model that searches a few times sometimes ends its answer without a word
 
 ## Decision
 
-**The model is told once.** An answer without words, or that is only the input of a tool it was offered, is taken back. The model is told that the person sees none: go on with what is missing, or say what it found, or that it found nothing. What it already proposed stays.
+**The model is told once.** An answer without words, or that is only the input of a tool that reads, is taken back. The model is told to finish: go on with what is missing, or say what it found, or that it found nothing. What it already proposed stays, and the same call made again isn't a second card.
 
-**Said nothing again, the person is told:** "The AI model came back without an answer. Ask again, perhaps in other words." Beside a card the answer just ends, as before, since the card says what was proposed.
+**Said nothing again, the person is told:** "The AI model stopped without finishing its answer. Ask again, perhaps in other words." Beside a card the answer just ends, as before, since the card says what was proposed. The same goes for a second try that fails before it does anything.
 
 This isn't done:
 
-- where a Private page or database was refused: the tab says why, and the page isn't to come back elsewhere;
+- where anything in the answer was meant for Private, refused or proposed: told to go on, a model may write it again for others to see, in other words. For the same reason a bare input of a tool that writes is left as it is;
 - at the second try of an answer that claimed a change ([decision 0170](0170-an-answer-that-claims-a-change.md)), which gives the first one back;
 - when the answer has used its tool calls, was cut off or was declined;
-- for a tool's input, where the person's message speaks of JSON.
+- for a tool's input, where the person spoke of JSON in the conversation.
 
 ## Consequences
 
 - The second try is another request, metered like any other, within the same time and spending limits.
-- If the second try fails for another reason, the person reads that reason.
+- If the second try fails for another reason and nothing was proposed, the person reads that reason.
+- An answer about something Private that ends without a word isn't finished: the person asks again.

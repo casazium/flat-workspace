@@ -149,7 +149,7 @@ export const CLAIMED_TURN: UserTurn = {
 /** What the model is told, once in an answer, when it ended without saying anything (decision 0175). The person never sees it. */
 export const BLANK_TURN: UserTurn = {
   role: "user",
-  text: "(From the app, not the person: your answer came back empty, so the person sees none. Finish it now. If something they asked for is still missing, go on with it by calling the tools; don't propose again what you already proposed. Otherwise answer in plain words from what you found, and if you didn't find it, say so. Write nothing about this note.)",
+  text: "(From the app, not the person: your answer ended without a word, so the person may not have what they asked for. Finish it now. If something they asked for is still missing, go on with it by calling the tools; don't propose again what you already proposed. Otherwise answer in plain words from what you found, and if you didn't find it, say so. Write nothing about this note.)",
 };
 
 /** At most this many characters from the person in one message. */

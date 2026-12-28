@@ -152,7 +152,7 @@ test.describe("negative", () => {
     await expect(chat(owner.page)).toContainText("I found nothing about that.", { timeout: 30_000 });
     await expect(chat(owner.page).getByRole("alert")).toHaveCount(0);
     await say(owner.page, "What is our refund policy? [[mute]]");
-    await expect(chat(owner.page).getByRole("alert")).toContainText("came back without an answer", { timeout: 30_000 });
+    await expect(chat(owner.page).getByRole("alert")).toContainText("stopped without finishing its answer", { timeout: 30_000 });
   });
 
   test("with AI switched off, members have no Chat", async ({ browser }) => {
