@@ -1,4 +1,4 @@
-import { chatPrompt, scriptedProvider, type Provider, type Step, type StreamRequest, type ToolCall, type Turn } from "@workspace/ai";
+import { AiError, chatPrompt, scriptedProvider, type Provider, type Step, type StreamRequest, type ToolCall, type Turn } from "@workspace/ai";
 import { testDatabase } from "@workspace/db/testing";
 import { TERMS_VERSION } from "@workspace/schema/terms";
 import { memberAccess } from "@workspace/sync/access";
@@ -17,7 +17,7 @@ import { memoryTransport } from "../mail.ts";
 import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
-import { answerLimit, NOT_ASKED_PRIVATE, nothingPrivate, ONE_COLUMN, OWN_ANSWER_MS, PROPOSE_FIRST, PROPOSED_ALREADY, PRIVATE_OFF_TABLE, PRIVATE_ONLY, PRIVATE_TABLE_ONLY } from "./chat.ts";
+import { answerLimit, NOT_ASKED_PRIVATE, nothingPrivate, ONE_COLUMN, OWN_ANSWER_MS, PROPOSE_FIRST, PROPOSED_ALREADY, PROPOSED_OTHERWISE, PRIVATE_OFF_TABLE, PRIVATE_ONLY, PRIVATE_TABLE_ONLY } from "./chat.ts";
 
 /**
  * A database asked for in chat (decision 0158), over the real routes with a scripted model: one card, nothing written
@@ -717,9 +717,14 @@ describe("a small model's slips with pages inside a page (decision 0174; each se
     expect(notes()).not.toContain(NOT_ASKED_PRIVATE);
   });
 
-  it("negative: one with a word put right is a second card, not a repeat", async () => {
-    script = [use(newPage("LLMs", { markdown: "Due in March\n\nFor all" })), use(newPage("LLMs", { markdown: "Due in April\n\nFor all" })), say("Two.")];
-    expect(cards(await ask(member, PROMPT, {}, FAMILY)).map((c) => (c.preview as unknown as { markdown: string }).markdown.slice(0, 12))).toEqual(["Due in March", "Due in April"]);
+  it("negative: one with other words is asked about once, and is a second card if it is made again", async () => {
+    const other = () => use(newPage("LLMs", { markdown: "Due in April\n\nFor all" }));
+    script = [use(newPage("LLMs", { markdown: "Due in March\n\nFor all" })), other(), other(), say("Two.")];
+    expect(cards(await ask(member, "Create a page titled LLMs", {}, FAMILY)).map((c) => (c.preview as unknown as { markdown: string }).markdown.slice(0, 12))).toEqual(["Due in March", "Due in April"]);
+    expect(notes().filter((n) => n.startsWith(PROPOSED_OTHERWISE))).toHaveLength(1);
+    // A model that lost count goes on; two asked about in the same calls are both only asked about.
+    script = [use(newPage("LLMs")), use(newPage("LLMs", { markdown: "A\n\nB" }), newPage("LLMs", { markdown: "C\n\nD" })), use(newPage("Cats")), say("Two.")];
+    expect(seen(await ask(member, "Create two pages", {}, FAMILY)).map(([title]) => title)).toEqual(["LLMs", "Cats"]);
   });
 
   it("negative: Private asked for in any words, earlier or now, or in another language, is kept as before", async () => {
@@ -761,7 +766,7 @@ describe("a small model's slips with pages inside a page (decision 0174; each se
     await ask(member, PROMPT, {}, FAMILY);
     expect(notes()).toContain(NOT_ASKED_PRIVATE);
     await pool.query("DELETE FROM app.ai_setting");
-    script = [use(newPage("Notes")), use(newPage("Notes", { private: true })), use(newPage("Notes", { private: true, markdown: "Put\n\nright" })), say("Three.")];
+    script = [use(newPage("Notes")), use(newPage("Notes", { private: true })), use(newPage("Notes", { private: true, markdown: "Put\n\nright" })), use(newPage("Notes", { private: true, markdown: "Put\n\nright" })), say("Three.")];
     expect(seen(await ask(member, PROMPT, {}, FAMILY)).map(([, , mine]) => mine)).toEqual([false, true, true]);
   });
 
@@ -795,5 +800,64 @@ describe("a small model's slips with pages inside a page (decision 0174; each se
   it("edge cases: what surely asks for nothing Private", () => {
     for (const text of [PROMPT, "add a page about caf\u00e9s".replace("\u00e9", "e"), "a page with \u201cquotes\u201d and 3 \ud83c\udfe0"]) expect(nothingPrivate(text), text).toBe(true);
     for (const text of ["", "LLMs", "the salary page", "only I may read the page", "don't let others see the page", "a page with na\u00efve words", "the page \u9875", "my secrets and more", "keep the page hidden", ...["for me only", "only to me", "don't show it to the team", "keep it from the team", "keep it between us", "invisible to the team", "unshared", "unlisted", "restricted to me", "not for the team", "only Ann and I may read it", "nur fuer mich"].map((end) => `Create a page about LLMs and one inside it, ${end}`)]) expect(nothingPrivate(text), text).toBe(false);
+  });
+});
+
+describe("pages the person named that were left out (decision 0176; seen of gpt-oss:20b)", () => {
+  const PETS = "Create a page titled Pets. Inside it, add three child pages: Cats, Dogs, and Birds. Write two paragraphs on each page.";
+  const titles = (res: LightMyRequestResponse) => cards(res).map((c) => c.preview.title);
+  const nudges = () => asked.at(-1)!.turns.filter((t) => t.role === "user" && (t as { text: string }).text.includes("your answer isn't finished")).map((t) => (t as { text: string }).text);
+
+  it("positive: the model is told once which, and goes on; its first words go", async () => {
+    script = [use(newPage("Pets")), use(newPage("Cats", { parentId: "pr_1" })), say("I made them all."), use(newPage("Dogs", { parentId: "pr_1" }), newPage("Birds", { parentId: "pr_1" })), say("Four pages.")];
+    const res = await ask(member, PETS, {}, FAMILY);
+    expect(titles(res)).toEqual(["Pets", "Cats", "Dogs", "Birds"]);
+    expect(lines(res).filter((e) => e.type === "text" || e.type === "restart").map((e) => e["text"] ?? e.type)).toEqual(["I made them all.", "restart", "Four pages."]);
+    expect(nudges()).toEqual([expect.stringContaining('no card for them yet: "Dogs", "Birds".')]);
+  });
+
+  it("positive: also where none was proposed, or it ended without a word", async () => {
+    script = [say("Here are the pages: Pets, Cats, Dogs, Birds."), use(...["Cats", "Dogs", "Birds"].map((t) => newPage(t))), say("Three.")];
+    expect(titles(await ask(member, PETS, {}, FAMILY))).toEqual(["Cats", "Dogs", "Birds"]);
+    script = [use(newPage("Cats"), newPage("Dogs")), () => [{ stop: "end", usage: USAGE }], use(newPage("Birds")), say("Three.")];
+    expect(titles(await ask(member, PETS, {}, FAMILY))).toEqual(["Cats", "Dogs", "Birds"]);
+  });
+
+  it("positive: a title's unbroken spaces are plain ones", async () => {
+    script = [use(newPage("Popular\u00a0models\u202f2")), say("One.")];
+    expect(titles(await ask(member, "Add a page", {}, FAMILY))).toEqual(["Popular models 2"]);
+  });
+
+  it("negative: isn't told where all are there, none is named, or the tab can't put a page inside another", async () => {
+    const all = () => use(...["Pets", "Cats", "Dogs", "Birds"].map((t) => newPage(t)));
+    script = [all(), say("Four."), say("Never asked.")];
+    expect(lines(await ask(member, PETS, {}, FAMILY)).at(-1)).toMatchObject({ type: "done" });
+    expect(script).toHaveLength(1);
+    script = [use(newPage("Cats")), say("One."), say("Never asked.")];
+    await ask(member, "Create three pages about pets", {}, FAMILY);
+    expect(script).toHaveLength(1);
+    script = [use(newPage("Cats")), say("One."), say("Never asked.")];
+    await ask(member, PETS);
+    expect(script).toHaveLength(1);
+  });
+
+  it("negative: nor where anything was meant for Private, refused or proposed", async () => {
+    script = [use(newPage("Pets", { private: true })), say("One."), use(newPage("Cats"))];
+    expect(titles(await ask(member, PETS, {}, FAMILY))).toEqual(["Pets"]);
+    await ownAi();
+    script = [use(newPage("Pets", { private: true })), say("None."), use(newPage("Cats"))];
+    expect(titles(await ask(member, PETS, {}, FAMILY))).toEqual([]);
+    expect(script).toHaveLength(1);
+  });
+
+  it("edge cases: it is told once only, the cards stand if it can't go on, and a cut-off answer is left", async () => {
+    script = [use(newPage("Pets")), say("Done."), say("Still done."), say("Never asked.")];
+    const res = await ask(member, PETS, {}, FAMILY);
+    expect(lines(res).at(-2)).toMatchObject({ type: "text", text: "Still done." });
+    expect(script).toHaveLength(1);
+    script = [use(newPage("Pets")), say("Done."), () => [{ error: new AiError("busy", "busy", 7) }]];
+    expect(lines(await ask(member, PETS, {}, FAMILY)).at(-1)).toEqual({ type: "done", stop: "end" });
+    script = [use(newPage("Pets")), () => [{ text: "I" }, { stop: "limit", usage: USAGE }], say("Never asked.")];
+    expect(lines(await ask(member, PETS, {}, FAMILY)).at(-1)).toEqual({ type: "done", stop: "limit" });
   });
 });

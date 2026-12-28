@@ -1,5 +1,5 @@
 import { may, type Role } from "@workspace/access";
-import { AiError, BLANK_TURN, bytesOf, chatPrompt, chatTurn, CLAIMED_TURN, claimsChange, costOf, EARLIER_STATES, EARLIER_TOOLS, earlierCall, managedCharge, MAX_EARLIER, MAX_MESSAGE, PromptError, saysNothing, worstCase, type AssistantTurn, type ModelUsage, type EarlierProposal, type NamedPage, type ToolCall, type ToolResult, type ToolSpec, type Turn, GARBLED_CALL_TURN, WRITTEN_CALL_TURN } from "@workspace/ai";
+import { AiError, BLANK_TURN, bytesOf, chatPrompt, chatTurn, CLAIMED_TURN, claimsChange, costOf, EARLIER_STATES, EARLIER_TOOLS, earlierCall, managedCharge, MAX_EARLIER, MAX_MESSAGE, missingTurn, pagesAsked, PromptError, saysNothing, withoutPage, worstCase, type AssistantTurn, type ModelUsage, type EarlierProposal, type NamedPage, type ToolCall, type ToolResult, type ToolSpec, type Turn, GARBLED_CALL_TURN, WRITTEN_CALL_TURN } from "@workspace/ai";
 import { styleNamed, type NumberStyle } from "@workspace/schema/numbers";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -164,7 +164,7 @@ type Renames = { round: number; readonly of: Map<string, Renamed> };
 type Held = { /** The first round it was refused in: later ones wait for it. */ readonly round: number; readonly title: string | null; readonly heading: string | null; /** From a call too broken to tell what it was: a Private page may be what comes back, too. */ readonly unknown: boolean };
 type KeepPrivate = { refused: number | null; onlyAsked: boolean; /** Tables meant for Private that were refused or sent back, until each is offered there. */ tables: Held[]; /** This round's calls that ask for Private, or for a place under the person's own Private pages. */ meant: ReadonlySet<ToolCall>; readonly titles: Set<string | null>; readonly texts: Set<string | null> };
 /** The round in which an answer's new pages without text, or with a line of it, were asked about; and the person's message. */
-type Asked = { noText: number | null; /** The same for tables of one column. */ oneColumn: number | null; readonly said: string; /** Pages the model called Private for no reason that others will see: the calls it was left out of, and whether the next one is such a page. */ readonly strays: { calls: Set<ToolCall>; next: boolean } };
+type Asked = { noText: number | null; /** The same for tables of one column. */ oneColumn: number | null; readonly said: string; /** Pages the model called Private for no reason that others will see: the calls it was left out of, and whether the next one is such a page. */ readonly strays: { calls: Set<ToolCall>; next: boolean }; /** The pages it proposed again with other text, by title and place, and the round it was asked about each. */ readonly twice: Map<string, number> };
 /** The new pages this answer has proposed, by their cards' ids: another may be put inside one (decision 0173). */
 type Family = Map<string, { title: string; /** Its id for the model: "pr_1" for the first. */ short: string; private: boolean; /** What it goes inside: a proposed page's card, a page, or nothing. */ place: string | null; text: string; round: number }>;
 /** A page's letters and digits: written again, a model changes a mark or a space. */
@@ -187,6 +187,8 @@ const pagesOf = (family: Family): string => [...family.values()].map((p) => `${J
 export function proposedSoFar(family: Family): string {
   return `${PROPOSED_ALREADY} ${pagesOf(family)}. If the person asked for others, call create_page for the next one that is missing.`;
 }
+/** What it reads the first time it proposes a page again with other text: a model that lost count does, and one that puts its text right. */
+export const PROPOSED_OTHERWISE = "Nothing was proposed yet: this answer already has a card for a page with this title in this place, with other text. If you only lost count, don't make it again: go on with what is still missing, or answer. If the first one's text was wrong, or the person asked for two, make the same call again.";
 /** What it reads the first time it calls one more page Private beside those others will see, though nobody asked for that. */
 export const NOT_ASKED_PRIVATE = "Nothing was proposed yet: the person didn't ask for a Private page, and the other pages of this answer aren't. Make the call again without private, and with the parentId of the page it goes inside, if any.";
 /** Words that may ask for something to be kept from others. The card says so too, for the words this misses. */
@@ -508,6 +510,8 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     /** Whether it was told, in this answer, that it said nothing; and whether nothing has come of that yet. */
     let blank = false;
     let quiet = false;
+    /** Whether it was told, in this answer, which pages it left out. */
+    let toldMissing = false;
     /** Whether the tab was told that a Private page isn't allowed. */
     let refusedPrivate = false;
     /**
@@ -535,7 +539,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     const renames: Renames = { round: 0, of: new Map() };
     const family: Family | null = families ? new Map() : null;
     const keep: KeepPrivate = { refused: null, onlyAsked: false, tables: [], meant: new Set(), titles: new Set(), texts: new Set() };
-    const asked: Asked = { noText: null, oneColumn: null, said: said.toLowerCase(), strays: { calls: new Set(), next: false } };
+    const asked: Asked = { noText: null, oneColumn: null, said: said.toLowerCase(), strays: { calls: new Set(), next: false }, twice: new Map() };
     /** The calls that came to a card, as they were made. */
     const carded = new Set<string>();
     let calls = 0;
@@ -648,6 +652,15 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           continue;
         }
         if (stop !== "tools" || called === null) {
+          // It ended with pages left out that the person named: told once which, it goes on (decision 0176). Not where
+          // anything was meant for Private, as for an answer that says nothing.
+          const missing = stop !== "end" || toldMissing || family === null || (claim !== null && !proposed) || holds(keep) || refusedPrivate || calls >= MAX_CALLS ? [] : withoutPage(pagesAsked(said), [...family.values()].map((p) => p.title));
+          if (missing.length > 0) {
+            toldMissing = quiet = true;
+            if (words !== "") line({ type: "restart" });
+            turns = [...turns, { role: "assistant", text: words.trim() === "" ? "(No answer.)" : words }, missingTurn(missing)];
+            continue;
+          }
           // It says it changed something and proposed nothing: told once, it proposes it or says so no more (decision 0170).
           // Not where Private was refused: the tab says why nothing was proposed, and the page isn't to come back elsewhere.
           if (stop === "end" && claim === null && !proposed && !stands && keep.refused === null && keep.tables.length === 0 && calls < MAX_CALLS && claimsChange(words)) {
@@ -890,7 +903,13 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     }
     // A model that lost its way proposes again what it did in an earlier round.
     const [name, place] = [textKey(input["title"]), placeOf(proposal)];
-    if (made !== null && name !== null && [...(family ?? new Map()).values()].some((p) => p.round < round && p.place === place && p.private === made.private && textKey(p.title) === name && p.text === wordsOf(input["markdown"]))) throw new ToolError("invalid", proposedSoFar(family!));
+    const before = made === null || name === null ? [] : [...(family ?? new Map()).values()].filter((p) => p.round < round && p.place === place && p.private === made.private && textKey(p.title) === name);
+    if (before.some((p) => p.text === wordsOf(input["markdown"]))) throw new ToolError("invalid", proposedSoFar(family!));
+    const twice = JSON.stringify([name, place, made?.private]);
+    if (before.length > 0 && (asked.twice.get(twice) ?? round) >= round) {
+      asked.twice.set(twice, round);
+      throw new ToolError("invalid", PROPOSED_OTHERWISE);
+    }
     if (made?.private === true) {
       keep.refused = null;
       // As shown: Apply refuses it if the page it goes under is no longer Private by then.
