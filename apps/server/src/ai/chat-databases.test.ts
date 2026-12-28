@@ -1,4 +1,4 @@
-import { AiError, chatPrompt, CLAIMED_TURN, rowsAreOff, scriptedProvider, type Provider, type Step, type StreamRequest, type ToolCall, type Turn } from "@workspace/ai";
+import { AiError, chatPrompt, CLAIMED_TURN, rowsAreMissing, scriptedProvider, type Provider, type Step, type StreamRequest, type ToolCall, type Turn } from "@workspace/ai";
 import { testDatabase } from "@workspace/db/testing";
 import { TERMS_VERSION } from "@workspace/schema/terms";
 import { memberAccess } from "@workspace/sync/access";
@@ -17,7 +17,7 @@ import { memoryTransport } from "../mail.ts";
 import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
-import { answerLimit, NOT_ASKED_PRIVATE, nothingPrivate, ONE_COLUMN, OWN_ANSWER_MS, PROPOSE_FIRST, PROPOSED_ALREADY, PROPOSED_OTHERWISE, PRIVATE_OFF_TABLE, PRIVATE_ONLY, PRIVATE_TABLE_ONLY } from "./chat.ts";
+import { answerLimit, GARBLED_AFTER, NOT_ASKED_PRIVATE, nothingPrivate, ONE_COLUMN, OWN_ANSWER_MS, PROPOSE_FIRST, PROPOSED_ALREADY, PROPOSED_OTHERWISE, PRIVATE_OFF_TABLE, PRIVATE_ONLY, PRIVATE_TABLE_ONLY } from "./chat.ts";
 
 /**
  * A database asked for in chat (decision 0158), over the real routes with a scripted model: one card, nothing written
@@ -200,75 +200,102 @@ describe("positive", () => {
 });
 
 /** A small model loses count of the rows it writes (decision 0179). */
-describe("a table with another number of rows than was asked for", () => {
+describe("a table with a few rows fewer than were asked for", () => {
   const people = (n: number, over: Record<string, unknown> = {}) => table({ csv: ["Name,Age", ...Array.from({ length: n }, (_, i) => `Person ${i + 1},${30 + i}`)].join("\n"), ...over });
-  const shown = (res: LightMyRequestResponse) => cardsOf(res).map((c) => c.preview.table.count);
+  const books = (n: number, over: Record<string, unknown> = {}) => table({ title: "Books", csv: ["Book,Year", ...Array.from({ length: n }, (_, i) => `Book ${i + 1},${1900 + i}`)].join("\n"), ...over });
+  const shown = (res: LightMyRequestResponse) => cardsOf(res).map((c) => `${c.preview["title"]} ${c.preview.table?.count ?? "page"}${c.preview.private ? " private" : ""}`);
   const ended = (res: LightMyRequestResponse) => lines(res).at(-1);
+  const failing = (code: "unavailable" | "key") => () => {
+    throw new AiError(code, "gone");
+  };
+  const TEN = "a table of 10 people";
+  const DONE = { type: "done", stop: "end" };
 
   it("positive: goes back once, and only the whole one is offered", async () => {
-    script = [use(people(4)), use(people(5)), say("Here are 5 people.")];
-    const res = await ask(member, "a table of 5 people");
-    expect(shown(res)).toEqual([5]);
-    expect(said()).toEqual([rowsAreOff(4, 5), "ok"]);
-    expect(ended(res)).toEqual({ type: "done", stop: "end" });
-    // As it was made the first time, nothing is asked, and the model reads how many it has.
-    script = [use(people(5)), say("Done.")];
-    expect(shown(await ask(member, "a table of 5 people"))).toEqual([5]);
-    expect(resultsSent()[0]!.content).toContain('"rows":5');
+    script = [use(people(9)), use(people(10)), say("Here are 10 people.")];
+    const res = await ask(member, TEN);
+    expect([shown(res), said(), ended(res)]).toEqual([["People 10"], [rowsAreMissing(9, 1), "ok"], DONE]);
+    // It reads how many it made.
+    expect(resultsSent().at(-1)!.content).toContain('"rows":10');
   });
 
-  it("negative: the first one is offered when no other comes, whatever ends the answer", async () => {
-    const fail = () => {
-      throw new AiError("unavailable", "gone");
-    };
-    for (const next of [say("I've added the table to your workspace."), say(""), fail]) {
+  it("negative: the first is offered when no other comes, and the end is told as it was", async () => {
+    for (const next of [say("I've added the table to your workspace."), say("")]) {
       asked.length = 0;
-      script = [use(people(4)), next, say("")];
-      const res = await ask(member, "a table of 5 people");
-      expect(shown(res)).toEqual([4]);
+      script = [use(people(9)), next, say("")];
+      const res = await ask(member, TEN);
+      expect([shown(res), ended(res)]).toEqual([["People 9"], DONE]);
       // Its words aren't taken for a claim of something never proposed.
       expect(asked.flatMap((r) => r.turns)).not.toContainEqual(CLAIMED_TURN);
-      expect(ended(res)).toEqual({ type: "done", stop: "end" });
     }
+    script = [use(people(9)), failing("unavailable")];
+    const failed = await ask(member, TEN);
+    expect([shown(failed), ended(failed)]).toEqual([["People 9"], expect.objectContaining({ type: "error", code: "unavailable" })]);
+    const unread = (): readonly Step[] => [{ stop: "garbled", usage: USAGE, raw: "create_database(" }];
+    script = [use(people(9)), unread, unread];
+    const garbled = await ask(member, TEN);
+    expect([shown(garbled), ended(garbled)]).toEqual([["People 9"], { type: "error", code: "garbled", message: GARBLED_AFTER }]);
   });
 
   it("negative: nothing is offered where AI can't be used any more", async () => {
-    script = [
-      use(people(4)),
-      () => {
-        throw new AiError("key", "refused");
-      },
-    ];
-    const res = await ask(member, "a table of 5 people");
-    expect(shown(res)).toEqual([]);
-    expect(ended(res)).toMatchObject({ type: "error", code: "key" });
+    script = [use(people(9)), failing("key")];
+    const res = await ask(member, TEN);
+    expect([shown(res), ended(res)]).toEqual([[], expect.objectContaining({ type: "error", code: "key" })]);
   });
 
-  it("edge case: asks no second time, and offers whichever is nearer", async () => {
-    for (const [first, second, offered] of [[4, 4, 4], [4, 6, 6], [4, 2, 4], [7, 5, 5]] as const) {
-      script = [use(people(first)), use(people(second)), say("Done.")];
-      expect(shown(await ask(member, "a table of 5 people"))).toEqual([offered]);
-      expect(said()).toEqual([rowsAreOff(first, 5), "ok"]);
+  it("negative: a table with as many or more is offered as it comes, and so is one with far fewer", async () => {
+    for (const n of [10, 11, 5]) {
+      script = [use(people(n)), say("Done.")];
+      const res = await ask(member, TEN);
+      expect([shown(res), said()]).toEqual([[`People ${n}`], ["ok"]]);
     }
   });
 
-  it("edge case: a Private one is asked about too, and comes nowhere others see it", async () => {
-    script = [use(people(4, { private: true })), use(people(5)), use(people(5, { private: true })), say("Done.")];
-    const res = await ask(member, "a private table of 5 people");
-    expect(cardsOf(res).map((c) => [c.preview.table.count, c.preview.private])).toEqual([[5, true]]);
-    // Nor under another title and with other people.
-    script = [use(people(4, { private: true })), use(table({ title: "Others", csv: "Who,Age\nA,1\nB,2\nC,3\nD,4\nE,5" })), say("Done.")];
-    expect(cardsOf(await ask(member, "a private table of 5 people")).map((c) => [c.preview.table.count, c.preview.private])).toEqual([[4, true]]);
-    // Private only the second time: the first isn't offered beside it, though it was nearer.
-    script = [use(people(4)), use(people(2, { private: true })), say("Done.")];
-    expect(cardsOf(await ask(member, "a table of 5 people")).map((c) => [c.preview.table.count, c.preview.private])).toEqual([[2, true]]);
+  it("edge case: asks no second time, and takes the next unless it has fewer still", async () => {
+    for (const [first, second, offered] of [[9, 9, 9], [8, 9, 9], [9, 12, 12], [9, 3, 9]] as const) {
+      script = [use(people(first)), use(people(second)), say("Done.")];
+      const res = await ask(member, TEN);
+      expect([shown(res), said()]).toEqual([[`People ${offered}`], [rowsAreMissing(first, 10 - first), "ok"]]);
+    }
   });
 
-  it("edge case: the first isn't offered to others once the second was refused as Private", async () => {
+  it("edge case: knows the table by its title or its first line, and loses no other beside it", async () => {
+    script = [use(people(9)), use(people(10, { title: "Staff" })), say("Done.")];
+    expect(shown(await ask(member, TEN))).toEqual(["Staff 10"]);
+    script = [use(people(9)), use(books(10, { title: " PEOPLE" })), say("Done.")];
+    expect(shown(await ask(member, TEN))).toEqual(["PEOPLE 10"]);
+    // In the same calls, and in later ones; a second one short is offered as it is.
+    script = [use(people(9), books(3)), use(people(10)), say("Done.")];
+    expect(shown(await ask(member, TEN))).toEqual(["Books 3", "People 10"]);
+    script = [use(people(9), people(9, { title: "Others" })), use(books(3)), say("Done.")];
+    expect(shown(await ask(member, TEN))).toEqual(["Others 9", "Books 3", "People 9"]);
+  });
+
+  it("edge case: a shared one is still offered beside a Private page", async () => {
+    script = [use(people(9), call("create_page", { title: "Notes", markdown: "Mine alone.\n\nAnd more.", private: true })), say("Done.")];
+    expect(shown(await ask(member, `${TEN}, and a private page with my notes`)).sort()).toEqual(["Notes page private", "People 9"]);
+  });
+
+  it("edge case: a Private one is asked about too, and comes nowhere others see it", async () => {
+    const PRIVATE = "a private table of 10 people";
+    script = [use(people(9, { private: true })), use(people(10)), use(people(10, { private: true })), say("Done.")];
+    expect(shown(await ask(member, PRIVATE))).toEqual(["People 10 private"]);
+    // Refused where others see it, the second leaves the first.
+    script = [use(people(9, { private: true })), use(people(10)), say("Done.")];
+    expect(shown(await ask(member, PRIVATE))).toEqual(["People 9 private"]);
+    // Nor under another title and with other people.
+    script = [use(people(9, { private: true })), use(books(10)), say("Done.")];
+    expect(shown(await ask(member, PRIVATE))).toEqual(["People 9 private"]);
+    // Private only the second time: the first isn't offered in its place.
+    script = [use(people(9)), use(people(2, { private: true })), say("Done.")];
+    expect(shown(await ask(member, TEN))).toEqual(["People 2 private"]);
+  });
+
+  it("edge case: the first isn't offered to others once it was refused as Private", async () => {
     await pool.query("INSERT INTO app.ai_setting (workspace_id, mode, model, endpoint_url, updated_by) VALUES ($1, 'endpoint', 'small', 'https://ai.example.test/v1', $2)", [WS, owner.id]);
-    script = [use(people(4)), use(people(5, { private: true })), say("I can't.")];
-    expect(cardsOf(await ask(member, "a table of 5 people"))).toEqual([]);
-    expect(said()).toEqual([rowsAreOff(4, 5), PRIVATE_OFF_TABLE]);
+    script = [use(people(9)), use(people(10, { private: true })), say("I can't.")];
+    const res = await ask(member, TEN);
+    expect([shown(res), said()]).toEqual([[], [rowsAreMissing(9, 1), PRIVATE_OFF_TABLE]]);
   });
 });
 

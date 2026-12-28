@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { rowsAreOff, rowsAsked } from "./rows.ts";
+import { rowsAreMissing, rowsAsked, rowsMissing } from "./rows.ts";
 
 /** How many rows a person asks a new table to have (decision 0179). */
 describe("positive", () => {
@@ -15,16 +15,25 @@ describe("positive", () => {
     ["a spreadsheet listing the 7 longest rivers", 7],
     ["Create a table with 20 books, published between 1900 and 2000, rated 1 to 5", 20],
     ["Create a database with 50 fictional employees and 5 columns", 50],
+    ["a table of exactly 20 books", 20],
+    ["a 20-row table of books", 20],
+    ["List 20 books in a table", 20],
+    ["Put 20 famous old books into a new database", 20],
+    ["a database that contains 20 books", 20],
+    ["a table of all 50 states", 50],
+    ["a table of 20 books, each with title and author", 20],
+    ["5 colours and 10 rows in a table", 10],
+    ["a table holding 20 dummy books", 20],
   ])("%s", (message, rows) => expect(rowsAsked(message)).toBe(rows));
 
   it("reads numbers in words", () => {
-    for (const [words, rows] of [["two", 2], ["twelve", 12], ["Twenty", 20], ["twenty-five", 25], ["a dozen", 12], ["one hundred", 100]] as const) expect(rowsAsked(`a table of ${words} plants`)).toBe(rows);
+    for (const [words, rows] of [["five", 5], ["twelve", 12], ["Twenty", 20], ["twenty-five", 25], ["a dozen", 12], ["one hundred", 100]] as const) expect(rowsAsked(`a table of ${words} plants`)).toBe(rows);
   });
 
-  it("tells the model how many it has, and how many are missing or too many", () => {
-    expect(rowsAreOff(19, 20)).toMatch(/has 19 rows, and the person asked for 20\..* and 1 more\./);
-    expect(rowsAreOff(1, 3)).toMatch(/has 1 row, .* and 2 more\./);
-    expect(rowsAreOff(22, 20)).toMatch(/ less 2\./);
+  it("counts the missing rows, and tells the model", () => {
+    expect(rowsMissing("a table of 20 books", 19)).toBe(1);
+    expect(rowsAreMissing(19, 1)).toMatch(/has 19 rows, and the person asked for 20\..* and 1 more\./);
+    expect(rowsAreMissing(96, 4)).toMatch(/has 96 rows, .* asked for 100\..* and 4 more\./);
   });
 });
 
@@ -39,6 +48,20 @@ describe("negative", () => {
     "a table with between 10 and 20 rows",
     "a table of 20+ books",
     "a table with 20 or so books",
+    "a table, around 20 rows",
+    "a table, roughly 20 rows",
+    "a table, approximately 20 rows",
+    "a table with up to 20 books",
+    "a table with over 20 books",
+    "a table with under 20 books",
+    "a table of ~20 books",
+    "a table of ten to fifteen books",
+    "10-15 rows in a table",
+    "a table of 10 books at most",
+    "a table of 10 books maximum",
+    "a table of 10 good books or more",
+    "a table of 10 books, actually 12",
+    "a table of 10 books, no, make it 12",
     "a table of 20 or more books",
   ])("no exact number: %s", (message) => expect(rowsAsked(message)).toBeNull());
 
@@ -55,14 +78,22 @@ describe("negative", () => {
     "a table with 1,000 rows",
   ])("a number that isn't one of rows: %s", (message) => expect(rowsAsked(message)).toBeNull());
 
-  it.each(["two tables of 20 books", "tables of 20 books", "a table with 20 books per genre", "a table of 50 states with 3 rows each", "Add 5 more rows to the table", "a table with 20 books and 10 films in 30 rows"])("not one new table: %s", (message) =>
+  it("asks for nothing where the number was no count of rows, or that many are there", () => {
+    for (const [message, has] of [["a table of 5 fruits and 5 vegetables", 10], ["a table of tasks with 5 stages", 8], ["a table with 12 weeks of 3 sessions", 36], ["a table of 20 books", 20], ["a table of 20 books", 21], ["a table of 20 books", 5], ["a table of books", 3]] as const) expect(rowsMissing(message, has)).toBe(0);
+  });
+
+  it.each(["a database of 20 books and a table of authors", "a table of 20 books and another database", "two tables of 20 books", "tables of 20 books", "a table with 20 books per genre", "a table of 50 states with 3 rows each", "Add 5 more rows to the table", "a table with 20 books and 10 films in 30 rows"])("not one new table: %s", (message) =>
     expect(rowsAsked(message)).toBeNull(),
   );
 });
 
 describe("edge cases", () => {
-  it("takes 2 rows to 200", () => {
-    for (const [n, rows] of [[0, null], [1, null], [2, 2], [200, 200], [201, null], [999, null]] as const) expect(rowsAsked(`a table with ${n} rows`)).toBe(rows);
+  it("takes 5 rows to 200", () => {
+    for (const [n, rows] of [[0, null], [1, null], [4, null], [5, 5], [200, 200], [201, null], [999, null]] as const) expect(rowsAsked(`a table with ${n} rows`)).toBe(rows);
+  });
+
+  it("asks for a fifth of the rows at most, and for one of a few", () => {
+    for (const [asked, has, missing] of [[5, 4, 1], [5, 3, 0], [9, 8, 1], [9, 7, 0], [10, 8, 2], [10, 7, 0], [20, 16, 4], [20, 15, 0], [200, 160, 40], [200, 159, 0]] as const) expect(rowsMissing(`a table with ${asked} rows`, has)).toBe(missing);
   });
 
   it("copes with nothing, other scripts, lines and spaces, and the same number said twice", () => {

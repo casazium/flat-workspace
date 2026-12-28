@@ -11,16 +11,19 @@ Asked for a database of 20 sample books, `gpt-oss:20b` made one of 19 in 5 of 10
 
 ## Decision
 
-**A new table with another number of rows than the person asked for goes back to the model once,** with how many it has and how many are missing or too many. If all there is to list is that many, it makes the same call again.
+**A new table a few rows short of the number the person asked for goes back to the model once,** with how many it has and how many are missing. If those are all there are, it makes the same call again.
 
-**The first table is kept.** It is offered if no other comes, whatever ends the answer but the AI being turned off or refused, or if the next one is further from the number. So asking never costs the person a table.
+**Only a few, and only missing ones:** a fifth of the number at most, or one of a small number. That is what losing count looks like. A table with more rows than the number is offered as it comes, so a number that was no count of rows never takes rows away: "5 fruits and 5 vegetables" is a table of 10.
 
-**The number is read from the message by patterns, in English,** as the names of pages are (0176): only one exact number, for one new table, from 2 to 200. "About 20", "20 or more", "two tables of 20" and "20 per genre" aren't counted. A wrong guess costs another try and nothing else.
+**The first table is kept.** It is offered when the answer ends without that table made again, or if the next has fewer rows still. The next is known by its title or its first line; any other table is offered beside it. Two things keep the first from being offered: the same table is meant for Private the next time, or the AI may not be used any more.
+
+**The number is read from the message by patterns, in English,** as the names of pages are (0176): one exact number, for one new table, from 5 to 200. "About 20", "10 at most", "two tables of 20" and "20 per genre" aren't counted.
 
 **The model reads how many rows a table it proposed has,** so that it needn't say what it only meant to do.
 
 ## Consequences
 
 - Such an answer takes about twice as long. A table of over 200 rows is taken as it comes for that reason.
-- After the second try the table may still have another number of rows. The card shows how many.
+- After the second try the table may still be short. The card shows how many rows it has.
+- A number read wrongly that is just above the count can get a table a row or two it needn't have. The card shows them before anything is made.
 - A number in an earlier message isn't known, nor one for rows added to a table that is there.
