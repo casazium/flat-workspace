@@ -164,7 +164,7 @@ type Renames = { round: number; readonly of: Map<string, Renamed> };
 type Held = { /** The first round it was refused in: later ones wait for it. */ readonly round: number; readonly title: string | null; readonly heading: string | null; /** From a call too broken to tell what it was: a Private page may be what comes back, too. */ readonly unknown: boolean };
 type KeepPrivate = { refused: number | null; onlyAsked: boolean; /** Tables meant for Private that were refused or sent back, until each is offered there. */ tables: Held[]; /** This round's calls that ask for Private, or for a place under the person's own Private pages. */ meant: ReadonlySet<ToolCall>; readonly titles: Set<string | null>; readonly texts: Set<string | null> };
 /** The round in which an answer's new pages without text, or with a line of it, were asked about; and the person's message. */
-type Asked = { noText: number | null; /** The same for tables of one column. */ oneColumn: number | null; /** The same for a table with another number of rows than the person asked for, and that table: it is shown if no better one comes (decision 0179). */ rows: number | null; short: { proposal: Proposal; title: string | null; heading: string | null; round: number } | null; readonly said: string; /** Pages the model called Private for no reason that others will see: the calls it was left out of, and whether the next one is such a page. */ readonly strays: { calls: Set<ToolCall>; next: boolean }; /** The pages it proposed again with other text, each by title and place: the wordings it was asked about, and in which round. */ readonly twice: Map<string, Array<{ text: string; round: number }>> };
+type Asked = { noText: number | null; /** The same for tables of one column. */ oneColumn: number | null; /** The same for a table a few rows short of what the person asked for, and that table: it is shown if no better one comes (decision 0179). */ rows: number | null; short: { proposal: Proposal; title: string | null; top: string; round: number } | null; readonly said: string; /** Pages the model called Private for no reason that others will see: the calls it was left out of, and whether the next one is such a page. */ readonly strays: { calls: Set<ToolCall>; next: boolean }; /** The pages it proposed again with other text, each by title and place: the wordings it was asked about, and in which round. */ readonly twice: Map<string, Array<{ text: string; round: number }>> };
 /** The new pages this answer has proposed, by their cards' ids: another may be put inside one (decision 0173). */
 type Family = Map<string, { title: string; /** Its id for the model: "pr_1" for the first. */ short: string; private: boolean; /** What it goes inside: a proposed page's card, a page, or nothing. */ place: string | null; text: string; round: number }>;
 /** A page's letters and digits: written again, a model changes a mark or a space. */
@@ -238,6 +238,9 @@ async function mayBePrivate(pool: pg.Pool, caller: Caller, raw: string, nothing:
 }
 /** A call's input, as the model meant it; nothing when it isn't an object. */
 const inputOf = (call: ToolCall): Record<string, unknown> => given(call.name, (typeof call.input === "object" && call.input !== null && !Array.isArray(call.input) ? call.input : {}) as Record<string, unknown>);
+
+/** A table's first two lines, to know it by when it comes again. */
+const topOf = (csv: unknown): string => String(csv).replace(/^\s*```[^\n`]*\n/, "").trim().split(/\s*\n\s*/, 2).join("\n").toLowerCase();
 
 /** A call's text to compare, as it was meant and as it was written: the same text may come with its page's title above it, or without (decision 0146). */
 const textsOf = (call: ToolCall): string[] => [inputOf(call), call.input as Record<string, unknown> | null].flatMap((input) => [textKey(input?.["markdown"]), textKey(input?.["csv"])]).filter((text) => text !== null);
@@ -1030,8 +1033,8 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     const wanted = input["private"] === true;
     const applied = { parentId: input["parentId"] ?? null, title: input["title"], csv: input["csv"], ...(input["private"] === undefined ? {} : { private: input["private"] }) };
     let made: Awaited<ReturnType<typeof previewDatabase>>;
-    /** Whether this is the table that was sent back for its missing rows, made again: by its title or its first line. */
-    const again = asked.short !== null && asked.short.round < round && ((title !== null && asked.short.title === title) || (heading !== null && asked.short.heading === heading));
+    /** Whether this is the table that was sent back for its missing rows, made again: by its title, or its first two lines, as other tables may have the same columns. */
+    const again = asked.short !== null && asked.short.round < round && ((title !== null && asked.short.title === title) || asked.short.top === topOf(input["csv"]));
     const keptPrivate = asked.short !== null && (asked.short.proposal.preview as DatabasePreview).private;
     // Meant for Private now, the first isn't for others either.
     if (again && meant && !keptPrivate) asked.short = null;
@@ -1059,13 +1062,13 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     const missing = asked.rows === null ? rowsMissing(asked.said, preview.table.count) : 0;
     if (missing > 0) {
       asked.rows = round;
-      asked.short = { proposal, title, heading, round };
+      asked.short = { proposal, title, top: topOf(input["csv"]), round };
       if (preview.private) held();
       throw new ToolError("invalid", rowsAreMissing(preview.table.count, missing));
     }
     if (preview.private) keep.tables = withoutOffered(keep.tables, title, heading, round);
-    // A Private one waits for its own: others don't get this one either (`run`).
-    if (!again || asked.short === null || (keptPrivate && !preview.private)) return proposal;
+    // The first is kept while `run` may still refuse this one: others don't get it before what waits for Private.
+    if (!again || asked.short === null || (!preview.private && (keptPrivate || waiting(keep, round)))) return proposal;
     const first = asked.short.proposal;
     asked.short = null;
     return (first.preview as DatabasePreview).table.count > preview.table.count ? first : proposal;

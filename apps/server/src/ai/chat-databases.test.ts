@@ -262,6 +262,9 @@ describe("a table with a few rows fewer than were asked for", () => {
   it("edge case: knows the table by its title or its first line, and loses no other beside it", async () => {
     script = [use(people(9)), use(people(10, { title: "Staff" })), say("Done.")];
     expect(shown(await ask(member, TEN))).toEqual(["Staff 10"]);
+    // Its first two lines, under another title, with fewer rows still.
+    script = [use(people(9)), use(people(3, { title: "Staff" })), say("Done.")];
+    expect(shown(await ask(member, TEN))).toEqual(["People 9"]);
     script = [use(people(9)), use(books(10, { title: " PEOPLE" })), say("Done.")];
     expect(shown(await ask(member, TEN))).toEqual(["PEOPLE 10"]);
     // In the same calls, and in later ones; a second one short is offered as it is.
@@ -269,6 +272,41 @@ describe("a table with a few rows fewer than were asked for", () => {
     expect(shown(await ask(member, TEN))).toEqual(["Books 3", "People 10"]);
     script = [use(people(9), people(9, { title: "Others" })), use(books(3)), say("Done.")];
     expect(shown(await ask(member, TEN))).toEqual(["Others 9", "Books 3", "People 9"]);
+  });
+
+  it("edge case: another table with the same columns is no second try", async () => {
+    const others = (n: number, over: Record<string, unknown> = {}) => table({ title: "Suppliers", csv: ["Name,Age", ...Array.from({ length: n }, (_, i) => `Supplier ${i + 1},${i + 1}`)].join("\n"), ...over });
+    for (const n of [5, 25]) {
+      script = [use(people(9)), use(others(n)), say("Done.")];
+      expect(shown(await ask(member, TEN))).toEqual([`Suppliers ${n}`, "People 9"]);
+    }
+    script = [use(people(9)), use(others(5), people(10)), say("Done.")];
+    expect(shown(await ask(member, TEN))).toEqual(["Suppliers 5", "People 10"]);
+    script = [use(people(9)), use(others(5, { private: true })), say("Done.")];
+    expect(shown(await ask(member, `${TEN}, and a private one`))).toEqual(["Suppliers 5 private", "People 9"]);
+  });
+
+  it("edge case: a Private one isn't given up for a shared one, though another Private table came between", async () => {
+    const other = table({ title: "Staff", csv: "Name,Age\nBo,1", private: true });
+    for (const [title, offered] of [["People", []], ["Guests", ["Guests 10"]]] as const) {
+      script = [use(people(9, { private: true })), use(other), use(people(10, { title })), say("Done.")];
+      expect(shown(await ask(member, "a private table of 10 people"))).toEqual(["Staff 1 private", ...offered, "People 9 private"]);
+    }
+  });
+
+  it("edge case: a table in a code block is known by its first two lines too", async () => {
+    const fenced = (n: number, name: string, title: string) => table({ title, csv: ["```csv", "Name,Age", ...Array.from({ length: n }, (_, i) => `${name} ${i},1`), "```"].join("\n") });
+    script = [use(fenced(9, "Ann", "People")), use(fenced(5, "Bo", "Suppliers")), use(fenced(10, "Ann", "Staff")), say("Done.")];
+    expect(shown(await ask(member, TEN))).toEqual(["Suppliers 5", "Staff 10"]);
+  });
+
+  it("edge case: the first is kept while its second try is refused for a Private one that waits", async () => {
+    const broken = table({ title: "Contacts", csv: "Who,Phone\nAda", private: true });
+    const contacts = table({ title: "Contacts", csv: "Who,Phone\nAda,1", private: true });
+    script = [use(people(9), broken), use(people(10)), say("Done.")];
+    expect(shown(await ask(member, `${TEN}, and a private one`))).toEqual(["People 9"]);
+    script = [use(people(9), broken), use(people(10)), use(contacts), say("Done.")];
+    expect(shown(await ask(member, `${TEN}, and a private one`))).toEqual(["Contacts 1 private", "People 9"]);
   });
 
   it("edge case: a shared one is still offered beside a Private page", async () => {

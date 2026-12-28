@@ -79,6 +79,19 @@ describe("negative", () => {
     "a table with 1,000 rows",
   ])("a number that isn't one of rows: %s", (message) => expect(rowsAsked(message)).toBeNull());
 
+  it.each([
+    "a table with 10 rows including the header",
+    "a table with 10 rows, counting the header row",
+    "Put these 20 records in a table but skip duplicates",
+    "Make a table of the 12 rows on this page",
+    "Make a table with 12 books, except the last two",
+    "a table from the 200 records, leaving out the cancelled ones",
+    "a table of my 20 customers",
+    "Put our 20 best customers in a table",
+    "a table of 20 books from the list below",
+    "a table with 20 books, only the ones I own",
+  ])("rows that are there already, or some left out: %s", (message) => expect(rowsAsked(message)).toBeNull());
+
   it("asks for nothing where the number was no count of rows, or that many are there", () => {
     for (const [message, has] of [["a table of 5 fruits and 5 vegetables", 10], ["a table of tasks with 5 stages", 8], ["a table with 12 weeks of 3 sessions", 36], ["a table of 20 books", 20], ["a table of 20 books", 21], ["a table of 20 books", 5], ["a table of books", 3]] as const) expect(rowsMissing(message, has)).toBe(0);
   });
