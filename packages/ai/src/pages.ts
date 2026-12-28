@@ -72,5 +72,5 @@ export function withoutPage(names: readonly string[], titles: readonly string[])
 /** What the model is told, once in an answer, when it ended with pages left out. The person never sees it. */
 export const missingTurn = (names: readonly string[]): UserTurn => ({
   role: "user",
-  text: `(From the app, not the person: the person named these pages, and your answer has no card for them yet: ${names.map((n) => JSON.stringify(n)).join(", ")}. Propose each one now with create_page, its whole text written out and in the place they asked for. Don't propose again what has a card. If one of these is there already, or isn't a new page they asked for, leave it out. Then say in a sentence what you added. Write nothing about this note.)`,
+  text: `(From the app, not the person: the person named these pages, and your answer has no card for them yet: ${names.map((n) => JSON.stringify(n)).join(", ")}. Propose each one now with create_page, its whole text written out and in the place they asked for; first the page they go inside, if that is new and has no card. Don't propose again what has a card. If one of these is there already, or isn't a new page they asked for, leave it out. Then say in a sentence what you added. Write nothing about this note.)`,
 });

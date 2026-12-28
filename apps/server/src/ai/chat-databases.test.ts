@@ -798,8 +798,8 @@ describe("a small model's slips with pages inside a page (decision 0174; each se
   });
 
   it("edge cases: what surely asks for nothing Private", () => {
-    for (const text of [PROMPT, "add a page about caf\u00e9s".replace("\u00e9", "e"), "a page with \u201cquotes\u201d and 3 \ud83c\udfe0"]) expect(nothingPrivate(text), text).toBe(true);
-    for (const text of ["", "LLMs", "the salary page", "only I may read the page", "don't let others see the page", "a page with na\u00efve words", "the page \u9875", "my secrets and more", "keep the page hidden", ...["for me only", "only to me", "don't show it to the team", "keep it from the team", "keep it between us", "invisible to the team", "unshared", "unlisted", "restricted to me", "not for the team", "only Ann and I may read it", "nur fuer mich"].map((end) => `Create a page about LLMs and one inside it, ${end}`)]) expect(nothingPrivate(text), text).toBe(false);
+    for (const text of [PROMPT, "Make a page called Team handbook with four pages in it and more", "a page titled \u201cTeam goals\u201d and one inside it", "add a page about caf\u00e9s".replace("\u00e9", "e"), "a page with \u201cquotes\u201d and 3 \ud83c\udfe0"]) expect(nothingPrivate(text), text).toBe(true);
+    for (const text of ["", "LLMs", "the salary page", "only I may read the page", "don't let others see the page", "a page with na\u00efve words", "the page \u9875", "my secrets and more", "keep the page hidden", "a page called Team-only notes and more", "a page called Team goals and hide it from the team", "a page called Plan for the team", ...["for me only", "only to me", "don't show it to the team", "keep it from the team", "keep it between us", "invisible to the team", "unshared", "unlisted", "restricted to me", "not for the team", "only Ann and I may read it", "nur fuer mich"].map((end) => `Create a page about LLMs and one inside it, ${end}`)]) expect(nothingPrivate(text), text).toBe(false);
   });
 });
 
@@ -870,6 +870,26 @@ describe("pages the person named that were left out (decision 0176; seen of gpt-
     await pool.query("DELETE FROM app.ai_setting WHERE workspace_id = $1", [WS]);
     script = [use(newPage("Pets")), say("One."), say("Never asked.")];
     await notTold(PETS);
+  });
+
+  it("positive: also where it wrote the pages out in words and proposed none; its words stay if that fails", async () => {
+    const written = 'I propose: create_page({"title":"Pets"}), then Cats,\u00a0 Dogs and Birds.';
+    script = [say(written), use(...["Pets", "Cats", "Dogs", "Birds"].map((t) => newPage(t))), say("Four.")];
+    const res = await ask(member, PETS, {}, FAMILY);
+    expect(titles(res)).toEqual(["Pets", "Cats", "Dogs", "Birds"]);
+    expect(nudges()).toEqual([expect.stringContaining('"Cats", "Dogs", "Birds"')]);
+    script = [say(written), () => [{ error: new AiError("busy", "busy", 7) }]];
+    expect(lines(await ask(member, PETS, {}, FAMILY)).filter((e) => e.type !== "step").map((e) => e["text"] ?? e.type)).toEqual([written, "done"]);
+    // Words about other things, or most of the names left out, aren't the pages written out.
+    for (const words of ["I propose to begin next week.", "I propose Cats first.", "Cats, Dogs and Birds are there already."]) {
+      script = [say(words), say("Never asked.")];
+      await notTold(PETS);
+    }
+  });
+
+  it("positive: also for a page that has the team in its name", async () => {
+    script = [use(newPage("Team handbook")), say("One."), use(newPage("Holidays"), newPage("Expenses")), say("Three.")];
+    expect(titles(await ask(member, "Make a page called Team handbook with two pages inside it: Holidays and Expenses.", {}, FAMILY))).toEqual(["Team handbook", "Holidays", "Expenses"]);
   });
 
   it("positive: also after a call that couldn't be read and says nothing of Private", async () => {

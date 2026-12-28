@@ -189,14 +189,18 @@ export function proposedSoFar(family: Family): string {
 }
 /** What it reads when it proposes a page again with other text: a model that lost count does, and one that puts its text right. */
 export const PROPOSED_OTHERWISE = "Nothing was proposed yet: this answer already has a card for a page with this title in this place, with other text. If you only lost count, don't make it again: go on with what is still missing, or answer. If the first one's text was wrong, or the person asked for two, make the same call again.";
+/** Pages written out for the person to read, by a model that should have proposed them. */
+const WROTE_OUT = /\bcreate_page\b|\bparentId\b|\bpropos(?:e|ed|al|als|ing)\b/i;
 /** After this many wordings of one page that it was asked about, the next is a card. */
 const MOST_WORDINGS = 2;
 /** What it reads the first time it calls one more page Private beside those others will see, though nobody asked for that. */
 export const NOT_ASKED_PRIVATE = "Nothing was proposed yet: the person didn't ask for a Private page, and the other pages of this answer aren't. Make the call again without private, and with the parentId of the page it goes inside, if any.";
 /** Words that may ask for something to be kept from others. The card says so too, for the words this misses. */
 const KEPT_FROM_OTHERS = /priva|person(?:al|n)|secre|confid|sensitiv|diary|journal|salar|medic|health|password|invisib|restrict|unshar|unlist|\b(?:me|myself|mine|my|i|i'm|us|our|ours|we|team|teammates?|colleagues?|coworkers?|everyone|everybody|anyone|anybody|someone|others?|people|boss|manager|staff|only|alone|between|except|keep|hide|hidden|hiding|visible|visibility|see|seen|shar(?:e|ed|ing)|public|nobody|no[ -]one|not|don['’]?t|never|without|nur|mich|mir)\b/i;
+/** "A page called Team handbook": there it is part of a name, and says nothing of who may see it. */
+const TEAM_IN_A_NAME = /\b(called|named|titled) ["“']?team(?= [a-z])/gi;
 /** Whether what the person wrote surely asks for nothing Private: only told of English, and not where a word leaves a doubt. */
-export const nothingPrivate = (asks: string): boolean => /\b(?:the|and|with|about)\b/i.test(asks) && !/[^\p{Script=Latin}\P{L}]|[à-öø-ÿ]/iu.test(asks) && !KEPT_FROM_OTHERS.test(asks);
+export const nothingPrivate = (asks: string): boolean => /\b(?:the|and|with|about)\b/i.test(asks) && !/[^\p{Script=Latin}\P{L}]|[à-öø-ÿ]/iu.test(asks) && !KEPT_FROM_OTHERS.test(asks.replace(TEAM_IN_A_NAME, "$1"));
 /** What it reads when a page names one above it that isn't there: that one may only be asked for in the same calls. */
 export const PROPOSE_FIRST = "To go inside a new page, propose that page first, then call create_page for this one with the id that page's card gives as its parentId.";
 /**
@@ -529,18 +533,22 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     };
     /**
      * The pages the person named that have no card. Only where this answer proposed the page they go in, or some of
-     * them, so that it is a list of new pages; and where nothing may be Private, as a model told to go on may write that
+     * them, or wrote them out in words, so that it is a list of new pages; and where nothing may be Private, as a model told to go on may write that
      * where others see it.
      */
     const leftOut = (): string[] => {
-      if (family === null || family.size === 0 || !nothingCanBePrivate() || holds(keep) || refusedPrivate) return [];
+      if (family === null || !nothingCanBePrivate() || holds(keep) || refusedPrivate) return [];
       const names = pagesAsked(said);
+      if (family.size === 0) {
+        const written = words.replace(/\s+/g, " ").toLowerCase();
+        return WROTE_OUT.test(words) && names.filter((n) => written.includes(n.toLowerCase())).length * 2 >= names.length ? names : [];
+      }
       const without = withoutPage(names, [...family.values()].map((p) => p.title));
       return without.length < names.length || family.size === 1 ? without : [];
     };
     const line = (given: ChatEvent) => {
       // Asked to go on, it couldn't: what it proposed before stands as a whole answer.
-      const event: ChatEvent = (quiet || toldMissing) && proposed && given.type === "error" && !TOLD.has(given.code) ? { type: "done", stop: "end" } : given;
+      const event: ChatEvent = ((quiet && proposed) || toldMissing) && given.type === "error" && !TOLD.has(given.code) ? { type: "done", stop: "end" } : given;
       if (event.type === "step" || event.type === "text") quiet = false;
       if (event.type === "private") refusedPrivate = true;
       if (event.type === "proposal") proposed = true;
