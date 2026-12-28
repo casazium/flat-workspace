@@ -131,6 +131,7 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
 - [x] **Pages inside a page, from a small model** ([decision 0174](decisions/0174-small-models-and-families.md)): short ids for proposed pages, no page proposed twice, and a stray "private" no longer holds back the rest.
 - [x] **An answer that says nothing is finished, or said to be missing** ([decision 0175](decisions/0175-an-answer-that-says-nothing.md))
 - [x] **Every page that was named, once** ([decision 0176](decisions/0176-every-page-that-was-named.md)): chat goes on when it left out a page, and asks before it proposes one twice.
+- [x] **Take back AI on Private pages** ([decision 0177](decisions/0177-ai-on-private-pages-is-taken-back.md)): a switch in Settings, under AI, for every member.
 - [x] **A page on moving from Obsidian** at `/from-obsidian` ([decision 0166](decisions/0166-a-page-on-moving-from-obsidian.md)). Read what it says of Obsidian against Obsidian's own pages at least twice a year; last read December 2026
 - [x] **A click on New isn't lost as a workspace opens** ([decision 0165](decisions/0165-a-list-that-holds-still.md)): the page list moved down under the press. Nor does an item that arrives in a menu move the others from under a pointer
 - [x] **Importing again undid a rename.** A page renamed here, with its text unchanged, got the export's title back when its file changed. Now it keeps its name ([0153](decisions/0153-names-kept-on-reimport.md)).

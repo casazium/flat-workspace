@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, editor, newWorkspace, openScreen, openSidebar, phone, saved, signIn, type } from "./helpers.ts";
+import { closeContexts, editor, newWorkspace, openScreen, openSidebar, phone, saved, signIn, startNew, type } from "./helpers.ts";
 import { inviteFrom, query, titledPage } from "./sharing.ts";
 
 /**
@@ -142,6 +142,56 @@ test.describe("negative", () => {
     await expect(chat(owner.page).getByRole("button", { name: "Apply" })).toBeVisible({ timeout: 30_000 });
     await expect(chat(owner.page)).not.toContainText("whatever this answer says");
     await expect(owner.page.getByLabel("Page title")).toHaveValue("Plan");
+  });
+
+  test("a member allows AI on their Private pages from chat, and takes it back in Settings", async ({ browser }) => {
+    const { workspaceId, invite } = newWorkspace(false, "E2E Studio", "owner");
+    const owner = await signIn(browser, invite, "Olu");
+    await openScreen(owner.page, "AI");
+    await owner.page.getByRole("radio", { name: /Another AI service/ }).check();
+    await owner.page.getByLabel("The service's address").fill("https://llm.example.com/v1");
+    await owner.page.getByRole("button", { name: "Check" }).click();
+    await owner.page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(owner.page.getByText("Saved. Requests go there from now on.")).toBeVisible();
+    const { page } = await signIn(browser, await inviteFrom(owner.page, "member"), "Mel");
+    await startNew(page, "New private page");
+    await page.getByLabel("Page title").fill("Diary");
+    await editor(page).click();
+    await type(page, "dear diary");
+    await saved(page);
+    // The title goes apart from the text, and chat reads what the server has.
+    await expect.poll(() => query("SELECT title FROM app.page WHERE workspace_id = $1 AND scope = 'private'", [workspaceId]), { timeout: 30_000 }).toEqual([{ title: "Diary" }]);
+    const allow = chat(page).getByRole("button", { name: "Allow AI on my Private pages" });
+    await openChat(page);
+    await allow.click();
+    await expect(allow).toHaveCount(0);
+    await say(page, "What does this page say? [[read]]");
+    await expect(chat(page).locator(".chat-text")).toHaveText("I read Diary.", { timeout: 30_000 });
+    await chat(page).getByRole("button", { name: "New chat" }).click();
+    await chat(page).getByRole("button", { name: "Close chat" }).click();
+
+    await openScreen(page, "AI");
+    const choice = page.getByRole("checkbox", { name: "Allow AI on my Private pages" });
+    await expect(choice).toBeChecked();
+    await choice.click();
+    await expect.poll(() => query("SELECT private_allowed FROM app.ai_person_setting WHERE workspace_id = $1", [workspaceId])).toEqual([{ private_allowed: false }]);
+    await expect(choice).not.toBeChecked();
+    await (await openSidebar(page)).getByRole("link", { name: "Diary" }).click();
+    await openChat(page);
+    await expect(allow).toBeVisible();
+    await say(page, "What does this page say? [[read]]");
+    await expect(chat(page).locator(".chat-text")).toContainText("WHAT DOES THIS PAGE SAY?", { timeout: 30_000 });
+    // And it's still so in a tab opened later, where Ask AI asks too, and allows it again.
+    await page.reload();
+    await openScreen(page, "AI");
+    await expect(choice).not.toBeChecked();
+    await (await openSidebar(page)).getByRole("link", { name: "Diary" }).click();
+    await editor(page).locator("p", { hasText: "dear diary" }).selectText();
+    await page.getByRole("toolbar", { name: "Selected text" }).getByRole("button", { name: "Ask AI" }).click();
+    const inline = page.getByRole("region", { name: "Ask AI" });
+    await inline.getByRole("button", { name: "Allow AI on my Private pages" }).click();
+    await expect(inline.getByRole("button", { name: "Allow AI on my Private pages" })).toHaveCount(0);
+    await expect.poll(() => query("SELECT private_allowed FROM app.ai_person_setting WHERE workspace_id = $1", [workspaceId])).toEqual([{ private_allowed: true }]);
   });
 
   test("an answer that comes back empty is finished, or said to be missing", async ({ browser }) => {

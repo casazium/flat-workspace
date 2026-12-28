@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import type { mountEditor } from "@workspace/editor/tiptap";
 import { Profiler } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { settingsLink, settingsListed } from "../ui/testing.ts";
+import { pickNow, settingsLink, settingsListed } from "../ui/testing.ts";
 import { ApiError, type Account, type AiSettings, type AiStatus } from "./api.ts";
 import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
 import { AI_PATH, SETTINGS_PATH } from "./settings.ts";
@@ -62,6 +62,9 @@ function setup(account: Account, path: string, status: AiStatus | Error = ON, ed
   const rendered = render(view(path));
   return { api, connector, visited, asked: () => asked, commits: () => commits, unmount: () => rendered.unmount(), go: (at: string) => rendered.rerender(view(at)), answer: (next: AiStatus | Error) => (current = next) };
 }
+const choice = () => screen.queryByRole<HTMLInputElement>("checkbox", { name: "Allow AI on my Private pages" });
+/** A workspace whose admins chose where requests go. */
+const OWN: AiStatus = { ...ON, where: "Answers by a model your admins chose, at llm.example.com", privateAsked: true };
 const sidebar = () => screen.getByRole("navigation", { name: "Pages" });
 const aiLink = () => settingsLink("AI");
 /** Opens the page's editor, and selects its first word with the page focused. */
@@ -111,13 +114,40 @@ describe("positive", () => {
     expect(await within(beside).findByLabelText("New comment on “Hello”")).toBeTruthy();
     expect(beside.hidden).toBe(false);
   });
+
+  it("lets members, owners and admins each take back AI on their Private pages (decision 0177)", async () => {
+    for (const role of ["member", "admin", "owner"] as const) {
+      const { api, answer, asked } = setup(as(role), AI_PATH, { ...OWN, privateAllowed: true });
+      const saved: boolean[] = [];
+      api.setAiPrivate = async (allowed) => {
+        saved.push(allowed);
+        answer({ ...OWN, privateAllowed: allowed });
+      };
+      await waitFor(() => expect(choice()?.checked).toBe(true));
+      const before = asked();
+      fireEvent.click(choice()!);
+      await waitFor(() => expect(choice()!.getAttribute("aria-busy")).toBe("false"));
+      expect([saved, choice()!.checked, asked()]).toEqual([[false], false, before + 1]);
+      if (role !== "member") {
+        // Under the settings, which are the workspace's.
+        expect(screen.getByText(/Where AI runs/).compareDocumentPosition(choice()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      }
+      cleanup();
+    }
+  });
 });
 
 describe("negative", () => {
-  it("has no AI link or screen for members, and never asks for a guest's status", async () => {
+  it("has nothing of the workspace's AI for members, no screen for guests, and never asks for a guest's status", async () => {
     setup(as("member"), AI_PATH);
-    await screen.findByText("Only the workspace's owners and admins manage its AI.");
-    expect(settingsListed()).toEqual(["General", "Import", "Export", "Connected AI tools"]);
+    await screen.findByText(/The workspace's owners and admins manage it\./);
+    expect(settingsListed()).toEqual(["General", "AI", "Import", "Export", "Connected AI tools"]);
+    expect(screen.queryByText(/Where AI runs/)).toBeNull();
+    expect(choice()).toBeNull();
+    cleanup();
+    setup(as("guest"), AI_PATH);
+    await screen.findByText("Guests don't have AI.");
+    expect(settingsListed()).not.toContain("AI");
     cleanup();
     const guest = setup(as("guest"), "/p/p_a", ON, new Set(["p_a"]));
     await editorReady(guest.connector);
@@ -269,5 +299,81 @@ describe("edge cases", () => {
     await editorReady(connector);
     fireEvent.click(within(await screen.findByRole("toolbar", { name: "Selected text" })).getByRole("button", { name: "Comment" }));
     expect(await screen.findByLabelText("New comment on “Hello”")).toBeTruthy();
+  });
+
+  it("shows the choice the server took though asking again fails, and an answer from before it changes nothing", async () => {
+    const { api, answer } = setup(as("member"), AI_PATH, { ...OWN, privateAllowed: true });
+    api.setAiPrivate = async () => void answer(new ApiError(0, "offline"));
+    await waitFor(() => expect(choice()?.checked).toBe(true));
+    let late!: (status: AiStatus) => void;
+    const ask = api.aiStatus;
+    api.aiStatus = () => new Promise((resolve) => (late = resolve));
+    act(() => void window.dispatchEvent(new Event("focus")));
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(late).toBeTypeOf("function");
+    api.aiStatus = ask;
+    fireEvent.click(choice()!);
+    await waitFor(() => expect(choice()!.getAttribute("aria-busy")).toBe("false"));
+    await act(async () => late({ ...OWN, privateAllowed: true }));
+    expect(choice()!.checked).toBe(false);
+  });
+
+  it("shows it turned on, too, though asking again fails", async () => {
+    const { api, answer } = setup(as("member"), AI_PATH, OWN);
+    api.setAiPrivate = async () => void answer(new ApiError(0, "offline"));
+    await waitFor(() => expect(choice()?.checked).toBe(false));
+    fireEvent.click(choice()!);
+    await waitFor(() => expect(choice()!.getAttribute("aria-busy")).toBe("false"));
+    expect(choice()!.checked).toBe(true);
+  });
+
+  it("shows what the server holds when its answer to a change was lost, and a refusal changes nothing", async () => {
+    const { api, answer } = setup(as("member"), AI_PATH, OWN);
+    await waitFor(() => expect(choice()?.checked).toBe(false));
+    api.setAiPrivate = async () => Promise.reject(new ApiError(500, "broken"));
+    fireEvent.click(choice()!);
+    expect((await screen.findByRole("alert")).textContent).toBe("AI may not use your Private pages yet: broken");
+    expect(choice()!.checked).toBe(false);
+    api.setAiPrivate = async (allowed) => {
+      answer({ ...OWN, privateAllowed: allowed });
+      throw new ApiError(0, "can't reach the server");
+    };
+    fireEvent.click(choice()!);
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/may not have been saved/));
+    await waitFor(() => expect(choice()!.checked).toBe(true));
+  });
+
+  it("never shows one workspace's choice in another, nor puts a late answer there", async () => {
+    const two: Account = { ...ACCOUNT, workspaces: [{ id: "w_1", name: "Studio", role: "member" }, { id: "w_2", name: "Lab", role: "member" }] };
+    const { api, answer, go } = setup(two, AI_PATH, { ...OWN, privateAllowed: true });
+    await waitFor(() => expect(choice()?.checked).toBe(true));
+    let late!: () => void;
+    api.setAiPrivate = () => new Promise((resolve) => (late = () => resolve(undefined)));
+    fireEvent.click(choice()!);
+    answer(new ApiError(0, "offline"));
+    pickNow("Lab");
+    await waitFor(() => expect(api.workspace()).toBe("w_2"));
+    go(AI_PATH);
+    await screen.findByText(/once this device reaches the server/);
+    expect(choice()).toBeNull();
+    answer({ ...OWN, privateAllowed: true });
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(choice()?.checked).toBe(true));
+    await act(async () => (answer(new ApiError(0, "offline")), late()));
+    expect(choice()!.checked).toBe(true);
+  });
+
+  it("comes under an owner's settings once those have loaded, or can't", async () => {
+    const { api } = fakeWorld([page({ id: "p_a", title: "Alpha" })], as("owner"));
+    api.aiStatus = async () => OWN;
+    let fail!: (e: Error) => void;
+    api.aiSettings = () => new Promise((_, reject) => (fail = reject));
+    render(<Workspace api={api} connect={fakeConnector().connect} rows={fakeWorld([], as("owner")).rows} path={AI_PATH} navigate={() => {}} />);
+    await waitFor(() => expect(fail).toBeTypeOf("function"));
+    await act(async () => {});
+    expect(screen.getByText("Loading…")).toBeTruthy();
+    expect(choice()).toBeNull();
+    await act(async () => fail(new ApiError(0, "offline")));
+    await waitFor(() => expect(choice()).not.toBeNull());
   });
 });

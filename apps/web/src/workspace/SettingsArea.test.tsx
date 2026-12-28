@@ -27,7 +27,7 @@ describe("positive", () => {
     const all = ["General", "Members", "Billing", "AI", "Shared links", "Import", "Export", "This device", "Connected AI tools"];
     expect(names("owner")).toEqual(all);
     expect(names("admin")).toEqual(all);
-    expect(names("member")).toEqual(["General", "Import", "Export", "This device", "Connected AI tools"]);
+    expect(names("member")).toEqual(["General", "AI", "Import", "Export", "This device", "Connected AI tools"]);
     expect(names("guest")).toEqual(["General", "This device"]);
   });
 

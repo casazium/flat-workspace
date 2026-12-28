@@ -33,10 +33,16 @@ const list = (exports: ExportView[] = [], more: Partial<ExportList> = {}): Expor
 
 describe("positive", () => {
   it("asks for an export, follows it, and offers its download", async () => {
-    const { calls } = setup([list(), list([view()]), list([view({ state: "running" })]), list([view({ state: "running", done: 1, total: 4 })]), list([READY], { left: 2 })]);
+    // Each state stays until it has been seen: on a busy computer, one that passes by itself can be missed.
+    let now = list();
+    let reads = 0;
+    const { calls } = setup([], { list: async () => (reads++, now) });
     fireEvent.click(await screen.findByRole("button", { name: "Export workspace" }));
+    now = list([view()]);
     await screen.findByText("Waiting to start…");
+    now = list([view({ state: "running", done: 1, total: 4 })]);
     await screen.findByText("Writing 2 of 4 pages and files");
+    now = list([READY], { left: 2 });
     const link = await screen.findByRole("link", { name: /^Download \(/ });
     expect(link.getAttribute("href")).toBe("/api/exports/x_1/download");
     expect(link.hasAttribute("download")).toBe(true);
@@ -47,9 +53,9 @@ describe("positive", () => {
     expect(screen.getByRole("button", { name: "Delete it now" }).className).toBe("danger");
     expect(calls).toContain("ask");
     // It stops asking once there's nothing to wait for.
-    const after = calls.length;
+    const after = reads;
     await new Promise((r) => setTimeout(r, 40));
-    expect(calls.length).toBe(after);
+    expect(reads).toBe(after);
   });
 
   it("tells a member that only their Private pages are in it", async () => {

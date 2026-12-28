@@ -15,6 +15,7 @@ import { ApiError, SIGN_OUT_PENDING_KEY, type AiStatus, type Api, type InlineReq
 import { SignIn } from "./SignIn.tsx";
 import type { Connect } from "./connection.ts";
 import { AiScreen } from "../ai/AiScreen.tsx";
+import { MemberAi, PrivateAi } from "../ai/PrivateAi.tsx";
 import { TokensScreen } from "../ai/TokensScreen.tsx";
 import { PlanScreen } from "./PlanScreen.tsx";
 import { DeleteAccount, DeleteWorkspace } from "./Deletion.tsx";
@@ -322,6 +323,11 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
   const knownStatus = useRef(aiStatus);
   knownStatus.current = aiStatus;
+  /** Which workspace it is of. After a switch the last one's stays until the next is known, which a choice about privacy may not. */
+  const [statusOf, setStatusOf] = useState<string | null>(null);
+  const knownStatusOf = useRef(statusOf);
+  knownStatusOf.current = statusOf;
+  const aiStatusHere = statusOf === workspaceId ? aiStatus : null;
   const role = ready ? load.role : null;
   const onAiScreen = path === AI_PATH;
   // Only the latest question's answer counts: an earlier one that comes back later is out of date.
@@ -338,6 +344,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     api.aiStatus().then(
       (status) => {
         // The same answer again keeps what's there, so asking on focus or on coming back online draws nothing.
+        if (n === aiAsked.current && api.workspace() === asked && knownStatusOf.current !== asked) setStatusOf(asked);
         if (n === aiAsked.current && api.workspace() === asked && !sameStatus(knownStatus.current, status)) setAiStatus(status);
         if (n === aiAsked.current) told();
       },
@@ -351,6 +358,17 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     );
   };
   useEffect(askAiStatus, [workspaceId, role, onAiScreen]);
+  /** The person's choice about their Private pages (decision 0177). Known at once from the server's yes: asking again may fail. */
+  const allowPrivate = async (allowed: boolean) => {
+    const asked = workspaceId;
+    try {
+      await api.setAiPrivate(allowed);
+      if (api.workspace() === asked) setAiStatus((s) => (s === null || knownStatusOf.current !== asked ? s : { ...s, privateAllowed: allowed }));
+    } finally {
+      // Also after a failure: it may have been saved though its answer was lost.
+      askAiStatusLater.current();
+    }
+  };
   const askAiStatusLater = useRef(askAiStatus);
   askAiStatusLater.current = askAiStatus;
   useEffect(() => {
@@ -1841,9 +1859,13 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
                   forgetKey={api.forgetAiKey}
                   csv={api.aiUsageCsv}
                   changed={askAiStatus}
-                />
+                >
+                  <PrivateAi status={aiStatusHere} allow={allowPrivate} />
+                </AiScreen>
+              ) : writer ? (
+                <MemberAi key={load.me.workspace.id} status={aiStatusHere} allow={allowPrivate} />
               ) : (
-                <p className="empty">Only the workspace's owners and admins manage its AI.</p>
+                <p className="empty">Guests don't have AI.</p>
               )
             ) : showingPlan ? (
               manager ? (
@@ -1977,10 +1999,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
                   ai: {
                     status: canEdit(open.id) ? aiStatus : null,
                     ask: api.askInline,
-                    allowPrivate: async () => {
-                      await api.setAiPrivate(true);
-                      askAiStatus();
-                    },
+                    allowPrivate: () => allowPrivate(true),
                     stale: askAiStatus,
                   },
                 })}
@@ -2100,10 +2119,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           narrow={narrow}
           ask={api.askChat}
           apply={api.applyChat}
-          allowPrivate={async () => {
-            await api.setAiPrivate(true);
-            askAiStatus();
-          }}
+          allowPrivate={() => allowPrivate(true)}
           pageHref={pagePath}
           titleOf={(id) => [...pages, ...privatePages].find((p) => p.id === id)?.title}
           onOpenPage={(pageId) => {
