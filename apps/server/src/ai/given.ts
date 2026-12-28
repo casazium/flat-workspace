@@ -38,8 +38,7 @@ export function given(tool: string, input: Readonly<Record<string, unknown>>): R
   // A page named by its title goes by the same.
   for (const field of ["title", "parentId"]) if (typeof meant[field] === "string") meant[field] = meant[field].replace(/[\u00a0\u2000-\u200a\u202f\u205f]/g, " ");
   // Before a title said again is looked for: its line ends at the first break.
-  if (typeof meant["markdown"] === "string") meant["markdown"] = withBreaks(meant["markdown"], BREAKS);
-  if (typeof meant["csv"] === "string") meant["csv"] = withBreaks(meant["csv"], /\\n/);
+  if (typeof meant["markdown"] === "string") meant["markdown"] = withBreaks(meant["markdown"]);
   if (tool === "create_page" && typeof meant["title"] === "string" && typeof meant["markdown"] === "string") meant["markdown"] = withoutTitle(meant["title"], meant["markdown"]);
   if (tool === "update_row") {
     // A blank title beside new values is one left out; on its own it clears the row's title, as asked.
@@ -51,32 +50,60 @@ export function given(tool: string, input: Readonly<Record<string, unknown>>): R
 }
 
 /**
- * Where a "\n" written out can only be a line break that was escaped twice: an empty line between words, before a mark
- * that starts a block, at the end of a first heading, or between two sentences. Elsewhere it may be what the text is
- * about, a folder ("C:\new") or a formula ("\neq").
+ * Where a "\n" written out is surely a line break that was escaped twice. Elsewhere it may be what the text is about, a
+ * folder ("C:\new") or a formula ("\neq").
  */
-const BREAKS = /(?:[^\s\\"'“‘«(]|[\p{P}\p{L}]["'”’)])\\n\\n(?=[^\s\\])|[^\s\\]\\n(?=(?:#{1,6}|[-*+>]|\d{1,3}[.)]) \S|\||```)|^\s*#{1,6} [^\\]*[^\s\\]\\n(?=[^\s\\a-z])|[.!?]\\n(?=\p{Lu})/u;
-/** Formulas' own names that start as a break does, less those that go on as a word would. */
+const BREAKS = new RegExp(
+  [
+    // An empty line after a word or a mark that ends something. Scripts without spaces say "\n\n" in a sentence just so.
+    /(?:(?![\p{Ps}\p{Pi}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\\/"'])[\p{L}\p{N}\p{P}\p{Extended_Pictographic}]|[\p{L}\p{P}]["'])\\n\\n(?=[^\s\\/])/u,
+    /[.!?] \\n\\n ?(?=\p{Lu})/u,
+    // Before a mark that starts a block, or bold words.
+    /[^\s\\/]\\n(?=(?:#{1,6}|[-*+>•]|\d{1,3}[.)]) \S|\||```|~~~|---|\*\*\S)/u,
+    // After a heading that the text starts with.
+    /^\s*#{1,6} [^\\]*[^\s\\:/]\\n(?=[^\s\\\p{Ll}])/u,
+    // Between two sentences.
+    /[.!?]\\n(?=\p{Lu}|\p{Extended_Pictographic}|\[)|[。！？।؟]\\n(?=\p{L})/u,
+  ].map((r) => r.source).join("|"),
+  "gu",
+);
+/** So many of them are looked at for one outside quotes. */
+const MOST_LOOKED_AT = 20;
+/** Formulas' own names that start as a break does. */
 const FORMULA = /^(?:abla|cong|e|earrow|eg|eq|eqq|geq|leq|ot|otin|subseteq|supseteq|u|vdash|warrow)(?![\p{L}\p{N}])/u;
 /** Code in a line, which says what it says; or a break, with the tabs that set in the line after it. */
-const CODE_OR_BREAK = /(?<!`)`[^`\n]+`(?!`)|(\\+)n((?:\\t)*)/g;
+const CODE_OR_BREAK = /(?<!`)(`{1,2})(?!`)[^`\n]+\1(?!`)|(?<!\\)(\\+)(?:r\2n|n)((?:\\t)*)/g;
+
+/** Whether text stops inside quotes, or what `s/a/b/` replaces, where a break written out belongs to it: `printf "One.\nTwo"`. */
+const inQuotes = (before: string): boolean => before.split('"').length % 2 === 0 || /(?:^|[\s(=[{,])'[^']*$|(?:^|[\s"'])s\/\S*$/.test(before);
 
 /**
  * Text whose line breaks a small model escaped twice, so that they came as "\n" in words, with real ones (decision
- * 0178). Only text without a real break: one that has them says "\n" because it means to. `sure` tells whether what is
- * written out are breaks.
+ * 0178). Only text without a real break: one that has them more likely says "\n" because it means to. A table's are
+ * made real where it is read.
  */
-function withBreaks(text: string, sure: RegExp): string {
+function withBreaks(text: string): string {
   if (!text.includes("\\n") || /[\r\n]/.test(text.trim())) return text;
-  let written = text.replace(/\\r(?=\\+n)/g, "");
   // Escaped a third time, each has two backslashes, and none has one.
-  if (!/(?<!\\)\\n/.test(written)) written = written.replace(/\\\\(?=[nt"])/g, "\\");
-  if (!sure.test(written.replace(CODE_OR_BREAK, (it, slashes?: string) => (slashes === undefined ? "code" : it)))) return text;
-  return written.replace(CODE_OR_BREAK, (it, slashes: string | undefined, tabs: string, at: number) => {
-    if (slashes === undefined) return it;
+  const written = /(?<!\\)\\n/.test(text) ? text : text.replace(/\\\\(?=[nrt"])/g, "\\");
+  // Not what code in a line says.
+  const bare = written.replace(CODE_OR_BREAK, (_, marks: string | undefined, slashes: string, tabs: string) => (marks === undefined ? `${slashes}n${tabs}` : "code"));
+  let looked = 0;
+  let sure = false;
+  for (const found of bare.matchAll(BREAKS)) {
+    sure = !inQuotes(bare.slice(0, found.index + found[0].indexOf("\\")));
+    if (sure || ++looked === MOST_LOOKED_AT) break;
+  }
+  if (!sure) return text;
+  return written.replace(CODE_OR_BREAK, (it, marks: string | undefined, slashes: string, tabs: string, at: number) => {
+    if (marks !== undefined) return it;
     // Code in a block, that writes a break itself.
-    if (slashes.length > 1) return it.slice(1);
-    return FORMULA.test(written.slice(at + 2, at + 14)) ? it : `\n${"\t".repeat(tabs.length / 2)}`;
+    if (slashes.length > 1) return it.replaceAll("\\\\", "\\");
+    const [before, after] = [written.slice(Math.max(0, at - 80), at), written.slice(at + 2, at + 14)];
+    if (/(?:^|[\s$({=^_])$/.test(before) && FORMULA.test(after)) return it;
+    // Part of a folder's name.
+    if (/(?:^|[\s("'])[a-z]:(?:\\[^\s\\]+)*$/i.test(before) && /^\p{Ll}/u.test(after)) return it;
+    return `\n${"\t".repeat(tabs.length / 2)}`;
   });
 }
 

@@ -16,7 +16,7 @@ import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { memoryTransport } from "../mail.ts";
 import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
-import { BLANK_AGAIN, CARD_ALREADY, fit, historyOf, MAX_CALLS, MAX_RESULT, NUMBERS_HEADER, STANDS_HEADER, PRIVATE_OFF, PRIVATE_ONLY, RENAME_AGAIN, RENAME_PROPOSED, RENAME_SETTLED, resultText, STOPPED_AFTER, WRITTEN_AFTER, WRITTEN_AGAIN, NO_TEXT_YET, GARBLED_AFTER, GARBLED_AGAIN, ONE_LINE, SHORT_LINE } from "./chat.ts";
+import { BLANK_AGAIN, CARD_ALREADY, fit, historyOf, MAX_CALLS, MAX_RESULT, NUMBERS_HEADER, STANDS_HEADER, PRIVATE_OFF, PRIVATE_ONLY, PROPOSED_ALREADY, RENAME_AGAIN, RENAME_PROPOSED, RENAME_SETTLED, resultText, STOPPED_AFTER, WRITTEN_AFTER, WRITTEN_AGAIN, NO_TEXT_YET, GARBLED_AFTER, GARBLED_AGAIN, ONE_LINE, SHORT_LINE } from "./chat.ts";
 
 /**
  * Chat (M6 PR 2c, decision 0082) against Postgres and a real page service, with a scripted model: the model reads the
@@ -1465,6 +1465,8 @@ describe("text whose line breaks came written out", () => {
     script = [use(call("create_page", { title: "Holidays", markdown: HOLIDAYS })), use(call("create_page", { title: "Holidays", markdown: MEANT })), say("Proposed.")];
     const body = { chatId: chatId(), pageId: null, messages: [{ role: "user", text: "add a page about holidays" }] };
     expect(cardsOf(await member.call("POST", "/api/ai/chat", body, { "x-chat-shows": "family" }))).toHaveLength(1);
+    // Known for the same text, not only for its title.
+    expect(asked.flatMap((r) => r.turns).some((t) => t.role === "tool" && t.results.some((r) => r.content.startsWith(PROPOSED_ALREADY)))).toBe(true);
   });
 });
 

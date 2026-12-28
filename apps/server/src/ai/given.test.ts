@@ -67,12 +67,25 @@ describe("positive: line breaks written out", () => {
     [String.raw`One.\r\n\r\nTwo.`, "One.\n\nTwo."],
     [String.raw`One.\\n\\nTwo.`, "One.\n\nTwo."],
     [String.raw`One.\n\nTwo.` + "\n", "One.\n\nTwo.\n"],
+    [String.raw`Intro\n**Bold** words`, "Intro\n**Bold** words"],
+    [String.raw`See\n[the plan](https://a.test).\n[More](https://b.test)`, "See\n[the plan](https://a.test).\n[More](https://b.test)"],
+    [String.raw`Text\n---\nMore`, "Text\n---\nMore"],
+    [String.raw`Run\n~~~\nls\n~~~`, "Run\n~~~\nls\n~~~"],
+    [String.raw`Run\n${"```"}\nls\n${"```"}`, "Run\n```\nls\n```"],
+    [String.raw`Bring\n• a cup`, "Bring\n• a cup"],
+    [String.raw`Bring\n* a cup`, "Bring\n* a cup"],
+    [String.raw`Bring\n+ a cup`, "Bring\n+ a cup"],
+    [String.raw`He said\n> go`, "He said\n> go"],
+    [String.raw`Then\n### Next`, "Then\n### Next"],
+    [String.raw`Last\n100) a cup`, "Last\n100) a cup"],
+    [String.raw`Done!\n🎉 party`, "Done!\n🎉 party"],
+    [String.raw`Party?\nÉlan`, "Party?\nÉlan"],
+    [String.raw`第一段。\n第二段。`, "第一段。\n第二段。"],
+    [String.raw`One. \n\n Two.`, "One. \n\n Two."],
+    [String.raw`- e\n\ne também`, "- e\n\ne também"],
+    [String.raw`See C:\new\notes.\n\nThen go`, "See C:\\new\\notes.\n\nThen go"],
   ])("%s", (written, meant) => {
     for (const tool of ["append_to_page", "update_page", "create_page"]) expect(read(written, tool)).toBe(meant);
-  });
-
-  it("a table's, too", () => {
-    expect(given("create_database", { title: "Books", csv: String.raw`Title,Year\nEmma,1815\nUlysses,1922` })["csv"]).toBe("Title,Year\nEmma,1815\nUlysses,1922");
   });
 });
 
@@ -83,15 +96,27 @@ describe("negative: line breaks written out", () => {
     ["in quotes", String.raw`Split it at "\n\n" first.`],
     ["in a folder's name", String.raw`It is in C:\new\notes.txt.`],
     ["in a formula", String.raw`Here $a \neq b$ and $\nabla f = \nu$.`],
+    ["in what a command prints", String.raw`Use printf "Hello.\nWorld" in the shell.`],
+    ["in single quotes", String.raw`Use printf 'a\n\nb' here.`],
+    ["in what is replaced", String.raw`Try s/a\n\nb/c/ or s/\n\n/\n/g.`],
+    ["in sample data", String.raw`{"text": "Hello\n\nWorld"}`],
+    ["in a format", String.raw`git log --format="%H\n\n%b"`],
+    ["in code between two marks", "Use ``a\\n\\nb`` here."],
+    ["in a sentence without spaces", String.raw`区切りは\n\nです。`],
+    ["in low quotes", String.raw`Schreib „\n\n“ dazwischen.`],
+    ["in a heading that names a folder", String.raw`# C:\n8n setup`],
+    ["in a heading, before a small letter", String.raw`# The file\name`],
     ["at the end", String.raw`One line.\n`],
     ["in text that has real ones", "One.\n\nPrint `a\\n\\nb`, or a\\n\\nb."],
   ])("stays %s", (_, markdown) => {
     for (const tool of ["append_to_page", "create_page"]) expect(given(tool, { title: "T", markdown })["markdown"]).toBe(markdown);
   });
 
-  it("stays in a table that has real ones, and in a title", () => {
-    const input = { title: String.raw`One\n\nTwo`, csv: 'Mark,Means\n"\\n",a new line' };
-    expect(given("create_database", input)).toEqual(input);
+  it("stays in a table, which is mended where it is read, and in a title", () => {
+    for (const csv of ['Mark,Means\n"\\n",a new line', String.raw`Constant,Value\npi,3.14\ne,2.718`]) {
+      const input = { title: String.raw`One\n\nTwo`, csv };
+      expect(given("create_database", input)).toEqual(input);
+    }
   });
 });
 
@@ -100,6 +125,23 @@ describe("edge cases: line breaks written out", () => {
 
   it("keeps code, formulas and code's own breaks in text whose breaks it mends", () => {
     expect(read("Use `\\n` here.\\n\\nWhere $a \\neq b$.\\n\\n```js\\nprint(\"a\\\\nb\");\\n```")).toBe('Use `\\n` here.\n\nWhere $a \\neq b$.\n\n```js\nprint("a\\nb");\n```');
+  });
+
+  it.each(["abla", "cong", "e", "earrow", "eg", "eq", "eqq", "geq", "leq", "ot", "otin", "subseteq", "supseteq", "u", "vdash", "warrow"])("keeps \\n%s in a formula", (name) => {
+    for (const formula of [`$a \\n${name} b$`, `$\\n${name}$`, `$(\\n${name})$`]) expect(read(`One.\\n\\n${formula} is it.`)).toBe(`One.\n\n${formula} is it.`);
+    // Not where a word goes on.
+    expect(read(`One.\\n\\nTwo\\n${name}xyz`)).toBe(`One.\n\nTwo\n${name}xyz`);
+  });
+
+  it("keeps the other kind of break where code says it", () => {
+    expect(read("One.\\n\\nHeaders end with `\\r\\n` always.")).toBe("One.\n\nHeaders end with `\\r\\n` always.");
+    expect(read('Run\\n```\\nsend("a\\\\r\\\\nb")\\n```')).toBe('Run\n```\nsend("a\\r\\nb")\n```');
+  });
+
+  it("finds a break after some in quotes, among the first of them", () => {
+    const quoted = (n: number) => String.raw`"One.\nTwo" `.repeat(n);
+    expect(read(`${quoted(19)}end.\\n\\nNext`)).toContain("end.\n\nNext");
+    expect(read(`${quoted(20)}end.\\n\\nNext`)).toContain("end.\\n\\nNext");
   });
 
   it("comes to the same when read twice, and leaves what isn't text", () => {
@@ -111,7 +153,10 @@ describe("edge cases: line breaks written out", () => {
 
   it("is quick with the longest text, whatever is in it", () => {
     const at = performance.now();
-    for (const piece of ["\\", "`", "\\n", "# ", "`a", "\\\\n\\t", "a\\n\\n", ". "]) read(piece.repeat(Math.floor(200_000 / piece.length)));
+    for (const piece of ["\\", "`", "\\n", "# ", "`a", "\\\\n\\t", "a\\n\\n", ". ", "\\r", "# a ", "' ", '"a.\\nB" ', "C:\\n", "$\\n"]) {
+      const long = piece.repeat(Math.floor(200_000 / piece.length));
+      for (const text of [`One.\\n\\n${long}`, `${long}\\n`, `# a${long}\\n\\nB`]) read(text);
+    }
     expect(performance.now() - at).toBeLessThan(2_000);
   });
 });
