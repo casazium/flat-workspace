@@ -1434,6 +1434,40 @@ describe("a new page whose text starts with its title", () => {
   });
 });
 
+/** Line breaks a small model escaped twice (decision 0178). */
+describe("text whose line breaks came written out", () => {
+  const HOLIDAYS = String.raw`# Holidays\n\nEveryone has 25 days!\n\n- Ask early\n- Tell the team`;
+  const MEANT = "Everyone has 25 days!\n\n- Ask early\n- Tell the team";
+
+  it("positive: a new page, and text added to one, have real ones on the card and in the page", async () => {
+    script = [use(call("create_page", { title: "Holidays", markdown: HOLIDAYS })), say("Proposed.")];
+    const [card] = cardsOf(await ask(member, "add a page about holidays"));
+    expect(card!.input).toMatchObject({ markdown: MEANT });
+    const res = await member.call("POST", "/api/ai/apply", { chatId: chatId(), tool: "create_page", input: card!.input, idempotencyKey: key() });
+    expect(res.statusCode).toBe(200);
+    const { pageId } = res.json() as { pageId: string };
+    const { blocks } = await read(member, pageId);
+    expect(blocks.map((b) => b.type)).toEqual(["paragraph", "bulletList"]);
+    script = [use(call("append_to_page", { pageId, markdown: String.raw`One.\n\nTwo.` })), say("Proposed.")];
+    expect(cardsOf(await ask(member, "add two lines to it"))[0]).toMatchObject({ input: { markdown: "One.\n\nTwo." } });
+  });
+
+  it("negative: text refused as Private isn't offered to others with its breaks mended, nor with them written out", async () => {
+    await pool.query("INSERT INTO app.ai_setting (workspace_id, mode, model, endpoint_url, updated_by) VALUES ($1, 'endpoint', 'small', 'https://ai.example.test/v1', $2)", [WS, owner.id]);
+    for (const [first, again] of [[HOLIDAYS, MEANT], [MEANT, HOLIDAYS]] as const) {
+      script = [use(call("create_page", { title: "Holidays", markdown: first, private: true }), call("create_page", { title: "Other", markdown: again.replace("# Holidays\\n\\n", "") })), say("No.")];
+      expect(cardsOf(await ask(member, "a private page"))).toEqual([]);
+      expect(resultsSent().map((r) => r.content)).toEqual([PRIVATE_OFF, PRIVATE_ONLY]);
+    }
+  });
+
+  it("edge case: the same page again, its breaks now real, is the page there is a card for", async () => {
+    script = [use(call("create_page", { title: "Holidays", markdown: HOLIDAYS })), use(call("create_page", { title: "Holidays", markdown: MEANT })), say("Proposed.")];
+    const body = { chatId: chatId(), pageId: null, messages: [{ role: "user", text: "add a page about holidays" }] };
+    expect(cardsOf(await member.call("POST", "/api/ai/chat", body, { "x-chat-shows": "family" }))).toHaveLength(1);
+  });
+});
+
 /** A page others see, offered with one short line, is asked for in full once (decision 0149). */
 describe("a new page with only one short line", () => {
   const NOTE = "This page will contain information about lighthouses.";

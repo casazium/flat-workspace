@@ -37,6 +37,9 @@ export function given(tool: string, input: Readonly<Record<string, unknown>>): R
   // Models write narrow and unbroken spaces, which look the same and which a search for the title wouldn't find.
   // A page named by its title goes by the same.
   for (const field of ["title", "parentId"]) if (typeof meant[field] === "string") meant[field] = meant[field].replace(/[\u00a0\u2000-\u200a\u202f\u205f]/g, " ");
+  // Before a title said again is looked for: its line ends at the first break.
+  if (typeof meant["markdown"] === "string") meant["markdown"] = withBreaks(meant["markdown"], BREAKS);
+  if (typeof meant["csv"] === "string") meant["csv"] = withBreaks(meant["csv"], /\\n/);
   if (tool === "create_page" && typeof meant["title"] === "string" && typeof meant["markdown"] === "string") meant["markdown"] = withoutTitle(meant["title"], meant["markdown"]);
   if (tool === "update_row") {
     // A blank title beside new values is one left out; on its own it clears the row's title, as asked.
@@ -45,6 +48,36 @@ export function given(tool: string, input: Readonly<Record<string, unknown>>): R
     } else if (saysNothing(meant["cells"])) delete meant["cells"];
   }
   return meant;
+}
+
+/**
+ * Where a "\n" written out can only be a line break that was escaped twice: an empty line between words, before a mark
+ * that starts a block, at the end of a first heading, or between two sentences. Elsewhere it may be what the text is
+ * about, a folder ("C:\new") or a formula ("\neq").
+ */
+const BREAKS = /(?:[^\s\\"'“‘«(]|[\p{P}\p{L}]["'”’)])\\n\\n(?=[^\s\\])|[^\s\\]\\n(?=(?:#{1,6}|[-*+>]|\d{1,3}[.)]) \S|\||```)|^\s*#{1,6} [^\\]*[^\s\\]\\n(?=[^\s\\a-z])|[.!?]\\n(?=\p{Lu})/u;
+/** Formulas' own names that start as a break does, less those that go on as a word would. */
+const FORMULA = /^(?:abla|cong|e|earrow|eg|eq|eqq|geq|leq|ot|otin|subseteq|supseteq|u|vdash|warrow)(?![\p{L}\p{N}])/u;
+/** Code in a line, which says what it says; or a break, with the tabs that set in the line after it. */
+const CODE_OR_BREAK = /(?<!`)`[^`\n]+`(?!`)|(\\+)n((?:\\t)*)/g;
+
+/**
+ * Text whose line breaks a small model escaped twice, so that they came as "\n" in words, with real ones (decision
+ * 0178). Only text without a real break: one that has them says "\n" because it means to. `sure` tells whether what is
+ * written out are breaks.
+ */
+function withBreaks(text: string, sure: RegExp): string {
+  if (!text.includes("\\n") || /[\r\n]/.test(text.trim())) return text;
+  let written = text.replace(/\\r(?=\\+n)/g, "");
+  // Escaped a third time, each has two backslashes, and none has one.
+  if (!/(?<!\\)\\n/.test(written)) written = written.replace(/\\\\(?=[nt"])/g, "\\");
+  if (!sure.test(written.replace(CODE_OR_BREAK, (it, slashes?: string) => (slashes === undefined ? "code" : it)))) return text;
+  return written.replace(CODE_OR_BREAK, (it, slashes: string | undefined, tabs: string, at: number) => {
+    if (slashes === undefined) return it;
+    // Code in a block, that writes a break itself.
+    if (slashes.length > 1) return it.slice(1);
+    return FORMULA.test(written.slice(at + 2, at + 14)) ? it : `\n${"\t".repeat(tabs.length / 2)}`;
+  });
 }
 
 /** A title or a heading's words, to compare: models write curly quotes for straight ones, and marks around a name. */

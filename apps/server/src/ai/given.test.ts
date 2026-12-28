@@ -47,6 +47,75 @@ describe("positive", () => {
   });
 });
 
+describe("positive: line breaks written out", () => {
+  const read = (markdown: string, tool = "append_to_page") => given(tool, { markdown })["markdown"];
+
+  it("makes real ones of them: what was seen on staging", () => {
+    expect(given("create_page", { title: "Holidays", markdown: String.raw`# Holidays\n\nOur team values work-life balance.\n\nFor travel, follow the travel policy.` })["markdown"]).toBe(
+      "Our team values work-life balance.\n\nFor travel, follow the travel policy.",
+    );
+  });
+
+  it.each([
+    [String.raw`One.\n\nTwo\nand three`, "One.\n\nTwo\nand three"],
+    [String.raw`To do:\n- milk\n\t- oat\n- bread`, "To do:\n- milk\n\t- oat\n- bread"],
+    [String.raw`Steps\n1. Ask\n2. Wait`, "Steps\n1. Ask\n2. Wait"],
+    [String.raw`# Plan\nWe start in May`, "# Plan\nWe start in May"],
+    [String.raw`We start.\nDana leads.`, "We start.\nDana leads."],
+    [String.raw`| A | B |\n| --- | --- |\n| 1 | 2 |`, "| A | B |\n| --- | --- |\n| 1 | 2 |"],
+    [String.raw`She said "go."\n\nWe went (all of us)\n\nThen "rest"\n\nEnd`, 'She said "go."\n\nWe went (all of us)\n\nThen "rest"\n\nEnd'],
+    [String.raw`One.\r\n\r\nTwo.`, "One.\n\nTwo."],
+    [String.raw`One.\\n\\nTwo.`, "One.\n\nTwo."],
+    [String.raw`One.\n\nTwo.` + "\n", "One.\n\nTwo.\n"],
+  ])("%s", (written, meant) => {
+    for (const tool of ["append_to_page", "update_page", "create_page"]) expect(read(written, tool)).toBe(meant);
+  });
+
+  it("a table's, too", () => {
+    expect(given("create_database", { title: "Books", csv: String.raw`Title,Year\nEmma,1815\nUlysses,1922` })["csv"]).toBe("Title,Year\nEmma,1815\nUlysses,1922");
+  });
+});
+
+describe("negative: line breaks written out", () => {
+  it.each([
+    ["in what the text is about", String.raw`Write \n for a new line, and \n\n for an empty one.`],
+    ["in code", "End a paragraph with `one\\n\\ntwo`."],
+    ["in quotes", String.raw`Split it at "\n\n" first.`],
+    ["in a folder's name", String.raw`It is in C:\new\notes.txt.`],
+    ["in a formula", String.raw`Here $a \neq b$ and $\nabla f = \nu$.`],
+    ["at the end", String.raw`One line.\n`],
+    ["in text that has real ones", "One.\n\nPrint `a\\n\\nb`, or a\\n\\nb."],
+  ])("stays %s", (_, markdown) => {
+    for (const tool of ["append_to_page", "create_page"]) expect(given(tool, { title: "T", markdown })["markdown"]).toBe(markdown);
+  });
+
+  it("stays in a table that has real ones, and in a title", () => {
+    const input = { title: String.raw`One\n\nTwo`, csv: 'Mark,Means\n"\\n",a new line' };
+    expect(given("create_database", input)).toEqual(input);
+  });
+});
+
+describe("edge cases: line breaks written out", () => {
+  const read = (markdown: unknown) => given("append_to_page", { markdown })["markdown"];
+
+  it("keeps code, formulas and code's own breaks in text whose breaks it mends", () => {
+    expect(read("Use `\\n` here.\\n\\nWhere $a \\neq b$.\\n\\n```js\\nprint(\"a\\\\nb\");\\n```")).toBe('Use `\\n` here.\n\nWhere $a \\neq b$.\n\n```js\nprint("a\\nb");\n```');
+  });
+
+  it("comes to the same when read twice, and leaves what isn't text", () => {
+    const once = read(String.raw`Print a\\nb.\n\nThen \\n\\n again.`);
+    expect(once).toBe("Print a\\nb.\n\nThen \\n\\n again.");
+    expect(read(once)).toBe(once);
+    for (const odd of [undefined, null, 5, "", "\\n", "\\n\\n", "\\", "n"]) expect(read(odd)).toBe(odd);
+  });
+
+  it("is quick with the longest text, whatever is in it", () => {
+    const at = performance.now();
+    for (const piece of ["\\", "`", "\\n", "# ", "`a", "\\\\n\\t", "a\\n\\n", ". "]) read(piece.repeat(Math.floor(200_000 / piece.length)));
+    expect(performance.now() - at).toBeLessThan(2_000);
+  });
+});
+
 describe("negative", () => {
   it("keeps anything else said about Private, to be refused rather than guessed at", () => {
     for (const odd of ["", " ", "None", "1", "truefalse", "yes please", 1, 0, {}, []]) expect(given("create_page", { private: odd })).toEqual({ private: odd });
