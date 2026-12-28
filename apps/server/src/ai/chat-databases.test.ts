@@ -823,13 +823,18 @@ describe("pages the person named that were left out (decision 0176; seen of gpt-
     script = [use(newPage("Pets")), use(newPage("Cats", { parentId: "pr_1" })), say("I made two."), use(newPage("Dogs", { parentId: "pr_1" }), newPage("Birds", { parentId: "pr_1" })), say("And the others.")];
     const res = await ask(member, PETS, {}, FAMILY);
     expect(titles(res)).toEqual(["Pets", "Cats", "Dogs", "Birds"]);
-    expect(lines(res).filter((e) => e.type === "text" || e.type === "restart").map((e) => e["text"]).join("")).toBe("I made two.\n\nAnd the others.");
+    expect(lines(res).filter((e) => e.type === "text" || e.type === "restart").map((e) => e["text"])).toEqual(["I made two.", "And the others."]);
+    // The tab keeps the first: a step between them starts a round of its own.
+    expect(lines(res).slice(lines(res).findIndex((e) => e["text"] === "I made two.") + 1)[0]).toEqual({ type: "step", tool: "create_page" });
     expect(nudges()).toEqual([expect.stringContaining('no card for them yet: "Dogs", "Birds".')]);
   });
 
   it("positive: also where it ended without a word, or had only made the page they go in", async () => {
     script = [use(newPage("Cats"), newPage("Dogs")), silent, use(newPage("Birds")), say("Three.")];
     expect(titles(await ask(member, PETS, {}, FAMILY))).toEqual(["Cats", "Dogs", "Birds"]);
+    // Only a tool's input is no words either: it goes.
+    script = [use(newPage("Cats"), newPage("Dogs")), say('{"query":"Birds"}'), use(newPage("Birds")), say("Three.")];
+    expect(lines(await ask(member, PETS, {}, FAMILY)).filter((e) => e.type === "text" || e.type === "restart").map((e) => e["text"] ?? e.type)).toEqual(['{"query":"Birds"}', "restart", "Three."]);
     script = [use(newPage("Pets")), say("Done."), use(...["Cats", "Dogs", "Birds"].map((t) => newPage(t))), say("Four.")];
     expect(titles(await ask(member, PETS, {}, FAMILY))).toEqual(["Pets", "Cats", "Dogs", "Birds"]);
   });
@@ -878,9 +883,14 @@ describe("pages the person named that were left out (decision 0176; seen of gpt-
 
   it("edge cases: it is told once only, what stands stays if it can't go on, and a cut-off answer is left", async () => {
     script = [use(newPage("Pets")), say("Done."), say("Still done."), say("Never asked.")];
-    expect(after(await notTold(PETS)).map((e) => e["text"] ?? e.type)).toEqual(["Done.", "\n\n", "Still done.", "done"]);
+    expect(after(await notTold(PETS)).map((e) => e["text"] ?? e.type)).toEqual(["Done.", "Still done.", "done"]);
     script = [use(newPage("Pets")), say("Done."), () => [{ error: new AiError("busy", "busy", 7) }]];
-    expect(after(await ask(member, PETS, {}, FAMILY)).map((e) => e["text"] ?? e.type)).toEqual(["Done.", "\n\n", "done"]);
+    expect(after(await ask(member, PETS, {}, FAMILY)).map((e) => e["text"] ?? e.type)).toEqual(["Done.", "done"]);
+    // Nor when it had begun to go on.
+    script = [use(newPage("Pets")), say("Done."), use(newPage("Cats")), () => [{ text: "Let me" }, { error: new AiError("busy", "busy", 7) }]];
+    const begun = await ask(member, PETS, {}, FAMILY);
+    expect(titles(begun)).toEqual(["Pets", "Cats"]);
+    expect(lines(begun).at(-1)).toEqual({ type: "done", stop: "end" });
     script = [use(newPage("Pets")), silent, silent, silent];
     expect(lines(await ask(member, PETS, {}, FAMILY)).at(-1)).toEqual({ type: "done", stop: "end" });
     script = [use(newPage("Pets")), () => [{ text: "I" }, { stop: "limit", usage: USAGE }], say("Never asked.")];

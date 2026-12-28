@@ -260,6 +260,21 @@ describe("positive", () => {
     expect(screen.getByText(NOTHING)).toBeTruthy();
   });
 
+  it("keeps what it said before going on with pages it left out, whatever is taken back after (decision 0176)", async () => {
+    const t = setup();
+    t.send("add three pages");
+    const shown = () => document.querySelector(".chat-answer .chat-text")?.textContent;
+    t.line({ type: "text", text: "I made one." });
+    t.line({ type: "step", tool: "create_page" });
+    t.line({ type: "text", text: "create_page({" });
+    t.line({ type: "restart" });
+    expect(shown()).toBe("I made one.");
+    t.line({ type: "text", text: "And the others." });
+    t.line({ type: "done", stop: "end" });
+    await t.end();
+    expect(shown()).toBe("I made one.\n\nAnd the others.");
+  });
+
   it("swaps an answer that is asked for again for the second, and puts the first back once when that fails", async () => {
     for (const fails of [false, true]) {
       const t = setup();

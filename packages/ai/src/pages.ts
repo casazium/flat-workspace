@@ -14,10 +14,12 @@ const MOST_LETTERS = 80;
 const MAKES = /\b(?:add|create|make|write|propose|put|set up|build|generate|draft|start|need|want)\b/i;
 const NOT = /\b(?:not|never|without|no)\b|n['’]t\b/i;
 /** Pages that something is to be made of, or done with. */
-const OTHERS = /\b(?:of|from|about|to|for|on|between|across|using|over|both|existing)(?: (?:the|these|those|my|our|following|new|two|three|\d+))* ?(?:[\w-]+ )?$/i;
+const OTHERS = /\b(?:of|from|about|to|for|on|in|between|across|using|over|both|existing)(?: (?:the|these|those|my|our|following|new|two|three|\d+))* ?(?:[\w-]+ )?$/i;
 const PAGES = /\b(?:sub-?|child )?pages(?: (?:inside|in|under|within|below|beneath)(?: (?:it|that|this|them|there|(?:that|the|this) page))?)?(?: (?:called|named|titled))?[ \t]*:/gi;
+/** Something written, that the pages are parts of, or that lists them. */
+const WRITTEN = /\b(?:essay|article|story|report|summary|letter|lists?|table)\b/i;
 /** Where a list in a line ends and the sentence goes on: "Cats, Dogs, and write two paragraphs on each". */
-const GOES_ON = /^(?:write|link|give|put|add|make|then|each|with|include|keep|use|explain|describe|all|please)\b/i;
+const GOES_ON = /^(?:write|link|give|put|add|make|then|each|with|include|keep|use|explain|describe|all|please|using|in (?:that|this)|about \d+)\b|\beach\b/i;
 
 const bare = (name: string): string => name.replace(/["“”*_`]/g, "").replace(/[\s.;,]+$/, "").trim();
 
@@ -26,7 +28,7 @@ export function pagesAsked(message: string): string[] {
   const names: string[] = [];
   for (const found of text.matchAll(PAGES)) {
     const before = text.slice(0, found.index).split(/[.!?:\n]/).at(-1)!;
-    if (!MAKES.test(before) || NOT.test(before) || OTHERS.test(before)) continue;
+    if (!MAKES.test(before) || NOT.test(before) || OTHERS.test(before) || WRITTEN.test(before)) continue;
     const after = text.slice(found.index + found[0].length);
     const line = /^[^\n]*/.exec(after)![0].replace(/\([^()]*\)/g, " ");
     if (line.trim() !== "") {

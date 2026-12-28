@@ -535,7 +535,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     };
     const line = (given: ChatEvent) => {
       // Asked to go on, it couldn't: what it proposed before stands as a whole answer.
-      const event: ChatEvent = quiet && proposed && given.type === "error" && !TOLD.has(given.code) ? { type: "done", stop: "end" } : given;
+      const event: ChatEvent = (quiet || toldMissing) && proposed && given.type === "error" && !TOLD.has(given.code) ? { type: "done", stop: "end" } : given;
       if (event.type === "step" || event.type === "text") quiet = false;
       if (event.type === "private") refusedPrivate = true;
       if (event.type === "proposal") proposed = true;
@@ -667,8 +667,10 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           // stay, and so does all it proposed if it can't.
           const missing = stop === "end" && !toldMissing ? leftOut() : [];
           if (missing.length > 0 && calls + missing.length < MAX_CALLS) {
-            const spoke = words.trim() !== "";
-            if (spoke) line({ type: "text", text: "\n\n" });
+            const spoke = !wordless();
+            if (!spoke && words !== "") line({ type: "restart" });
+            // A step ends the tab's round, so nothing taken back later takes what it said first.
+            line({ type: "step", tool: "create_page" });
             toldMissing = quiet = true;
             turns = [...turns, { role: "assistant", text: spoke ? words.trim() : "(No answer.)" }, missingTurn(missing)];
             continue;
