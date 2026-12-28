@@ -950,7 +950,7 @@ describe("edge cases: text made a new page instead", () => {
 
   it("reads a long first line fast", () => {
     const at = performance.now();
-    for (const long of [`#${" ".repeat(4_000)}${"\\!".repeat(150)}`, `# ${"a ".repeat(5_000)}`, `# a${" ".repeat(20_000)}b`, `# ${"# ".repeat(5_000)}`, "\n ".repeat(20_000)]) asNewPage(adds({ markdown: `${long}x` }));
+    for (const long of [`#${" ".repeat(4_000)}${"\\!".repeat(150)}`, `# ${"a ".repeat(5_000)}`, `# a${" ".repeat(20_000)}b`, `# ${"# ".repeat(5_000)}`, "\n ".repeat(20_000), `${" ".repeat(100_000)}a`]) asNewPage(adds({ markdown: `${long}x` }));
     expect(performance.now() - at).toBeLessThan(1_000);
   });
 

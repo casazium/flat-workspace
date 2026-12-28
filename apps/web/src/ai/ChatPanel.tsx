@@ -104,7 +104,7 @@ export function asNewPage(p: ChatProposal): ChatProposal | null {
   if (p.tool !== "edit_page" || p.input["place"] !== "end" || !("removed" in v) || v.private === undefined || v.markdown.trim() === "") return null;
   const text = String(p.input["markdown"]);
   // A # that is text ("\#") reads as a heading's on the card.
-  const heading = /^\s*[^\n]*\\#/.test(text) ? "" : (HEADING.exec(v.markdown)?.[1] ?? "");
+  const heading = text.trimStart().split("\n", 1)[0]!.includes("\\#") ? "" : (HEADING.exec(v.markdown)?.[1] ?? "");
   // One with marks in it (a link, bold) would show them in a title.
   const title = /[\\`*_~[\]<>&]/.test(heading) ? "" : heading;
   // Said once: the heading that became the title goes from the text, unless it is all there is.
