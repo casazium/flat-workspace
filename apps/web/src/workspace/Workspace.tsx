@@ -15,6 +15,7 @@ import { ApiError, SIGN_OUT_PENDING_KEY, type AiStatus, type Api, type InlineReq
 import { SignIn } from "./SignIn.tsx";
 import type { Connect } from "./connection.ts";
 import { AiScreen } from "../ai/AiScreen.tsx";
+import { MemberAi, PrivateAi } from "../ai/PrivateAi.tsx";
 import { TokensScreen } from "../ai/TokensScreen.tsx";
 import { PlanScreen } from "./PlanScreen.tsx";
 import { DeleteAccount, DeleteWorkspace } from "./Deletion.tsx";
@@ -351,6 +352,14 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     );
   };
   useEffect(askAiStatus, [workspaceId, role, onAiScreen]);
+  /** The person's choice about their Private pages (decision 0177). Known at once from the server's yes: asking again may fail. */
+  const allowPrivate = async (allowed: boolean) => {
+    const asked = workspaceId;
+    await api.setAiPrivate(allowed);
+    if (api.workspace() !== asked) return;
+    setAiStatus((s) => (s === null ? s : { ...s, privateAllowed: allowed }));
+    askAiStatusLater.current();
+  };
   const askAiStatusLater = useRef(askAiStatus);
   askAiStatusLater.current = askAiStatus;
   useEffect(() => {
@@ -1829,21 +1838,26 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
               )
             ) : showingAi ? (
               manager ? (
-                <AiScreen
-                  key={load.me.workspace.id}
-                  workspaceName={load.me.workspace.name}
-                  settings={api.aiSettings}
-                  save={api.saveAiSettings}
-                  check={api.checkAi}
-                  saveKey={api.saveAiKey}
-                  models={api.aiModels}
-                  saveModel={api.saveAiModel}
-                  forgetKey={api.forgetAiKey}
-                  csv={api.aiUsageCsv}
-                  changed={askAiStatus}
-                />
+                <>
+                  <AiScreen
+                    key={load.me.workspace.id}
+                    workspaceName={load.me.workspace.name}
+                    settings={api.aiSettings}
+                    save={api.saveAiSettings}
+                    check={api.checkAi}
+                    saveKey={api.saveAiKey}
+                    models={api.aiModels}
+                    saveModel={api.saveAiModel}
+                    forgetKey={api.forgetAiKey}
+                    csv={api.aiUsageCsv}
+                    changed={askAiStatus}
+                  />
+                  <PrivateAi key={`mine-${load.me.workspace.id}`} status={aiStatus} allow={allowPrivate} />
+                </>
+              ) : writer ? (
+                <MemberAi key={load.me.workspace.id} status={aiStatus} allow={allowPrivate} />
               ) : (
-                <p className="empty">Only the workspace's owners and admins manage its AI.</p>
+                <p className="empty">Guests don't have AI.</p>
               )
             ) : showingPlan ? (
               manager ? (
@@ -1977,10 +1991,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
                   ai: {
                     status: canEdit(open.id) ? aiStatus : null,
                     ask: api.askInline,
-                    allowPrivate: async () => {
-                      await api.setAiPrivate(true);
-                      askAiStatus();
-                    },
+                    allowPrivate: () => allowPrivate(true),
                     stale: askAiStatus,
                   },
                 })}
@@ -2100,10 +2111,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           narrow={narrow}
           ask={api.askChat}
           apply={api.applyChat}
-          allowPrivate={async () => {
-            await api.setAiPrivate(true);
-            askAiStatus();
-          }}
+          allowPrivate={() => allowPrivate(true)}
           pageHref={pagePath}
           titleOf={(id) => [...pages, ...privatePages].find((p) => p.id === id)?.title}
           onOpenPage={(pageId) => {

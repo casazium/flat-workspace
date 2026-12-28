@@ -605,8 +605,8 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
         <div className="chat-private">
           <p>
             {consentNeeded
-              ? "This is one of your Private pages. Your workspace's admins chose where AI requests go, so it isn't sent with your questions unless you allow it."
-              : "Your workspace's admins chose where AI requests go, so chat can't read or make Private pages for you unless you allow it."}
+              ? "This is one of your Private pages. Your workspace's admins chose where AI requests go, so it isn't sent with your questions unless you allow it. You can take that back in Settings, under AI."
+              : "Your workspace's admins chose where AI requests go, so chat can't read or make Private pages for you unless you allow it. You can take that back in Settings, under AI."}
           </p>
           <button
             type="button"

@@ -329,7 +329,7 @@ export function InlineAssist({ editor, pageId, title, status, online: given, pri
       return (
         <>
           {where}
-          <p>This is one of your Private pages. Your workspace's admins chose where AI requests go, so they could read what's sent from here.</p>
+          <p>This is one of your Private pages. Your workspace's admins chose where AI requests go, so they could read what's sent from here. If you allow it, you can take that back in Settings, under AI.</p>
           <div className="actions">
             <button
               type="button"

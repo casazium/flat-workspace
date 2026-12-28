@@ -59,7 +59,7 @@ test.describe("positive", () => {
     expect(row!.charged).toBeLessThan(row!.reserved);
   });
 
-  test("owners see the month on the AI screen; members have no AI screen", async ({ browser }) => {
+  test("owners see the month on the AI screen; a member's AI screen has none of it", async ({ browser }) => {
     const { invite } = newWorkspace(false, "E2E Studio", "owner");
     const owner = await signIn(browser, invite, "Olu");
     await planWith(owner.page, "a line to improve");
@@ -71,7 +71,11 @@ test.describe("positive", () => {
     await expect(owner.page.getByText(/in 1 request\./)).toBeVisible();
     await expect(owner.page.getByRole("cell", { name: "Olu" })).toBeVisible();
     const mel = await signIn(browser, await inviteFrom(owner.page, "member"), "Mel");
-    await expect((await openSettings(mel.page)).getByRole("link")).toHaveText(["General", "Import", "Export", "This device", "Connected AI tools"]);
+    await expect((await openSettings(mel.page)).getByRole("link")).toHaveText(["General", "AI", "Import", "Export", "This device", "Connected AI tools"]);
+    await openScreen(mel.page, "AI");
+    await expect(mel.page.getByText("The workspace's owners and admins manage it.")).toBeVisible();
+    await expect(mel.page.getByRole("radio")).toHaveCount(0);
+    await expect(mel.page.getByText(/in 1 request\./)).toHaveCount(0);
   });
 });
 

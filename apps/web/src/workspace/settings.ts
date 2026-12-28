@@ -6,7 +6,7 @@ export const SETTINGS_PATH = "/settings";
 export const MEMBERS_PATH = "/members";
 /** The workspace's links and their switch, for owners and admins (M2 PR 12d). */
 export const LINKS_PATH = "/links";
-/** The AI screen, for owners and admins (M6 PR 1). */
+/** The AI screen (M6 PR 1): the workspace's, for owners and admins, and each member's own choice (decision 0177). */
 export const AI_PATH = "/ai";
 /**
  * The plan screen, for owners and admins (M7 PR 1), named "Billing": a page may well be called "Plan". Buying comes
@@ -32,7 +32,7 @@ export const SETTINGS: readonly SettingsScreen[] = [
   { path: SETTINGS_PATH, name: "General", who: "everyone" },
   { path: MEMBERS_PATH, name: "Members", who: "managers" },
   { path: PLAN_PATH, name: "Billing", who: "managers" },
-  { path: AI_PATH, name: "AI", who: "managers" },
+  { path: AI_PATH, name: "AI", who: "members" },
   { path: LINKS_PATH, name: "Shared links", who: "managers" },
   { path: IMPORT_PATH, name: "Import", who: "members" },
   { path: EXPORT_PATH, name: "Export", who: "members" },

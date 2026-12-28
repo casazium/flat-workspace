@@ -83,7 +83,7 @@ test.describe("positive", () => {
 test.describe("negative", () => {
   test("a member is offered no owner's screens, and the workspace can't be deleted from General", async ({ browser }) => {
     const { page } = await signIn(browser, newWorkspace().invite, "Mel");
-    await expect((await openSettings(page)).getByRole("link")).toHaveText(["General", "Import", "Export", "This device", "Connected AI tools"]);
+    await expect((await openSettings(page)).getByRole("link")).toHaveText(["General", "AI", "Import", "Export", "This device", "Connected AI tools"]);
     await expect(page.getByText("You're a member")).toBeVisible();
     await expect(page.getByRole("button", { name: /^Delete/ })).toHaveCount(0);
     await expect((await openWorkspaceMenu(page)).getByRole("menuitem")).toHaveText(["Settings", "New workspace…", "Sign out"]);
