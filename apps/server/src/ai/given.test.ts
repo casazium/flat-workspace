@@ -101,6 +101,8 @@ describe("negative: line breaks written out", () => {
     ["in what is replaced", String.raw`Try s/a\n\nb/c/ or s/\n\n/\n/g.`],
     ["in sample data", String.raw`{"text": "Hello\n\nWorld"}`],
     ["in a format", String.raw`git log --format="%H\n\n%b"`],
+    ["in curly quotes", String.raw`Use “Hello.\nWorld” here.`],
+    ["in a pattern", String.raw`The regex .\n[a-z]+ matches, and (.*)\n\n(.*) too.`],
     ["in code between two marks", "Use ``a\\n\\nb`` here."],
     ["in a sentence without spaces", String.raw`区切りは\n\nです。`],
     ["in low quotes", String.raw`Schreib „\n\n“ dazwischen.`],
@@ -128,9 +130,13 @@ describe("edge cases: line breaks written out", () => {
   });
 
   it.each(["abla", "cong", "e", "earrow", "eg", "eq", "eqq", "geq", "leq", "ot", "otin", "subseteq", "supseteq", "u", "vdash", "warrow"])("keeps \\n%s in a formula", (name) => {
-    for (const formula of [`$a \\n${name} b$`, `$\\n${name}$`, `$(\\n${name})$`]) expect(read(`One.\\n\\n${formula} is it.`)).toBe(`One.\n\n${formula} is it.`);
+    for (const formula of [`$a \\n${name} b$`, `$\\n${name}$`, `$(\\n${name})$`, `$x\\n${name} 0$`]) expect(read(`One.\\n\\n${formula} is it.`)).toBe(`One.\n\n${formula} is it.`);
     // Not where a word goes on.
     expect(read(`One.\\n\\nTwo\\n${name}xyz`)).toBe(`One.\n\nTwo\n${name}xyz`);
+  });
+
+  it("keeps the ends of a formula's rows", () => {
+    expect(read("One.\\n\\n$$\\na \\\\\\nb\\n$$")).toBe("One.\n\n$$\na \\\\\nb\n$$");
   });
 
   it("keeps the other kind of break where code says it", () => {
@@ -138,10 +144,25 @@ describe("edge cases: line breaks written out", () => {
     expect(read('Run\\n```\\nsend("a\\\\r\\\\nb")\\n```')).toBe('Run\n```\nsend("a\\r\\nb")\n```');
   });
 
-  it("finds a break after some in quotes, among the first of them", () => {
-    const quoted = (n: number) => String.raw`"One.\nTwo" `.repeat(n);
-    expect(read(`${quoted(19)}end.\\n\\nNext`)).toContain("end.\n\nNext");
-    expect(read(`${quoted(20)}end.\\n\\nNext`)).toContain("end.\\n\\nNext");
+  it.each([
+    ["what code prints", 'One.\\n\\n```python\\nprint("Hello\\nWorld")\\n```', 'One.\n\n```python\nprint("Hello\\nWorld")\n```'],
+    ["a break in quotes", String.raw`Use '\n'.join(x).\nThen print.`, "Use '\\n'.join(x).\nThen print."],
+    ["a break in curly quotes", String.raw`Say “a\nb” or «c\nd».\n\nThen go.`, "Say “a\\nb” or «c\\nd».\n\nThen go."],
+    ["the name of a break", String.raw`One.\n\nThe \n character.`, "One.\n\nThe \\n character."],
+    ["what is replaced", String.raw`One.\n\nTry s/a\nb/c/ now.`, "One.\n\nTry s/a\\nb/c/ now."],
+    ["a folder with spaces", String.raw`See C:\Program Files\new\app.\n\nThen go`, "See C:\\Program Files\\new\\app.\n\nThen go"],
+    ["a formula without its marks", String.raw`One.\n\nSo a \ne b here.`, "One.\n\nSo a \\ne b here."],
+    ["a folder, and none of the lines after it", String.raw`Open C:\new.\n\nThen wait\nand go`, "Open C:\\new.\n\nThen wait\nand go"],
+    ["a folder on a server", String.raw`See \\server\new.\n\nThen go`, "See \\\\server\\new.\n\nThen go"],
+  ])("keeps %s in text it mends", (_, markdown, meant) => {
+    expect(read(markdown)).toBe(meant);
+  });
+
+  it("takes a mark after a number, and one that shortens a year, for no quote", () => {
+    expect(read(String.raw`A 5" pipe.\n\nNext`)).toBe('A 5" pipe.\n\nNext');
+    expect(read(String.raw`In the '90s.\n\nNext`)).toBe("In the '90s.\n\nNext");
+    // A quote is over where its line is.
+    expect(read(String.raw`Dana's plan.\n\n"Go."\n\nIt's done.`)).toBe('Dana\'s plan.\n\n"Go."\n\nIt\'s done.');
   });
 
   it("comes to the same when read twice, and leaves what isn't text", () => {
@@ -153,9 +174,9 @@ describe("edge cases: line breaks written out", () => {
 
   it("is quick with the longest text, whatever is in it", () => {
     const at = performance.now();
-    for (const piece of ["\\", "`", "\\n", "# ", "`a", "\\\\n\\t", "a\\n\\n", ". ", "\\r", "# a ", "' ", '"a.\\nB" ', "C:\\n", "$\\n"]) {
+    for (const piece of ["\\", "`", "\\n", "# ", "`a", "\\\\n\\t", "a\\n\\n", ". ", "\\r", "# a ", "' ", '"a.\\nB" ', "C:\\n", "$\\n", "'s/", "s/", "\\n ", ".\\n["]) {
       const long = piece.repeat(Math.floor(200_000 / piece.length));
-      for (const text of [`One.\\n\\n${long}`, `${long}\\n`, `# a${long}\\n\\nB`]) read(text);
+      for (const text of [`${long} x.\\n\\nB`, `One.\\n\\n${long}`, `${long}\\n`, `# a${long}\\n\\nB`]) read(text);
     }
     expect(performance.now() - at).toBeLessThan(2_000);
   });

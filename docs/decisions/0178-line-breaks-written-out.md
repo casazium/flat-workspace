@@ -14,12 +14,12 @@ Asked on staging for a handbook of five pages, `gpt-oss:20b` made all five, and 
 Where chat takes Markdown for a page, line breaks that came written out are made real ones before anything else reads the text, so the card shows what the page will be.
 
 - **Only in text without one real line break.** Text that has some more likely says `\n` because it means to. Text with some of each stays as written.
-- **Only where at least one of them is surely a break:** an empty line after a word, before the mark of a list, heading, table, quote or code block, before bold words, after a first heading, or between two sentences. Not one inside quotes or code, such as `printf "One.\nTwo"`, nor in what `s/a/b/` replaces.
-- **Then all of them are,** but those of code in a line, of a formula such as `\neq` and of a folder such as `C:\new`. A break that a block of code writes itself stays written out.
+- **Only where at least one of them is very likely a break:** an empty line after a word, before the mark of a list, heading, table, quote or code block, before bold words, after a first heading, or between two sentences.
+- **Then the others are too, each looked at where it stands.** One stays written out in code in a line, inside quotes, in what `s/a/b/` replaces, in a formula such as `\neq`, in a folder such as `C:\new`, or with a space on both sides, as in "the \n character". A break that a block of code writes itself stays one.
 - **Where it can't be told, the text stays as it was.** A first heading followed by a small letter is one such, as in `# The file\name`. The card shows it, and nothing is made before Apply.
 - **Tables are mended where they are read,** as before, for chat and MCP alike. A page's text through MCP is the caller's own and stays as written.
 
-What the rule can still get wrong: a line of code outside quotes and code marks, in text with no real line break, that has two breaks after a word.
+What the rule can still get wrong is code or a pattern outside quotes and code marks, in text with no real line break: `Send Hello.\nWorld to it`, or a folder with neither a drive nor a server, such as `docs\new`, in text that is mended for another break.
 
 ## Alternatives considered
 
