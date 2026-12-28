@@ -92,7 +92,7 @@ function messageOf(e: unknown, again: string): string {
 }
 
 /** The heading a text starts with. */
-const HEADING = /^\s*#{1,6} +([^\n]{1,200}?)[ #]*(?:\n|$)/;
+const HEADING = /^\s*#{1,6} +([^\n]{1,200}?)(?: +#+)? *(?:\n|$)/;
 
 /**
  * Text for the end of a page, as a page of its own (decision 0142): small models add to the open page what was asked for
@@ -104,10 +104,12 @@ export function asNewPage(p: ChatProposal): ChatProposal | null {
   if (p.tool !== "edit_page" || p.input["place"] !== "end" || !("removed" in v) || v.private === undefined || v.markdown.trim() === "") return null;
   const heading = HEADING.exec(v.markdown)?.[1] ?? "";
   // One with marks in it (a link, bold) would show them in a title.
-  const title = /[\\`*_[\]<>&]/.test(heading) ? "" : heading;
+  const title = /[\\`*_~[\]<>&]/.test(heading) ? "" : heading;
   // Said once: the heading that became the title goes from the text, unless it is all there is.
-  const rest = (text: string) => (title !== "" && HEADING.exec(text)?.[1] === title ? text.replace(HEADING, "").trim() || text : text);
-  return { id: p.id, tool: "create_page", input: { parentId: null, title, markdown: rest(String(p.input["markdown"])), private: v.private, from: p.input["pageId"] }, preview: { parent: null, private: v.private, title, markdown: rest(v.markdown) } };
+  const text = String(p.input["markdown"]);
+  const said = title !== "" && HEADING.exec(text)?.[1] === title;
+  const rest = (of: string) => (said ? of.replace(HEADING, "").trim() || of : of);
+  return { id: p.id, tool: "create_page", input: { parentId: null, title, markdown: rest(text), private: v.private, from: p.input["pageId"] }, preview: { parent: null, private: v.private, title, markdown: rest(v.markdown) } };
 }
 
 /** A new page or database under a page, at the top instead: small models put one under the open page unasked. As Private as it was. */

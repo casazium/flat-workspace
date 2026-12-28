@@ -2,7 +2,7 @@ import type { Role } from "@workspace/access";
 import type { NamedPage } from "@workspace/ai";
 import { loadPageAccess, READABLE_PAGES_SQL } from "@workspace/db/access";
 import { parseDoc } from "@workspace/editor";
-import { writeMarkdown, type Loss } from "@workspace/export";
+import { readable, writeMarkdown, type Loss } from "@workspace/export";
 import { readAgentMarkdown, type AgentLookup, type ProseMirrorJson, type ReportItem } from "@workspace/import";
 import type { Property, View } from "@workspace/schema";
 import type { NumberStyle } from "@workspace/schema/numbers";
@@ -1068,11 +1068,12 @@ export async function trashRow({ pool }: ToolDeps, caller: Caller, input: { rowI
 // will read once written, with what can't be kept listed, and for a change in place, what it takes out.
 
 /** Blocks as Markdown, naming only the people and pages the person may know. */
-async function asMarkdown(pool: pg.Pool, caller: Caller, blocks: readonly unknown[]): Promise<string> {
+/** Blocks as a card shows them, for the person to read. */
+async function asRead(pool: pg.Pool, caller: Caller, blocks: readonly unknown[]): Promise<string> {
   const doc = { type: "doc", content: blocks.length === 0 ? [{ type: "paragraph" }] : blocks };
   const named = namedIn(doc);
   const names = await namesFor(pool, caller, [...named.users], [...named.pages]);
-  return blocks.length === 0 ? "" : writeMarkdown(parseDoc(doc), { user: (id) => names.users.get(id) ?? null, page: (id) => names.pages.get(id) ?? null }).markdown;
+  return blocks.length === 0 ? "" : readable(parseDoc(doc), { user: (id) => names.users.get(id) ?? null, page: (id) => names.pages.get(id) ?? null });
 }
 
 export type EditPreview = {
@@ -1104,9 +1105,9 @@ export async function previewEdit(deps: ToolDeps, caller: Caller, input: { pageI
   if ("replace" in where) {
     const first = content.findIndex((b) => b.attrs?.["id"] === where.replace.from);
     const last = content.findIndex((b) => b.attrs?.["id"] === where.replace.to);
-    removed = await asMarkdown(deps.pool, caller, content.slice(first, last + 1));
+    removed = await asRead(deps.pool, caller, content.slice(first, last + 1));
   }
-  return { page: { id: page.id, title: page.title }, markdown: await asMarkdown(deps.pool, caller, blocks), removed, private: page.scope === "private", changed: read.changed };
+  return { page: { id: page.id, title: page.title }, markdown: await asRead(deps.pool, caller, blocks), removed, private: page.scope === "private", changed: read.changed };
 }
 
 export type RenamePreview = { page: { id: string; title: string }; title: string };
@@ -1133,7 +1134,7 @@ export async function previewPage({ pool }: ToolDeps, caller: Caller, input: { p
     parent: parent === null ? null : { id: parent.id, title: parent.title },
     private: scope === "private",
     title,
-    markdown: markdown.trim() === "" ? "" : await asMarkdown(pool, caller, read.blocks),
+    markdown: markdown.trim() === "" ? "" : await asRead(pool, caller, read.blocks),
     changed: read.changed,
   };
 }

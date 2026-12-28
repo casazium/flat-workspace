@@ -158,10 +158,22 @@ class Writer {
   readonly names: Names;
   readonly paths: Paths | null;
   readonly lost = new Set<Loss>();
+  /** Whether a person reads it, and nothing reads it back (`readable`). */
+  readonly plain: boolean;
 
-  constructor(names: Names, paths: Paths | null) {
+  constructor(names: Names, paths: Paths | null, plain = false) {
     this.names = names;
     this.paths = paths;
+    this.plain = plain;
+  }
+
+  /** Text, with what Markdown would read in it escaped; as it is for a person. */
+  private said(text: string, atStart: boolean, atEnd: boolean): string {
+    return this.plain ? text.replace(/[\r\n]+/g, " ") : escapeText(text, atStart, atEnd);
+  }
+
+  private address(href: string, place: Place = "flow"): string {
+    return this.plain ? href : destination(href, place);
   }
 
   /** A container's blocks, a blank line between each. Lists of one kind next to each other alternate markers. */
@@ -183,7 +195,7 @@ class Writer {
     switch (node.type.name) {
       case "paragraph":
         // An empty paragraph writes nothing; `children` says when reading back can't bring it back.
-        return { lines: node.childCount === 0 ? [] : [this.inline(node, "flow")], list: null };
+        return { lines: node.childCount === 0 ? [] : this.inline(node, "flow").split("\n"), list: null };
       case "heading": {
         const hashes = "#".repeat(node.attrs["level"] as number);
         const text = this.inline(node, "heading");
@@ -229,30 +241,30 @@ class Writer {
         return { lines: ["---"], list: null };
       case "image": {
         if (node.attrs["width"] !== null) this.lost.add("image-width");
-        const alt = escapeText(node.attrs["alt"] as string, false, false);
+        const alt = this.said(node.attrs["alt"] as string, false, false);
         const id = node.attrs["attachmentId"] as string | null;
         if (id !== null && this.paths !== null) {
           const path = this.paths.file(id);
-          return { lines: [path === null ? escapeText(alt === "" ? "an image" : (node.attrs["alt"] as string), true, true) : `![${alt}](${path})`], list: null };
+          return { lines: [path === null ? this.said(alt === "" ? "an image" : (node.attrs["alt"] as string), true, true) : `![${alt}](${path})`], list: null };
         }
-        const src = id === null ? destination(node.attrs["url"] as string) : `${SCHEMES.file}${idPart(id)}`;
+        const src = id === null ? this.address(node.attrs["url"] as string) : `${SCHEMES.file}${idPart(id)}`;
         return { lines: [`![${alt}](${src})`], list: null };
       }
       case "file": {
-        const name = escapeText(node.attrs["name"] as string, false, false);
+        const name = this.said(node.attrs["name"] as string, false, false);
         const id = node.attrs["attachmentId"] as string;
         if (this.paths !== null) {
           const path = this.paths.file(id);
-          return { lines: [path === null ? escapeText(node.attrs["name"] as string, true, true) : `[${name}](${path})`], list: null };
+          return { lines: [path === null ? this.said(node.attrs["name"] as string, true, true) : `[${name}](${path})`], list: null };
         }
         return { lines: [`[${name}](${SCHEMES.file}${idPart(id)})`], list: null };
       }
       case "pageLink": {
         const id = node.attrs["pageId"] as string;
-        const title = escapeText(this.names.page(id) ?? "a page", false, false);
+        const title = this.said(this.names.page(id) ?? "a page", false, false);
         if (this.paths !== null) {
           const path = this.paths.page(id);
-          return { lines: [path === null ? escapeText(this.names.page(id) ?? "a page", true, true) : `[${title}](${path})`], list: null };
+          return { lines: [path === null ? this.said(this.names.page(id) ?? "a page", true, true) : `[${title}](${path})`], list: null };
         }
         return { lines: [`[${title}](${SCHEMES.page}${idPart(id)})`], list: null };
       }
@@ -262,7 +274,7 @@ class Writer {
         const href = `${SCHEMES.card}${url}`;
         if (given === "" || given === url || given === href) this.lost.add("card-title");
         const title = given === null || given === "" ? url : given;
-        return { lines: [`[${escapeText(title, false, false)}](${destination(href)})`], list: null };
+        return { lines: [`[${this.said(title, false, false)}](${this.address(href)})`], list: null };
       }
       case "table":
         return { lines: this.table(node), list: null };
@@ -350,7 +362,8 @@ class Writer {
         if (cell.childCount > 1) this.lost.add("table-cell-paragraphs");
         const parts: string[] = [];
         cell.forEach((paragraph) => parts.push(this.inline(paragraph, "cell")));
-        cells.push(parts.join("<br><br>"));
+        // One in the text would look like another column.
+        cells.push(this.plain ? parts.join("<br><br>").replace(/\|/g, "\\|") : parts.join("<br><br>"));
       });
       return `| ${cells.join(" | ")} |`;
     };
@@ -370,7 +383,7 @@ class Writer {
         const link = child.marks.find((m) => m.type.name === "link");
         segments.push({ text: child.text!, marks, href: link === undefined ? null : (link.attrs["href"] as string) });
       } else if (child.type.name === "hardBreak") {
-        segments.push({ atom: "<br>" });
+        segments.push({ atom: this.plain && place === "flow" ? "\n" : "<br>" });
       } else {
         segments.push({ atom: this.mention(child) });
       }
@@ -395,7 +408,7 @@ class Writer {
         label += this.text(next, label, false, false, place, true);
         j++;
       }
-      out += `[${label}](${destination(segment.href, place)})`;
+      out += `[${label}](${this.address(segment.href, place)})`;
       i = j - 1;
     }
     return out;
@@ -408,33 +421,34 @@ class Writer {
     const label = kind === "user" ? `@${this.names.user(id) ?? "someone"}` : kind === "page" ? (this.names.page(id) ?? "a page") : id;
     if (kind === "page" && this.paths !== null) {
       const path = this.paths.page(id);
-      return path === null ? escapeText(label, false, false) : `[${escapeText(label, false, false)}](${path})`;
+      return path === null ? this.said(label, false, false) : `[${this.said(label, false, false)}](${path})`;
     }
-    return `[${escapeText(label, false, false)}](${SCHEMES.mention}${kind}/${idPart(id)})`;
+    return `[${this.said(label, false, false)}](${SCHEMES.mention}${kind}/${idPart(id)})`;
   }
 
   /** One run of text with the same marks. Bold, italic and strike are Markdown when that reads back safely, else HTML. */
   private text(segment: Extract<Segment, { text: string }>, before: string, atStart: boolean, atEnd: boolean, place: Place, inLink = false): string {
-    const { text, marks } = segment;
+    const { marks } = segment;
+    const text = this.plain ? segment.text.replace(/[\r\n]+/g, " ") : segment.text;
     // Inline code can't be Markdown's with a line break in it (the break would end the line, and a container's prefix
     // with it), in a table cell with a pipe or backslash (GitHub splits the row before reading code), or in a link's
     // text with a bracket (`[`]:`…` reads as a reference definition): it is HTML then, its text escaped as any text,
     // a break as a character reference.
-    const html = /[\r\n]/.test(text) || (place === "cell" && /[|\\]/.test(text)) || (inLink && /[[\]]/.test(text));
+    const html = !this.plain && (/[\r\n]/.test(text) || (place === "cell" && /[|\\]/.test(text)) || (inLink && /[[\]]/.test(text)));
     const code = marks.has("inlineCode") && !html;
     const wrapped = marks.size > 0;
-    let body = code ? codeSpan(text) : escapeText(text, atStart && !wrapped, atEnd && !wrapped);
+    let body = code ? codeSpan(text) : this.said(text, atStart && !wrapped, atEnd && !wrapped);
     if (marks.has("inlineCode") && html) body = `<code>${body}</code>`;
     const bold = marks.has("bold");
     const italic = marks.has("italic");
     const strike = marks.has("strike");
     // Markdown's own delimiters open and close only beside letters or digits, and never right after another.
     // Not around code: written as HTML, it starts and ends with a tag, which `*` beside it can't open or close on.
-    const markdown = !marks.has("inlineCode") && ALNUM_START.test(text) && ALNUM_END.test(text) && !/[*~]$/.test(before);
+    const markdown = this.plain || (!marks.has("inlineCode") && ALNUM_START.test(text) && ALNUM_END.test(text) && !/[*~]$/.test(before));
     if (markdown && (bold || italic)) {
       const stars = bold && italic ? "***" : bold ? "**" : "*";
       body = `${stars}${body}${stars}`;
-      if (strike) body = `<s>${body}</s>`;
+      if (strike) body = this.plain ? `~~${body}~~` : `<s>${body}</s>`;
     } else if (markdown && strike) {
       body = `~~${body}~~`;
     } else {
@@ -449,7 +463,17 @@ class Writer {
 
 /** The document, or any node holding blocks, as agent-dialect Markdown; with `paths`, as a workspace export writes it. */
 export function writeMarkdown(doc: PMNode, names: Names, paths: Paths | null = null): Written {
-  const writer = new Writer(names, paths);
+  return written(doc, new Writer(names, paths));
+}
+
+/**
+ * The document for a person to read before it is made (decision 0180): the same Markdown, without what is only there for
+ * a program to read it back by. No escapes, and bold is `**` also beside a sign. Never read it back: a star that is text
+ * looks like one that isn't.
+ */
+export const readable = (doc: PMNode, names: Names): string => written(doc, new Writer(names, null, true)).markdown;
+
+function written(doc: PMNode, writer: Writer): Written {
   if (!restores(doc)) writer.lost.add("empty-paragraph");
   const blocks: WrittenBlock[] = [];
   let previous: ListKind | null = null;

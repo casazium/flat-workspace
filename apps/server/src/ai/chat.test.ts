@@ -353,6 +353,36 @@ describe("positive", () => {
   });
 });
 
+/** Cards show text as the page will have it, without Markdown's escapes (decision 0180). */
+describe("a card's text", () => {
+  const SAID = "Welcome aboard! It's 5 * 3, see #1.\n\n**Note:** `a\\nb` & more.";
+
+  it("positive: is what the person will read: a new page, an addition, and what a change takes out", async () => {
+    const pageId = await page(owner, "Go\\! See \\#2");
+    const { blocks } = await read(owner, pageId);
+    script = [
+      use(
+        call("create_page", { title: "Hello", markdown: SAID }),
+        call("append_to_page", { pageId, markdown: SAID }),
+        call("update_page", { pageId, from: blocks[0]!.id, to: blocks[0]!.id, hashes: [blocks[0]!.hash], markdown: "Stop!" }),
+      ),
+      say("Done."),
+    ];
+    const cards = cardsOf(await ask(member, "Write"));
+    expect(cards.map((c) => c.preview)).toMatchObject([{ markdown: SAID }, { markdown: SAID, removed: null }, { markdown: "Stop!", removed: "Go! See #2" }]);
+    // Applied, an agent that reads the page still gets what can be read back.
+    expect((await member.call("POST", "/api/ai/apply", { chatId: chatId(), tool: cards[1]!.tool, input: cards[1]!.input, idempotencyKey: key() })).statusCode).toBe(200);
+    expect((await read(owner, pageId)).markdown).toContain("Welcome aboard\\! It's 5 \\* 3");
+  });
+
+  it("negative: is still what was asked for in the input, which Apply takes", async () => {
+    const escaped = "Wow\\! 5 \\* 3\n\nAnd \\#1 is a second paragraph.";
+    script = [use(call("create_page", { title: "Hello", markdown: escaped })), say("Done.")];
+    const [card] = cardsOf(await ask(member, "Write"));
+    expect([card!.input["markdown"], card!.preview["markdown"]]).toEqual([escaped, "Wow! 5 * 3\n\nAnd #1 is a second paragraph."]);
+  });
+});
+
 describe("positive: reading", () => {
   it("searches, lists pages, and reads a database and its rows, citing the database", async () => {
     const { dbId, status } = await database();
