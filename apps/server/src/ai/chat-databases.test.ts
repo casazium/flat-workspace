@@ -1,4 +1,4 @@
-import { chatPrompt, scriptedProvider, type Provider, type Step, type StreamRequest, type ToolCall, type Turn } from "@workspace/ai";
+import { AiError, chatPrompt, scriptedProvider, type Provider, type Step, type StreamRequest, type ToolCall, type Turn } from "@workspace/ai";
 import { testDatabase } from "@workspace/db/testing";
 import { TERMS_VERSION } from "@workspace/schema/terms";
 import { memberAccess } from "@workspace/sync/access";
@@ -17,7 +17,7 @@ import { memoryTransport } from "../mail.ts";
 import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
-import { answerLimit, NOT_ASKED_PRIVATE, nothingPrivate, ONE_COLUMN, OWN_ANSWER_MS, PROPOSE_FIRST, PROPOSED_ALREADY, PRIVATE_OFF_TABLE, PRIVATE_ONLY, PRIVATE_TABLE_ONLY } from "./chat.ts";
+import { answerLimit, NOT_ASKED_PRIVATE, nothingPrivate, ONE_COLUMN, OWN_ANSWER_MS, PROPOSE_FIRST, PROPOSED_ALREADY, PROPOSED_OTHERWISE, PRIVATE_OFF_TABLE, PRIVATE_ONLY, PRIVATE_TABLE_ONLY } from "./chat.ts";
 
 /**
  * A database asked for in chat (decision 0158), over the real routes with a scripted model: one card, nothing written
@@ -717,9 +717,14 @@ describe("a small model's slips with pages inside a page (decision 0174; each se
     expect(notes()).not.toContain(NOT_ASKED_PRIVATE);
   });
 
-  it("negative: one with a word put right is a second card, not a repeat", async () => {
-    script = [use(newPage("LLMs", { markdown: "Due in March\n\nFor all" })), use(newPage("LLMs", { markdown: "Due in April\n\nFor all" })), say("Two.")];
-    expect(cards(await ask(member, PROMPT, {}, FAMILY)).map((c) => (c.preview as unknown as { markdown: string }).markdown.slice(0, 12))).toEqual(["Due in March", "Due in April"]);
+  it("negative: one with other words is asked about once, and is a second card if it is made again", async () => {
+    const other = () => use(newPage("LLMs", { markdown: "Due in April\n\nFor all" }));
+    script = [use(newPage("LLMs", { markdown: "Due in March\n\nFor all" })), other(), other(), say("Two.")];
+    expect(cards(await ask(member, "Create a page titled LLMs", {}, FAMILY)).map((c) => (c.preview as unknown as { markdown: string }).markdown.slice(0, 12))).toEqual(["Due in March", "Due in April"]);
+    expect(notes().filter((n) => n.startsWith(PROPOSED_OTHERWISE))).toHaveLength(1);
+    // A model that lost count goes on; two asked about in the same calls are both only asked about.
+    script = [use(newPage("LLMs")), use(newPage("LLMs", { markdown: "A\n\nB" }), newPage("LLMs", { markdown: "C\n\nD" })), use(newPage("Cats")), say("Two.")];
+    expect(seen(await ask(member, "Create two pages", {}, FAMILY)).map(([title]) => title)).toEqual(["LLMs", "Cats"]);
   });
 
   it("negative: Private asked for in any words, earlier or now, or in another language, is kept as before", async () => {
@@ -761,7 +766,7 @@ describe("a small model's slips with pages inside a page (decision 0174; each se
     await ask(member, PROMPT, {}, FAMILY);
     expect(notes()).toContain(NOT_ASKED_PRIVATE);
     await pool.query("DELETE FROM app.ai_setting");
-    script = [use(newPage("Notes")), use(newPage("Notes", { private: true })), use(newPage("Notes", { private: true, markdown: "Put\n\nright" })), say("Three.")];
+    script = [use(newPage("Notes")), use(newPage("Notes", { private: true })), use(newPage("Notes", { private: true, markdown: "Put\n\nright" })), use(newPage("Notes", { private: true, markdown: "Put\n\nright" })), say("Three.")];
     expect(seen(await ask(member, PROMPT, {}, FAMILY)).map(([, , mine]) => mine)).toEqual([false, true, true]);
   });
 
@@ -793,7 +798,182 @@ describe("a small model's slips with pages inside a page (decision 0174; each se
   });
 
   it("edge cases: what surely asks for nothing Private", () => {
-    for (const text of [PROMPT, "add a page about caf\u00e9s".replace("\u00e9", "e"), "a page with \u201cquotes\u201d and 3 \ud83c\udfe0"]) expect(nothingPrivate(text), text).toBe(true);
-    for (const text of ["", "LLMs", "the salary page", "only I may read the page", "don't let others see the page", "a page with na\u00efve words", "the page \u9875", "my secrets and more", "keep the page hidden", ...["for me only", "only to me", "don't show it to the team", "keep it from the team", "keep it between us", "invisible to the team", "unshared", "unlisted", "restricted to me", "not for the team", "only Ann and I may read it", "nur fuer mich"].map((end) => `Create a page about LLMs and one inside it, ${end}`)]) expect(nothingPrivate(text), text).toBe(false);
+    for (const text of [PROMPT, "Make a page called Team handbook with four pages in it and more", "a page titled \u201cTeam goals\u201d and one inside it", "add a page about caf\u00e9s".replace("\u00e9", "e"), "a page with \u201cquotes\u201d and 3 \ud83c\udfe0"]) expect(nothingPrivate(text), text).toBe(true);
+    for (const text of ["", "LLMs", "the salary page", "only I may read the page", "don't let others see the page", "a page with na\u00efve words", "the page \u9875", "my secrets and more", "keep the page hidden", "a page called Team-only notes and more", "a page called Team bonuses with the amounts, and lock it", "a page called Team layoffs and make sure Ann can't read it", "a page called Team plans and Ann cannot open it", "a page called Team pay with no access for Ann", "a page called Team pay and just for Ann", "a page about the so-called team readings", "a page called Team goals and hide it from the team", "a page called Plan for the team", ...["for me only", "only to me", "don't show it to the team", "keep it from the team", "keep it between us", "invisible to the team", "unshared", "unlisted", "restricted to me", "not for the team", "only Ann and I may read it", "nur fuer mich"].map((end) => `Create a page about LLMs and one inside it, ${end}`)]) expect(nothingPrivate(text), text).toBe(false);
+  });
+});
+
+describe("pages the person named that were left out (decision 0176; seen of gpt-oss:20b)", () => {
+  const PETS = "Create a page titled Pets. Inside it, add three child pages: Cats, Dogs, and Birds. Write two paragraphs on each page.";
+  const titles = (res: LightMyRequestResponse) => cards(res).map((c) => c.preview.title);
+  const silent = () => [{ stop: "end" as const, usage: USAGE }];
+  const nudges = () => asked.at(-1)!.turns.filter((t) => t.role === "user" && (t as { text: string }).text.includes("the person named these pages")).map((t) => (t as { text: string }).text);
+  /** What the tab was sent after its last card, without the steps. */
+  const after = (res: LightMyRequestResponse) => { const all = lines(res); return all.slice(all.findLastIndex((e) => e.type === "proposal") + 1).filter((e) => e.type !== "step"); };
+  /** Nothing more is asked of the model: the last of its answers is still there. */
+  const notTold = async (text: string, over: Record<string, unknown> = {}, headers: Record<string, string> = FAMILY) => {
+    const res = await ask(member, text, over, headers);
+    expect(script).toHaveLength(1);
+    script = [];
+    return res;
+  };
+  beforeEach(ownAi);
+
+  it("positive: the model is told once which, and goes on; what it said first stays", async () => {
+    script = [use(newPage("Pets")), use(newPage("Cats", { parentId: "pr_1" })), say("I made two."), use(newPage("Dogs", { parentId: "pr_1" }), newPage("Birds", { parentId: "pr_1" })), say("And the others.")];
+    const res = await ask(member, PETS, {}, FAMILY);
+    expect(titles(res)).toEqual(["Pets", "Cats", "Dogs", "Birds"]);
+    expect(lines(res).filter((e) => e.type === "text" || e.type === "restart").map((e) => e["text"])).toEqual(["I made two.", "And the others."]);
+    // The tab keeps the first: a step between them starts a round of its own.
+    expect(lines(res).slice(lines(res).findIndex((e) => e["text"] === "I made two.") + 1)[0]).toEqual({ type: "step", tool: "create_page" });
+    expect(nudges()).toEqual([expect.stringContaining('no card for them yet: "Dogs", "Birds".')]);
+  });
+
+  it("positive: also where it ended without a word, or had only made the page they go in", async () => {
+    script = [use(newPage("Cats"), newPage("Dogs")), silent, use(newPage("Birds")), say("Three.")];
+    expect(titles(await ask(member, PETS, {}, FAMILY))).toEqual(["Cats", "Dogs", "Birds"]);
+    // Only a tool's input is no words either: it goes.
+    script = [use(newPage("Cats"), newPage("Dogs")), say('{"query":"Birds"}'), use(newPage("Birds")), say("Three.")];
+    expect(lines(await ask(member, PETS, {}, FAMILY)).filter((e) => e.type === "text" || e.type === "restart").map((e) => e["text"] ?? e.type)).toEqual(['{"query":"Birds"}', "restart", "Three."]);
+    script = [use(newPage("Pets")), say("Done."), use(...["Cats", "Dogs", "Birds"].map((t) => newPage(t))), say("Four.")];
+    expect(titles(await ask(member, PETS, {}, FAMILY))).toEqual(["Pets", "Cats", "Dogs", "Birds"]);
+  });
+
+  it("positive: a title's unbroken spaces are plain ones, and so are those of the page it goes in", async () => {
+    script = [use(newPage("Popular\u00a0models\u202f2")), use(newPage("Small", { parentId: "Popular\u00a0models 2" })), say("Two.")];
+    expect(cards(await ask(member, "Add a page", {}, FAMILY)).map((c) => [c.preview.title, c.preview.parent?.title])).toEqual([["Popular models 2", undefined], ["Small", "Popular models 2"]]);
+  });
+
+  it("negative: isn't told where all are there, none is named, none was proposed, or the tab can't put a page inside another", async () => {
+    script = [use(...["Pets", "Cats", "Dogs", "Birds"].map((t) => newPage(t))), say("Four."), say("Never asked.")];
+    await notTold(PETS);
+    script = [use(newPage("Cats")), say("One."), say("Never asked.")];
+    await notTold("Create three pages about pets");
+    script = [say("Those are there already."), say("Never asked.")];
+    await notTold("Can you create pages: Cats, Dogs?");
+    script = [use(newPage("Cats")), say("One."), say("Never asked.")];
+    await notTold(PETS, {}, SHOWS);
+    // Two others, and none of those it seemed to name: the names were misread.
+    script = [use(newPage("Lions"), newPage("Tigers")), say("Two."), say("Never asked.")];
+    await notTold(PETS);
+  });
+
+  it("negative: nor where anything may be Private: allowed, asked for, or known from earlier in the chat", async () => {
+    script = [use(newPage("Pets")), say("One."), say("Never asked.")];
+    await notTold("Create private pages: Cats, Dogs");
+    script = [use(newPage("Pets")), say("One."), say("Never asked.")];
+    await notTold("", { messages: [{ role: "user", text: "Hello" }, { role: "assistant", text: "Hello" }, { role: "user", text: PETS }] });
+    // Asked about its first Private, it means it.
+    const own = () => use(newPage("Cats", { private: true }));
+    script = [use(newPage("Pets")), own(), own(), say("One."), say("Never asked.")];
+    expect(titles(await notTold(PETS))).toEqual(["Pets"]);
+    await pool.query("DELETE FROM app.ai_setting WHERE workspace_id = $1", [WS]);
+    script = [use(newPage("Pets")), say("One."), say("Never asked.")];
+    await notTold(PETS);
+  });
+
+  it("positive: also where it wrote the pages out in words and proposed none; its words stay if that fails", async () => {
+    const written = 'I propose: create_page({"title":"Pets"}), then Cats,\u00a0 Dogs and Birds.';
+    script = [say(written), use(...["Pets", "Cats", "Dogs", "Birds"].map((t) => newPage(t))), say("Four.")];
+    const res = await ask(member, PETS, {}, FAMILY);
+    expect(titles(res)).toEqual(["Pets", "Cats", "Dogs", "Birds"]);
+    expect(nudges()).toEqual([expect.stringContaining('"Cats", "Dogs", "Birds"')]);
+    script = [say(written), () => [{ error: new AiError("busy", "busy", 7) }]];
+    expect(lines(await ask(member, PETS, {}, FAMILY)).filter((e) => e.type !== "step").map((e) => e["text"] ?? e.type)).toEqual([written, "error"]);
+    // Nor where its words speak of Private.
+    for (const words of ['create_page({"title":"Cats","private":true}), then Dogs and Birds', "create_page for Cats, Dogs and Birds as Private pages isn't possible here."]) {
+      script = [say(words), say("Never asked.")];
+      await notTold(PETS);
+    }
+    script = [say('create_page({"title":"Cats","private": false}), then Dogs and Birds'), use(...["Cats", "Dogs", "Birds"].map((t) => newPage(t))), say("Three.")];
+    expect(titles(await ask(member, PETS, {}, FAMILY))).toHaveLength(3);
+    // Words about other things, or most of the names left out, aren't the pages written out.
+    for (const words of ["Use create_page next week.", "Use create_page for Cats first.", "I didn't propose Cats, Dogs and Birds.", "Cats, Dogs and Birds are there already."]) {
+      script = [say(words), say("Never asked.")];
+      await notTold(PETS);
+    }
+  });
+
+  it("positive: also for a page that has the team in its name", async () => {
+    script = [use(newPage("Team handbook")), say("One."), use(newPage("Holidays"), newPage("Expenses")), say("Three.")];
+    expect(titles(await ask(member, "Make a page called Team handbook with two pages inside it: Holidays and Expenses.", {}, FAMILY))).toEqual(["Team handbook", "Holidays", "Expenses"]);
+  });
+
+  it("positive: also after a call that couldn't be read and says nothing of Private", async () => {
+    for (const raw of [undefined, "", "unexpected end of input", '{"title":"Dogs","markdown":"a "b""}', '"title":"Dogs","private":false']) {
+      script = [use(newPage("Pets")), () => [{ stop: "garbled", usage: USAGE, ...(raw === undefined ? {} : { raw }) }], use(newPage("Cats")), say("Two."), use(newPage("Dogs"), newPage("Birds")), say("Four.")];
+      expect(titles(await ask(member, PETS, {}, FAMILY)), String(raw)).toEqual(["Pets", "Cats", "Dogs", "Birds"]);
+    }
+  });
+
+  it("negative: but not after one that says Private, or where the person or the AI may mean it", async () => {
+    const broken = (raw: string) => () => [{ stop: "garbled" as const, usage: USAGE, raw }];
+    const mine = await page(member, "x", { private: true });
+    // With its brace or without, whole or cut off before it said: made again without Private, it isn't offered.
+    for (const raw of ['{"title":"Cats","private":true,"x', '"title":"Cats","private":true,"markdown":"x"', `"title":"Cats","parentId":"${mine}"`, '{"title":"Cats","private":']) {
+      script = [use(newPage("Pets")), broken(raw), use(newPage("Cats")), say("One."), say("Never asked.")];
+      expect(titles(await notTold(PETS)), raw).toEqual(["Pets"]);
+    }
+    script = [broken('"title":"People","csv":"Name,City","private":true}'), use(table()), say("None."), say("Never asked.")];
+    expect(cards(await notTold(PETS))).toEqual([]);
+    // Asked for in Private, or by an AI that may see Private pages: made again without saying so, it isn't offered.
+    script = [broken(""), use(newPage("Cats")), say("None."), say("Never asked.")];
+    expect(titles(await notTold("Create the private pages: Cats, Dogs"))).toEqual([]);
+    await pool.query("DELETE FROM app.ai_setting WHERE workspace_id = $1", [WS]);
+    script = [broken(""), use(newPage("Cats")), say("None."), say("Never asked.")];
+    expect(titles(await notTold(PETS))).toEqual([]);
+  });
+
+  it("negative: a new wording of a page there is a card for is asked about twice, and is then a card", async () => {
+    const worded = (n: number) => use(newPage("Pets", { markdown: `Wording ${n}\n\nof it` }));
+    const made = async () => cards(await ask(member, "Create a page about pets", {}, FAMILY)).map((c) => /Wording \d/.exec((c.preview as unknown as { markdown: string }).markdown)?.[0]);
+    script = [use(newPage("Pets")), worded(1), worded(2), say("One.")];
+    expect(await made()).toEqual([undefined]);
+    script = [use(newPage("Pets")), worded(1), worded(2), worded(3), worded(4), worded(4), say("Three.")];
+    expect(await made()).toEqual([undefined, "Wording 3", "Wording 4"]);
+    expect(resultsSent().filter((r) => r.content.startsWith(PROPOSED_OTHERWISE))).toHaveLength(3);
+  });
+
+  it("negative: a change it proposed already isn't a second card when it goes on", async () => {
+    const pageId = await page(member);
+    const more = () => use(call("append_to_page", { pageId, markdown: "More" }));
+    script = [use(newPage("Pets")), more(), say("Done."), more(), say("Done.")];
+    const res = await ask(member, PETS, {}, FAMILY);
+    expect(cards(res)).toHaveLength(2);
+    expect(resultsSent().at(-1)!.content).toContain("already");
+  });
+
+  it("edge cases: it is told once only, what stands stays if it can't go on, and a cut-off answer is left", async () => {
+    script = [use(newPage("Pets")), say("Done."), say("Still done."), say("Never asked.")];
+    expect(after(await notTold(PETS)).map((e) => e["text"] ?? e.type)).toEqual(["Done.", "Still done.", "done"]);
+    script = [use(newPage("Pets")), say("Done."), () => [{ error: new AiError("busy", "busy", 7) }]];
+    expect(after(await ask(member, PETS, {}, FAMILY)).map((e) => e["text"] ?? e.type)).toEqual(["Done.", "done"]);
+    // Nor when it had begun to go on.
+    script = [use(newPage("Pets")), say("Done."), use(newPage("Cats")), () => [{ text: "Let me" }, { error: new AiError("busy", "busy", 7) }]];
+    const begun = await ask(member, PETS, {}, FAMILY);
+    expect(titles(begun)).toEqual(["Pets", "Cats"]);
+    expect(lines(begun).at(-1)).toEqual({ type: "done", stop: "end" });
+    script = [use(newPage("Pets")), silent, silent, silent];
+    expect(lines(await ask(member, PETS, {}, FAMILY)).at(-1)).toEqual({ type: "done", stop: "end" });
+    script = [use(newPage("Pets")), () => [{ text: "I" }, { stop: "limit", usage: USAGE }], say("Never asked.")];
+    expect(lines(await notTold(PETS)).at(-1)).toEqual({ type: "done", stop: "limit" });
+  });
+
+  it("edge cases: with too few calls left for the pages, it isn't told", async () => {
+    const reads = (n: number) => use(...Array.from({ length: n }, () => call("list_pages", {})));
+    // 20 calls in all: three pages fit after 16, not after 17.
+    script = [use(newPage("Pets")), reads(16), say("Done."), say("Never asked.")];
+    await notTold(PETS);
+    script = [use(newPage("Pets")), reads(15), say("Done."), use(...["Cats", "Dogs", "Birds"].map((t) => newPage(t))), say("Four.")];
+    expect(titles(await ask(member, PETS, {}, FAMILY))).toHaveLength(4);
+  });
+
+  it("edge cases: one title in two places or for Private isn't a page made twice", async () => {
+    const other = { markdown: "Quite\n\nother" };
+    script = [use(newPage("Cats"), newPage("Dogs")), use(newPage("Notes", { parentId: "pr_1" })), use(newPage("Notes", { parentId: "pr_2", ...other })), say("Four.")];
+    expect(titles(await ask(member, "Add pages", {}, FAMILY))).toEqual(["Cats", "Dogs", "Notes", "Notes"]);
+    // Asked about one, the next of another title is asked about too.
+    script = [use(newPage("Cats"), newPage("Dogs")), use(newPage("Cats", other)), use(newPage("Dogs", other)), say("Two.")];
+    expect(titles(await ask(member, "Add pages", {}, FAMILY))).toEqual(["Cats", "Dogs"]);
   });
 });

@@ -5,6 +5,11 @@ import { given } from "./given.ts";
 const P = "p_4f0c2a91d7";
 
 describe("positive", () => {
+  it("a title's narrow and unbroken spaces are plain ones, and other text keeps its own", () => {
+    expect(given("rename_page", { pageId: P, title: "Popular\u00a0models\u202f2" })).toEqual({ pageId: P, title: "Popular models 2" });
+    expect(given("create_page", { title: "\u732b\u3000\u72ac", markdown: "5\u00a0km" })).toEqual({ title: "\u732b\u3000\u72ac", markdown: "5\u00a0km" });
+  });
+
   it("leaves alone a call that fills in only what it means", () => {
     const calls: Array<[string, Record<string, unknown>]> = [
       ["append_to_page", { pageId: P, markdown: "Text", after: "b_1", hash: "0123456789abcdef" }],

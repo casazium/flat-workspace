@@ -34,6 +34,9 @@ export function given(tool: string, input: Readonly<Record<string, unknown>>): R
     if (said === "true" || said === "yes") meant["private"] = true;
     else if (said === "false" || said === "no") meant["private"] = false;
   }
+  // Models write narrow and unbroken spaces, which look the same and which a search for the title wouldn't find.
+  // A page named by its title goes by the same.
+  for (const field of ["title", "parentId"]) if (typeof meant[field] === "string") meant[field] = meant[field].replace(/[\u00a0\u2000-\u200a\u202f\u205f]/g, " ");
   if (tool === "create_page" && typeof meant["title"] === "string" && typeof meant["markdown"] === "string") meant["markdown"] = withoutTitle(meant["title"], meant["markdown"]);
   if (tool === "update_row") {
     // A blank title beside new values is one left out; on its own it clears the row's title, as asked.

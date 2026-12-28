@@ -1,5 +1,5 @@
 import { may, type Role } from "@workspace/access";
-import { AiError, BLANK_TURN, bytesOf, chatPrompt, chatTurn, CLAIMED_TURN, claimsChange, costOf, EARLIER_STATES, EARLIER_TOOLS, earlierCall, managedCharge, MAX_EARLIER, MAX_MESSAGE, PromptError, saysNothing, worstCase, type AssistantTurn, type ModelUsage, type EarlierProposal, type NamedPage, type ToolCall, type ToolResult, type ToolSpec, type Turn, GARBLED_CALL_TURN, WRITTEN_CALL_TURN } from "@workspace/ai";
+import { AiError, BLANK_TURN, bytesOf, chatPrompt, chatTurn, CLAIMED_TURN, claimsChange, costOf, EARLIER_STATES, EARLIER_TOOLS, earlierCall, managedCharge, MAX_EARLIER, MAX_MESSAGE, missingTurn, pagesAsked, PromptError, saysNothing, withoutPage, worstCase, type AssistantTurn, type ModelUsage, type EarlierProposal, type NamedPage, type ToolCall, type ToolResult, type ToolSpec, type Turn, GARBLED_CALL_TURN, WRITTEN_CALL_TURN } from "@workspace/ai";
 import { styleNamed, type NumberStyle } from "@workspace/schema/numbers";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -164,7 +164,7 @@ type Renames = { round: number; readonly of: Map<string, Renamed> };
 type Held = { /** The first round it was refused in: later ones wait for it. */ readonly round: number; readonly title: string | null; readonly heading: string | null; /** From a call too broken to tell what it was: a Private page may be what comes back, too. */ readonly unknown: boolean };
 type KeepPrivate = { refused: number | null; onlyAsked: boolean; /** Tables meant for Private that were refused or sent back, until each is offered there. */ tables: Held[]; /** This round's calls that ask for Private, or for a place under the person's own Private pages. */ meant: ReadonlySet<ToolCall>; readonly titles: Set<string | null>; readonly texts: Set<string | null> };
 /** The round in which an answer's new pages without text, or with a line of it, were asked about; and the person's message. */
-type Asked = { noText: number | null; /** The same for tables of one column. */ oneColumn: number | null; readonly said: string; /** Pages the model called Private for no reason that others will see: the calls it was left out of, and whether the next one is such a page. */ readonly strays: { calls: Set<ToolCall>; next: boolean } };
+type Asked = { noText: number | null; /** The same for tables of one column. */ oneColumn: number | null; readonly said: string; /** Pages the model called Private for no reason that others will see: the calls it was left out of, and whether the next one is such a page. */ readonly strays: { calls: Set<ToolCall>; next: boolean }; /** The pages it proposed again with other text, each by title and place: the wordings it was asked about, and in which round. */ readonly twice: Map<string, Array<{ text: string; round: number }>> };
 /** The new pages this answer has proposed, by their cards' ids: another may be put inside one (decision 0173). */
 type Family = Map<string, { title: string; /** Its id for the model: "pr_1" for the first. */ short: string; private: boolean; /** What it goes inside: a proposed page's card, a page, or nothing. */ place: string | null; text: string; round: number }>;
 /** A page's letters and digits: written again, a model changes a mark or a space. */
@@ -187,12 +187,22 @@ const pagesOf = (family: Family): string => [...family.values()].map((p) => `${J
 export function proposedSoFar(family: Family): string {
   return `${PROPOSED_ALREADY} ${pagesOf(family)}. If the person asked for others, call create_page for the next one that is missing.`;
 }
+/** What it reads when it proposes a page again with other text: a model that lost count does, and one that puts its text right. */
+export const PROPOSED_OTHERWISE = "Nothing was proposed yet: this answer already has a card for a page with this title in this place, with other text. If you only lost count, don't make it again: go on with what is still missing, or answer. If the first one's text was wrong, or the person asked for two, make the same call again.";
+/** Pages written out for the person to read, by a model that should have proposed them. */
+const WROTE_OUT = /\bcreate_page\b|\bparentId\b/i;
+/** The model's own words speak of Private, other than to say no to it as a call does. */
+const SPEAKS_OF_PRIVATE = /private(?!["'\s]*[:=]\s*["']?false\b)/i;
+/** After this many wordings of one page that it was asked about, the next is a card. */
+const MOST_WORDINGS = 2;
 /** What it reads the first time it calls one more page Private beside those others will see, though nobody asked for that. */
 export const NOT_ASKED_PRIVATE = "Nothing was proposed yet: the person didn't ask for a Private page, and the other pages of this answer aren't. Make the call again without private, and with the parentId of the page it goes inside, if any.";
 /** Words that may ask for something to be kept from others. The card says so too, for the words this misses. */
-const KEPT_FROM_OTHERS = /priva|person(?:al|n)|secre|confid|sensitiv|diary|journal|salar|medic|health|password|invisib|restrict|unshar|unlist|\b(?:me|myself|mine|my|i|i'm|us|our|ours|we|team|teammates?|colleagues?|coworkers?|everyone|everybody|anyone|anybody|someone|others?|people|boss|manager|staff|only|alone|between|except|keep|hide|hidden|hiding|visible|visibility|see|seen|shar(?:e|ed|ing)|public|nobody|no[ -]one|not|don['’]?t|never|without|nur|mich|mir)\b/i;
+const KEPT_FROM_OTHERS = /priva|person(?:al|n)|secre|confid|sensitiv|diary|journal|salar|medic|health|password|invisib|restrict|unshar|unlist|\b(?:me|myself|mine|my|i|i'm|us|our|ours|we|team|teammates?|colleagues?|coworkers?|everyone|everybody|anyone|anybody|someone|others?|people|boss|manager|staff|only|alone|between|except|keep|hide|hidden|hiding|visible|visibility|see|seen|shar(?:e|ed|ing)|public|nobody|no[ -]one|not|(?:do|ca|wo|should|must)n['’]?t|cannot|just for|lock(?:ed)?|access|never|without|nur|mich|mir)\b/i;
+/** "A page called Team handbook": there it is part of a name, and says nothing of who may see it. */
+const TEAM_IN_A_NAME = /\b(pages? (?:called|named|titled)) ["“']?team(?= [a-z])/gi;
 /** Whether what the person wrote surely asks for nothing Private: only told of English, and not where a word leaves a doubt. */
-export const nothingPrivate = (asks: string): boolean => /\b(?:the|and|with|about)\b/i.test(asks) && !/[^\p{Script=Latin}\P{L}]|[à-öø-ÿ]/iu.test(asks) && !KEPT_FROM_OTHERS.test(asks);
+export const nothingPrivate = (asks: string): boolean => /\b(?:the|and|with|about)\b/i.test(asks) && !/[^\p{Script=Latin}\P{L}]|[à-öø-ÿ]/iu.test(asks) && !KEPT_FROM_OTHERS.test(asks.replace(TEAM_IN_A_NAME, "$1"));
 /** What it reads when a page names one above it that isn't there: that one may only be asked for in the same calls. */
 export const PROPOSE_FIRST = "To go inside a new page, propose that page first, then call create_page for this one with the id that page's card gives as its parentId.";
 /**
@@ -213,11 +223,12 @@ const textKey = (value: unknown): string | null => (typeof value === "string" &&
 const oneLine = (key: string, said: string): boolean => key.length < SHORT_LINE && !key.includes("\n") && !said.includes(key);
 /**
  * Whether calls too broken to read may have asked for a Private page: `private` with anything but a no, or a parent
- * that is one of the person's own Private pages. With nothing of the call to go by, it may have.
+ * that is one of the person's own Private pages. With nothing of the call to go by, it may have, unless nothing in this
+ * answer can be Private (decision 0176).
  */
-async function mayBePrivate(pool: pg.Pool, caller: Caller, raw: string): Promise<boolean> {
+async function mayBePrivate(pool: pg.Pool, caller: Caller, raw: string, nothing: boolean): Promise<boolean> {
   const plain = raw.replace(/\\+"/g, '"');
-  if (!plain.includes("{")) return true;
+  if (!nothing && !plain.includes("{")) return true;
   const answers = [...plain.matchAll(/\bprivate["']?\s*[:=]\s*/gi)].map((m) => plain.slice(m.index + m[0].length, m.index + m[0].length + 10));
   if (answers.some((a) => !/^(?:""|''|["']?(?:false|no|none|null|0)\b)/i.test(a))) return true;
   const parents = [...plain.matchAll(/["']?parentId["']?\s*[:=]\s*["']?([\w-]{1,64})/gi)].map((m) => m[1]!);
@@ -508,19 +519,38 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     /** Whether it was told, in this answer, that it said nothing; and whether nothing has come of that yet. */
     let blank = false;
     let quiet = false;
+    /** Whether it was told, in this answer, which pages it left out. */
+    let toldMissing = false;
     /** Whether the tab was told that a Private page isn't allowed. */
     let refusedPrivate = false;
+    /** This AI hasn't seen a Private page and may not, and nothing the person wrote may ask for one (decision 0174). */
+    const nothingCanBePrivate = () => !mayKnowPrivate && !caller.privateAllowed && nothingPrivate(asks);
     /**
      * Whether this round says nothing. A writer's input counts only where it can't hold what was meant for Private: it
      * doesn't say so, this AI can't know any, and nothing the person wrote may ask for it (decision 0174).
      */
     const wordless = () => {
-      const open = !mayKnowPrivate && !caller.privateAllowed && nothingPrivate(asks) && !/"private"\s*:\s*(?!false\b)/i.test(words);
+      const open = nothingCanBePrivate() && !/"private"\s*:\s*(?!false\b)/i.test(words);
       return saysNothing(words, open ? offered : offered.filter((t) => READS.has(t.name)), asks);
+    };
+    /**
+     * The pages the person named that have no card. Only where this answer proposed the page they go in, or some of
+     * them, or wrote them out in words, so that it is a list of new pages; and where nothing may be Private, as a model told to go on may write that
+     * where others see it.
+     */
+    const leftOut = (): string[] => {
+      if (family === null || !nothingCanBePrivate() || holds(keep) || refusedPrivate || SPEAKS_OF_PRIVATE.test(words)) return [];
+      const names = pagesAsked(said);
+      if (family.size === 0) {
+        const written = words.replace(/\s+/g, " ").toLowerCase();
+        return WROTE_OUT.test(words) && names.filter((n) => written.includes(n.toLowerCase())).length * 2 >= names.length ? names : [];
+      }
+      const without = withoutPage(names, [...family.values()].map((p) => p.title));
+      return without.length < names.length || family.size === 1 ? without : [];
     };
     const line = (given: ChatEvent) => {
       // Asked to go on, it couldn't: what it proposed before stands as a whole answer.
-      const event: ChatEvent = quiet && proposed && given.type === "error" && !TOLD.has(given.code) ? { type: "done", stop: "end" } : given;
+      const event: ChatEvent = (quiet || toldMissing) && proposed && given.type === "error" && !TOLD.has(given.code) ? { type: "done", stop: "end" } : given;
       if (event.type === "step" || event.type === "text") quiet = false;
       if (event.type === "private") refusedPrivate = true;
       if (event.type === "proposal") proposed = true;
@@ -535,7 +565,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     const renames: Renames = { round: 0, of: new Map() };
     const family: Family | null = families ? new Map() : null;
     const keep: KeepPrivate = { refused: null, onlyAsked: false, tables: [], meant: new Set(), titles: new Set(), texts: new Set() };
-    const asked: Asked = { noText: null, oneColumn: null, said: said.toLowerCase(), strays: { calls: new Set(), next: false } };
+    const asked: Asked = { noText: null, oneColumn: null, said: said.toLowerCase(), strays: { calls: new Set(), next: false }, twice: new Map() };
     /** The calls that came to a card, as they were made. */
     const carded = new Set<string>();
     let calls = 0;
@@ -629,7 +659,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           // others see it. A table may come back as text on an open page, or as rows, which nothing else would tell.
           for (const one of garbledCalls(raw_)) {
             const kind = databases ? garbledKind(one) : "page";
-            if (kind === null || !(await mayBePrivate(pool, caller, one))) continue;
+            if (kind === null || !(await mayBePrivate(pool, caller, one, nothingCanBePrivate()))) continue;
             if (kind !== "page") keep.tables.push({ round: renames.round, title: null, heading: null, unknown: kind === "unknown" });
             if (kind !== "table") {
               if (keep.refused === null) keep.onlyAsked = true;
@@ -648,6 +678,18 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           continue;
         }
         if (stop !== "tools" || called === null) {
+          // It ended with pages left out that the person named: told once which, it goes on (decision 0176). Its words
+          // stay, and so does all it proposed if it can't.
+          const missing = stop === "end" && !toldMissing ? leftOut() : [];
+          if (missing.length > 0 && calls + missing.length < MAX_CALLS) {
+            const spoke = !wordless();
+            if (!spoke && words !== "") line({ type: "restart" });
+            // A step ends the tab's round, so nothing taken back later takes what it said first.
+            line({ type: "step", tool: "create_page" });
+            toldMissing = quiet = true;
+            turns = [...turns, { role: "assistant", text: spoke ? words.trim() : "(No answer.)" }, missingTurn(missing)];
+            continue;
+          }
           // It says it changed something and proposed nothing: told once, it proposes it or says so no more (decision 0170).
           // Not where Private was refused: the tab says why nothing was proposed, and the page isn't to come back elsewhere.
           if (stop === "end" && claim === null && !proposed && !stands && keep.refused === null && keep.tables.length === 0 && calls < MAX_CALLS && claimsChange(words)) {
@@ -731,7 +773,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
             continue;
           }
           const same = `${call.name} ${JSON.stringify(call.input)}`;
-          if (blank && carded.has(same)) {
+          if ((blank || toldMissing) && carded.has(same)) {
             results.push({ callId: call.id, content: CARD_ALREADY, error: true });
             continue;
           }
@@ -890,7 +932,17 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     }
     // A model that lost its way proposes again what it did in an earlier round.
     const [name, place] = [textKey(input["title"]), placeOf(proposal)];
-    if (made !== null && name !== null && [...(family ?? new Map()).values()].some((p) => p.round < round && p.place === place && p.private === made.private && textKey(p.title) === name && p.text === wordsOf(input["markdown"]))) throw new ToolError("invalid", proposedSoFar(family!));
+    const before = made === null || name === null ? [] : [...(family ?? new Map()).values()].filter((p) => p.round < round && p.place === place && p.private === made.private && textKey(p.title) === name);
+    if (before.some((p) => p.text === wordsOf(input["markdown"]))) throw new ToolError("invalid", proposedSoFar(family!));
+    // Not for ever: a page it keeps putting right is a second card in the end.
+    const [again, wording] = [JSON.stringify([name, place, made?.private]), wordsOf(input["markdown"])];
+    const wordings = asked.twice.get(again) ?? [];
+    const earlier = wordings.filter((w) => w.round < round);
+    if (before.length > 0 && earlier.length < MOST_WORDINGS && !earlier.some((w) => w.text === wording)) {
+      asked.twice.set(again, [...wordings, { text: wording, round }]);
+      throw new ToolError("invalid", PROPOSED_OTHERWISE);
+    }
+    asked.twice.delete(again);
     if (made?.private === true) {
       keep.refused = null;
       // As shown: Apply refuses it if the page it goes under is no longer Private by then.
