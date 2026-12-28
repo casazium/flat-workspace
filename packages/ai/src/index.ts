@@ -2,6 +2,7 @@ export * from "./types.ts";
 export * from "./errors.ts";
 export * from "./prices.ts";
 export * from "./prompts.ts";
+export * from "./rows.ts";
 export * from "./earlier.ts";
 export * from "./claims.ts";
 export * from "./blank.ts";
