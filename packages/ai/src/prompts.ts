@@ -146,6 +146,12 @@ export const CLAIMED_TURN: UserTurn = {
   text: "(From the app, not the person: your answer says something was added, changed or proposed, but you called no tool for it, so nothing was, and the person sees nothing to apply. If they asked for a change, propose it now by calling the tool. If they only asked a question, answer it again in full without saying you changed or proposed anything: \"add the incomes\" asks for a sum, not a row. If those words tell of something else, as a text they asked for may, give the same answer again. Write nothing about this note.)",
 };
 
+/** What the model is told, once in an answer, when it ended without saying anything (decision 0175). The person never sees it. */
+export const BLANK_TURN: UserTurn = {
+  role: "user",
+  text: "(From the app, not the person: your answer came back empty, so the person sees none. Finish it now. If something they asked for is still missing, go on with it by calling the tools; don't propose again what you already proposed. Otherwise answer in plain words from what you found, and if you didn't find it, say so. Write nothing about this note.)",
+};
+
 /** At most this many characters from the person in one message. */
 export const MAX_MESSAGE = 20_000;
 

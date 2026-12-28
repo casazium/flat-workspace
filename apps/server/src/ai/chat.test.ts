@@ -1,4 +1,4 @@
-import { AiError, CLAIMED_TURN, CHAT_SYSTEM_PROMPT, MAX_EARLIER, scriptedProvider, type Provider, type Step, type StreamRequest, type ToolCall, type Turn, GARBLED_CALL_TURN, WRITTEN_CALL_TURN, THIS_PAGE } from "@workspace/ai";
+import { AiError, BLANK_TURN, CLAIMED_TURN, CHAT_SYSTEM_PROMPT, MAX_EARLIER, scriptedProvider, type Provider, type Step, type StreamRequest, type ToolCall, type Turn, GARBLED_CALL_TURN, WRITTEN_CALL_TURN, THIS_PAGE } from "@workspace/ai";
 import { TERMS_VERSION } from "@workspace/schema/terms";
 import { testDatabase } from "@workspace/db/testing";
 import { memberAccess } from "@workspace/sync/access";
@@ -16,7 +16,7 @@ import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { memoryTransport } from "../mail.ts";
 import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
-import { fit, historyOf, MAX_CALLS, MAX_RESULT, NUMBERS_HEADER, STANDS_HEADER, PRIVATE_OFF, PRIVATE_ONLY, RENAME_AGAIN, RENAME_PROPOSED, RENAME_SETTLED, resultText, STOPPED_AFTER, WRITTEN_AFTER, WRITTEN_AGAIN, NO_TEXT_YET, GARBLED_AFTER, GARBLED_AGAIN, ONE_LINE, SHORT_LINE } from "./chat.ts";
+import { BLANK_AGAIN, fit, historyOf, MAX_CALLS, MAX_RESULT, NUMBERS_HEADER, STANDS_HEADER, PRIVATE_OFF, PRIVATE_ONLY, RENAME_AGAIN, RENAME_PROPOSED, RENAME_SETTLED, resultText, STOPPED_AFTER, WRITTEN_AFTER, WRITTEN_AGAIN, NO_TEXT_YET, GARBLED_AFTER, GARBLED_AGAIN, ONE_LINE, SHORT_LINE } from "./chat.ts";
 
 /**
  * Chat (M6 PR 2c, decision 0082) against Postgres and a real page service, with a scripted model: the model reads the
@@ -1601,5 +1601,67 @@ describe("an answer that a limit ends", () => {
     const events = await quickly("Rename it");
     expect(of(events, "proposal")).toEqual([]);
     expect(last(events)).toMatchObject({ message: "the answer took longer than three minutes: ask again, perhaps for less at once" });
+  });
+});
+
+describe("an answer that says nothing (decision 0175; seen of gpt-oss:20b)", () => {
+  const nothing = () => [{ stop: "end" as const, usage: USAGE }];
+  const ownAi = () =>
+    pool.query("INSERT INTO app.ai_setting (workspace_id, mode, model, endpoint_url, updated_by) VALUES ($1, 'endpoint', 'small', 'https://ai.example.test/v1', $2)", [WS, owner.id]);
+  const heard = (res: LightMyRequestResponse) => lines(res).map((e) => e["text"] ?? e["code"] ?? e.type);
+
+  it("positive: the model is told once, after what it read, and finishes; a bare tool input goes first", async () => {
+    script = [use(call("search", { query: "refund" })), nothing, say("I found no refund policy.")];
+    expect(heard(await ask(member, "What is our refund policy?"))).toEqual(["step", "I found no refund policy.", "done"]);
+    expect(asked.at(-1)!.turns.slice(-3)).toEqual([expect.objectContaining({ role: "tool" }), { role: "assistant", text: "(No answer.)" }, BLANK_TURN]);
+    script = [use(call("search", { query: "refund" })), say('{"query":"Refund"}'), use(call("list_pages", {})), say("There is none.")];
+    expect(heard(await ask(member, "What is our refund policy?"))).toEqual(["step", '{"query":"Refund"}', "restart", "step", "There is none.", "done"]);
+  });
+
+  it("positive: with a card already there it goes on with what is missing", async () => {
+    const pageId = await page(owner);
+    script = [use(call("rename_page", { pageId, title: "New" })), nothing, use(call("append_to_page", { pageId, markdown: "More" })), say("Both.")];
+    expect(heard(await ask(member, "Rename it and add a line", { pageId }))).toEqual(["step", "proposal", "step", "proposal", "Both.", "done"]);
+  });
+
+  it("negative: nothing again is said to be so, or ends quietly beside a card", async () => {
+    script = [nothing, say(" \n"), say("Never asked.")];
+    const events = lines(await ask(member, "Hello?"));
+    expect(events.at(-1)).toEqual({ type: "error", code: "blank", message: BLANK_AGAIN });
+    expect(script).toHaveLength(1);
+    const pageId = await page(owner);
+    script = [use(call("rename_page", { pageId, title: "New" })), nothing, nothing, say("Never asked.")];
+    expect(heard(await ask(member, "Rename it", { pageId }))).toEqual(["step", "proposal", "done"]);
+    expect(script).toHaveLength(1);
+  });
+
+  it("negative: isn't told so where Private was refused, where it has words, or where it was cut off or declined", async () => {
+    await ownAi();
+    script = [use(call("create_page", { title: "Mine", markdown: "One\n\nTwo", private: true })), nothing, say("Never asked.")];
+    expect(heard(await ask(member, "Make a private page"))).toEqual(["step", "private", "done"]);
+    await pool.query("DELETE FROM app.ai_setting");
+    for (const stop of ["limit", "refusal"] as const) {
+      script = [() => [{ stop, usage: USAGE }], say("Never asked.")];
+      expect(lines(await ask(member, "Hello?")).at(-1), stop).toEqual({ type: "done", stop });
+    }
+    script = [say("Yes."), say("Never asked.")];
+    expect(heard(await ask(member, "Hello?"))).toEqual(["Yes.", "done"]);
+  });
+
+  it("edge cases: after a claim put right it gives the claim back, and before one it still is put right", async () => {
+    script = [say("I added a row."), nothing, say("Never asked.")];
+    expect(heard(await ask(member, "Add a row"))).toEqual(["I added a row.", "restart", "restart", "I added a row.", "done"]);
+    script = [nothing, say("I added a row."), say("There is no table here.")];
+    expect(heard(await ask(member, "Add a row"))).toEqual(["I added a row.", "restart", "There is no table here.", "done"]);
+  });
+
+  it("edge cases: with no tool call left it isn't asked again; and the second try is charged as any other", async () => {
+    script = [use(...Array.from({ length: MAX_CALLS }, () => call("search", { query: "x" }))), nothing, say("Never asked.")];
+    expect(lines(await ask(member, "Hello?")).at(-1)).toMatchObject({ type: "error", code: "blank" });
+    const uses = async () => (await usage()).length;
+    const before = await uses();
+    script = [nothing, say("Yes.")];
+    await ask(member, "Hello?");
+    expect((await uses()) - before).toBe(2);
   });
 });

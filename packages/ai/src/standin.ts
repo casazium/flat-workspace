@@ -1,5 +1,5 @@
 import { AiError } from "./errors.ts";
-import { CLAIMED_TURN, WRITTEN_CALL_TURN } from "./prompts.ts";
+import { BLANK_TURN, CLAIMED_TURN, WRITTEN_CALL_TURN } from "./prompts.ts";
 import type { ModelUsage, Provider, StopReason, StreamEvent, StreamRequest, ToolCall } from "./types.ts";
 
 /**
@@ -109,13 +109,14 @@ function lastResult(request: StreamRequest): unknown {
  * table with an unclosed quote. `[[ids]]` answers with the open page's id, a proposal's and a name in bold, as some models do.
  * `[[family]]` proposes a page, Animals, with Cats and Dogs inside it and Kittens inside Cats.
  * `[[claims]]` says it renamed the open page and proposes that only once told it didn't; `[[boasts]]` goes on saying so.
+ * `[[blank]]` searches and says nothing until told so; `[[mute]]` goes on saying nothing.
  * Anything else is answered in capitals.
  */
 function chatScript(request: StreamRequest): Step[] {
   const said = lastWords(request);
   const { rounds } = said;
-  // Told it wrote a call as text, or claimed a change: the person's message is the one before.
-  const told = said.text === WRITTEN_CALL_TURN.text || said.text === CLAIMED_TURN.text;
+  // Told it wrote a call as text, claimed a change or said nothing: the person's message is the one before.
+  const told = said.text === WRITTEN_CALL_TURN.text || said.text === CLAIMED_TURN.text || said.text === BLANK_TURN.text;
   const text = told ? (request.turns.filter((t) => t.role === "user").at(-2)?.text ?? "") : said.text;
   const open = /\(The page I have open: ([\w-]+)/.exec(text)?.[1] ?? null;
   const words = text.replace(/\n\n\(The page I have open: [^)]+\)$/, "").replace(/\[\[\w+\]\]/g, "").trim();
@@ -160,6 +161,8 @@ function chatScript(request: StreamRequest): Step[] {
     if (rounds === 1 && card?.to === "Named") return [call("rename_page", rename)];
   }
   if (text.includes("[[ids]]")) return say(`I proposed **"LLMs"** under the page you have open (${open}).\nReview the proposal (pr_d9f2790a-91cc-4390-b277-8da9e67549f8) and apply it.`);
+  if (text.includes("[[mute]]") || (text.includes("[[blank]]") && !told)) return rounds === 0 && !told ? [call("search", { query: "stand-in" })] : [{ stop: "end", usage: usage("") }];
+  if (text.includes("[[blank]]")) return say("I found nothing about that.");
   // `[[slow]]` with it: words go on coming over the card, line after line.
   if (rounds > 0) return text.includes("[[slow]]") ? say("I proposed a change: apply it if it looks right. ".repeat(6).trim(), 100) : say("I proposed a change: apply it if it looks right.");
   return say(words.toUpperCase(), text.includes("[[slow]]") ? 400 : 20);

@@ -1,5 +1,5 @@
 import { may, type Role } from "@workspace/access";
-import { AiError, bytesOf, chatPrompt, chatTurn, CLAIMED_TURN, claimsChange, costOf, EARLIER_STATES, EARLIER_TOOLS, earlierCall, managedCharge, MAX_EARLIER, MAX_MESSAGE, PromptError, worstCase, type AssistantTurn, type ModelUsage, type EarlierProposal, type NamedPage, type ToolCall, type ToolResult, type ToolSpec, type Turn, GARBLED_CALL_TURN, WRITTEN_CALL_TURN } from "@workspace/ai";
+import { AiError, BLANK_TURN, bytesOf, chatPrompt, chatTurn, CLAIMED_TURN, claimsChange, costOf, EARLIER_STATES, EARLIER_TOOLS, earlierCall, managedCharge, MAX_EARLIER, MAX_MESSAGE, PromptError, saysNothing, worstCase, type AssistantTurn, type ModelUsage, type EarlierProposal, type NamedPage, type ToolCall, type ToolResult, type ToolSpec, type Turn, GARBLED_CALL_TURN, WRITTEN_CALL_TURN } from "@workspace/ai";
 import { styleNamed, type NumberStyle } from "@workspace/schema/numbers";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -78,6 +78,8 @@ export const NO_TEXT_YET = "Nothing was proposed yet: this page would have no te
 export const ONE_LINE = "Nothing was proposed yet: this page would have only one short line. Make the call again with the whole page written out, telling its readers about its subject. If the person gave you that line or wants no more, make the same call again.";
 /** A line shorter than this is short. */
 export const SHORT_LINE = 150;
+/** Shown when the model said nothing, and nothing again once told so (decision 0175). */
+export const BLANK_AGAIN = "the AI model came back without an answer. Ask again, perhaps in other words";
 /** Shown when the model's calls couldn't be read, asked once to make the call again. */
 export const GARBLED_AGAIN = "this model prepared a change that couldn't be read, so nothing was changed. Ask again, perhaps for less at once";
 export const GARBLED_AFTER = "this model prepared a change that couldn't be read, so the rest of the answer couldn't be finished. What it proposed can still be applied";
@@ -518,6 +520,8 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     let warned = false;
     // Whether the model was told, in this answer, that it wrote a call as text.
     let told = false;
+    /** Whether it was told, in this answer, that it said nothing. */
+    let blank = false;
     /** Whether it was told, in this answer, that its call couldn't be read. */
     let garbled = false;
     // What the model wrote in earlier rounds, thinking included: thinking goes back to it with only a signature, but is
@@ -630,6 +634,18 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
             line({ type: "restart", claim: "again" });
             turns = [...turns, { role: "assistant", text: words }, CLAIMED_TURN];
             continue;
+          }
+          // It ended without a word: told once, it finishes. Not where Private was refused, as above; nor where this is
+          // the second try at an answer that claimed a change, which gives the first one back.
+          if (stop === "end" && (claim === null || proposed) && keep.refused === null && keep.tables.length === 0 && saysNothing(words, offered, said)) {
+            if (words !== "") line({ type: "restart" });
+            if (!blank && calls < MAX_CALLS) {
+              blank = true;
+              turns = [...turns, { role: "assistant", text: "(No answer.)" }, BLANK_TURN];
+              continue;
+            }
+            // The cards say what was proposed; without one there would be nothing to see.
+            if (!proposed) return line({ type: "error", code: "blank", message: BLANK_AGAIN });
           }
           return line({ type: "done", stop });
         }

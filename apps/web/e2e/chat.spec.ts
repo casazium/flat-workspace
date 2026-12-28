@@ -144,6 +144,17 @@ test.describe("negative", () => {
     await expect(owner.page.getByLabel("Page title")).toHaveValue("Plan");
   });
 
+  test("an answer that comes back empty is finished, or said to be missing", async ({ browser }) => {
+    const { invite } = newWorkspace(false, "E2E Studio", "owner");
+    const owner = await signIn(browser, invite, "Olu");
+    await planWith(owner.page, "launch on monday");
+    await say(owner.page, "What is our refund policy? [[blank]]");
+    await expect(chat(owner.page)).toContainText("I found nothing about that.", { timeout: 30_000 });
+    await expect(chat(owner.page).getByRole("alert")).toHaveCount(0);
+    await say(owner.page, "What is our refund policy? [[mute]]");
+    await expect(chat(owner.page).getByRole("alert")).toContainText("came back without an answer", { timeout: 30_000 });
+  });
+
   test("with AI switched off, members have no Chat", async ({ browser }) => {
     const { workspaceId, invite } = newWorkspace(false, "E2E Studio", "owner");
     const owner = await signIn(browser, invite, "Olu");
