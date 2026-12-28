@@ -858,8 +858,10 @@ describe("pages the person named that were left out (decision 0176; seen of gpt-
     await notTold("Create private pages: Cats, Dogs");
     script = [use(newPage("Pets")), say("One."), say("Never asked.")];
     await notTold("", { messages: [{ role: "user", text: "Hello" }, { role: "assistant", text: "Hello" }, { role: "user", text: PETS }] });
-    script = [use(newPage("Pets", { private: true })), say("One."), say("Never asked.")];
-    await notTold(PETS);
+    // Asked about its first Private, it means it.
+    const own = () => use(newPage("Cats", { private: true }));
+    script = [use(newPage("Pets")), own(), own(), say("One."), say("Never asked.")];
+    expect(titles(await notTold(PETS))).toEqual(["Pets"]);
     await pool.query("DELETE FROM app.ai_setting WHERE workspace_id = $1", [WS]);
     script = [use(newPage("Pets")), say("One."), say("Never asked.")];
     await notTold(PETS);
