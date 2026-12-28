@@ -1,4 +1,5 @@
 import { testDatabase, type TestDatabase } from "@workspace/db/testing";
+import { exactTotal } from "@workspace/formula";
 import type { Property } from "@workspace/schema";
 import { numberStyle } from "@workspace/schema/numbers";
 import type pg from "pg";
@@ -153,6 +154,30 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("comes to what a table's own total does (decision 0172), to the last digit it writes, for awkward numbers in any order", async () => {
+    const style = numberStyle("en-US");
+    const columns: number[][] = [
+      [7.35, 0, 0, 0, 0, 0],
+      [8.37, 0, 0, 0, 0, 0],
+      [0.1, 0.2, -0.3, 1e-9],
+      [Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, 1, 0.5],
+      [1e21, 1, -1e21, 1e-7],
+      Array.from({ length: 1_000 }, (_, i) => i / 3 + 0.1),
+      [-12.345],
+    ];
+    const wrong: string[] = [];
+    for (const [i, numbers] of columns.entries()) {
+      const w = await world({ income: INCOME }, [...numbers.map((income) => ({ income })), null, {}]);
+      const chat = (await summarizeRows(deps, w.me, { databaseId: w.databaseId, property: "Income" }, style)).all as { written: Record<string, string> };
+      const table = exactTotal([...numbers].reverse());
+      const [sum, average] = [style.cell(table.sum), style.average(table.average!)];
+      // Postgres keeps 16 digits of an average, so past a thousand million million chat gives it without its decimals.
+      const same = Math.abs(Number(average.replaceAll(",", ""))) > 1e15 ? chat.written["average"] === "4,503,599,627,370,496" : chat.written["average"] === average;
+      if (chat.written["sum"] !== sum || !same) wrong.push(`${i}: ${chat.written["sum"]} ${chat.written["average"]} but ${sum} ${average}`);
+    }
+    expect(wrong).toEqual([]);
+  });
+
   it("writes percentages, amounts, figures past what a number holds, and a group's own number, as cells are", async () => {
     const w = await world({ share: prop("Share", "number", { format: "percent" }), price: prop("Price", "number", { format: "currency" }), big: prop("Big", "number", { format: "plain" }) }, [
       { share: 0.255, price: 1_250, big: 9_007_199_254_740_991 },

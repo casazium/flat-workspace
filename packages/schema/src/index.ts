@@ -154,6 +154,14 @@ export const MAX_COLUMN_WIDTHS = 1_000;
 /** Far wider than the app draws (decision 0161): an app leaves out a view it can't read, so raising its own bound later mustn't make one. */
 export const MAX_STORED_WIDTH = 10_000;
 
+/** Columns with a total of their own, as many as with a width. */
+export const MAX_COLUMN_TOTALS = MAX_COLUMN_WIDTHS;
+/**
+ * A column's kind of total, such as `sum`: any short word, not a list of those there are (decision 0172). An app leaves
+ * out a view it can't read, so a kind added later mustn't make one in an app that hasn't been updated.
+ */
+const TotalKind = z.string().regex(/^[a-zA-Z]{1,30}$/, "must be a short word");
+
 /** What a view's filters and sorts name: a property, or `title`, the row's name, which every database has. */
 export const TITLE_REF = "title";
 const ViewRef = z.union([PropertyId, z.literal(TITLE_REF)]);
@@ -187,6 +195,12 @@ export const View = z
       .record(z.string(), z.number().int().min(1).max(MAX_STORED_WIDTH))
       .refine((widths) => Object.keys(widths).every((c) => ViewRef.safeParse(c).success), "a width is for a property or the title")
       .refine((widths) => Object.keys(widths).length <= MAX_COLUMN_WIDTHS, `at most ${MAX_COLUMN_WIDTHS} widths`)
+      .optional(),
+    /** What stands under each column (decision 0172), by property, `title` for the names'. Absent for none, as widths are. */
+    columnTotals: z
+      .record(z.string(), TotalKind)
+      .refine((totals) => Object.keys(totals).every((c) => ViewRef.safeParse(c).success), "a total is for a property or the title")
+      .refine((totals) => Object.keys(totals).length <= MAX_COLUMN_TOTALS, `at most ${MAX_COLUMN_TOTALS} totals`)
       .optional(),
   })
   .superRefine((view, ctx) => {

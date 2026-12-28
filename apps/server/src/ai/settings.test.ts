@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { AI_OFF } from "../app.ts";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { DEFAULTS, hintOf, keyOpens, makeProvider, modelOf, openKey, providerOf, sealKey, unavailable, whereTold } from "./settings.ts";
 
 /** A workspace's AI settings read into what a request needs (M6 PR 1, decision 0079). */
@@ -82,5 +84,25 @@ describe("edge cases", () => {
 
   it("a key shorter than four characters is shown whole", () => {
     expect(hintOf("abc")).toBe("abc");
+  });
+});
+
+describe("edge cases: the longest an own endpoint may take", () => {
+  it("is the usual one unless a longer is given, for the connection and the answer alike", async () => {
+    // Slower than the short clock, quicker than the long one: only that one lets it finish.
+    const server = createServer((_req, res) => void setTimeout(() => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ object: "list", data: [{ id: "small", object: "model", created: 1, owned_by: "me" }] })), 400));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    const near = { ...deps, config: { ...deps.config, privateEndpoints: true, endpointPorts: [port] } };
+    const endpoint = { ...DEFAULTS, mode: "endpoint" as const, endpointUrl: `http://127.0.0.1:${port}/v1` };
+    const models = (ms?: number) => providerOf(near, "w1", endpoint, ms)!.listModels(new AbortController().signal);
+    try {
+      await expect(models(100)).rejects.toThrow();
+      expect(await models(5_000)).toEqual(["small"]);
+      expect(await models()).toEqual(["small"]);
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { claimsChange, onlyAsks } from "./claims.ts";
+import { beyondChat, claimsChange, onlyAsks } from "./claims.ts";
 
 /** Answers that say they changed something, though nothing was proposed (decision 0170). */
 describe("positive", () => {
@@ -100,6 +100,39 @@ describe("edge cases", () => {
     // Many lines, each as long as is read.
     for (const piece of ["I have x and ", "row was ", "I added a ", "it that was "]) claimsChange(`${piece.repeat(200).slice(0, 495)}\n`.repeat(100));
     onlyAsks("what ".repeat(100_000));
+    expect(performance.now() - from).toBeLessThan(2_000);
+  });
+});
+
+/** Changes chat has no tool for (decision 0173): the offer to ask again would come to nothing. */
+describe("positive: what chat can't do", () => {
+  it.each([
+    ["right justify the numbers in the monthly spend column"], ["Can you right-align the Income column?"], ["center the headings"], ["color the overdue cells red"], ["make the numbers right aligned"],
+    ["add a column to this database"], ["Add a calculated column called Yearly"], ["please hide the City column"], ["create a board view"], ["rename the notes column"], ["add a filter"], ["now sort the table by income"], ["widen the name column"], ["then delete that property."],
+  ])("knows: %s", (said) => {
+    expect(beyondChat(said)).toBe(true);
+  });
+});
+
+describe("negative: what chat can't do", () => {
+  it.each([
+    ["create a table with columns for name and city"], ["make a database with three columns: name, age and city"], ["add a paragraph about columns"], ["add a page about database views"], ["create a list of properties"], ["add a row for Ann"], ["add a line saying the column is new"],
+    ["change the status column to Done for Ann"], ["add Ann to the notes column"], ["add a total row"], ["how do I add a column?"], ["what is in the right column?"], ["which column is on the right?"], ["add a view of the sea to the story"], ["remove the columns of text"], ["rename this page to Views"], ["bold the first line"], ["wrap up the notes"], [""], ["column"],
+    ["Create a database, columns: name and price"], ["Add a table: columns name, price"], ["Create a 3 column table of cities"], ["Create a property database"], ["Make a property listings table for our flats"],
+    ["Add property tax of 500 to the budget"], ["Delete the filter coffee row"], ["Add formula milk to the shopping list"], ["Make the Status column Done for every row"], ["Align the wording of this section with the policy"], ["resize the plan to two people"], ["add a line: view"],
+  ])("leaves alone: %s", (said) => {
+    expect(beyondChat(said)).toBe(false);
+  });
+});
+
+describe("edge cases: what chat can't do", () => {
+  it("reads curly quotes and spaces around, not a long message, and odd ones quickly", () => {
+    expect(beyondChat("  Add a column\n")).toBe(true);
+    expect(beyondChat("can you hide the client\u2019s column")).toBe(true);
+    expect(beyondChat(`add a column${" x".repeat(200)}`)).toBe(false);
+    const from = performance.now();
+    for (const piece of ["please ", "add ", "add a ", "new ", "text to the "]) for (let i = 0; i < 200; i++) beyondChat(piece.repeat(300 / piece.length));
+    beyondChat("add a ".repeat(100_000));
     expect(performance.now() - from).toBeLessThan(2_000);
   });
 });

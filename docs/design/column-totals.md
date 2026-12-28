@@ -1,6 +1,6 @@
 # Plan: totals under a table's columns
 
-**Status:** proposed, 27 December 2026. An independent reviewer checked it against the code, and it was corrected. Waiting for approval; the questions are at the end.
+**Status:** approved on 27 December 2026 with the recommended answers to its questions, and built ([decision 0172](../decisions/0172-column-totals.md)).
 
 ## What it fixes
 

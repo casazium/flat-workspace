@@ -16,6 +16,8 @@ import { E2E_DATABASE_URL } from "../e2e/stack.ts";
 const ROWS = 10_000;
 const PROJECTS = 100;
 const RUNS = Number(process.env["BENCH_RUNS"] ?? 6);
+/** With BENCH_TOTALS=1, ten totals under the table (decision 0172), and how long after an action their figures show. */
+const TOTALS = process.env["BENCH_TOTALS"] === "1";
 const root = new URL("../../../", import.meta.url).pathname;
 const env = { ...process.env, NODE_ENV: "development", DATABASE_URL: E2E_DATABASE_URL, PUBLIC_URL: "http://localhost:4321" };
 
@@ -91,6 +93,7 @@ async function seed(workspaceId: string) {
     workspaceId,
     `[#${p.points}] * 2 + IF([#${p.done}]; 1; 0)`,
   ]);
+  const totals = { title: "rows", [p.notes]: "filled", [p.points]: "average", [p.status]: "filled", [p.tags]: "empty", [p.due]: "latest", [p.done]: "checked", [p.project]: "filled", [p.projectBudget]: "sum", [p.score]: "sum" };
   for (const [database, name] of [
     [projects, "Table"],
     [tasks, "Table"],
@@ -100,7 +103,7 @@ async function seed(workspaceId: string) {
       id,
       database,
       workspaceId,
-      JSON.stringify({ id, databaseId: database, name, type: "table", filters: [], sorts: [], hiddenPropertyIds: [] }),
+      JSON.stringify({ id, databaseId: database, name, type: "table", filters: [], sorts: [], hiddenPropertyIds: [], ...(TOTALS && database === tasks ? { columnTotals: totals } : {}) }),
     ]);
   }
   // Rows: pages of kind 'row' under their database, then their values.
@@ -138,11 +141,13 @@ async function seed(workspaceId: string) {
      FROM generate_series(1, $4::int) n`,
     [workspaceId, tasks, projects, ROWS, p.project, PROJECTS],
   );
-  return { tasks };
+  return { tasks, notes: p.notes };
 }
 
+/** Set while the table with totals is open: its rows count one more. */
+let foot = 0;
 const rowCount = (page: Page, n: number, limitMs = 120_000) =>
-  page.waitForFunction((count) => document.querySelector('[role="grid"][aria-label="Rows"]')?.getAttribute("aria-rowcount") === String(count + 1), n, {
+  page.waitForFunction((count) => document.querySelector('[role="grid"][aria-label="Rows"]')?.getAttribute("aria-rowcount") === String(count + 1), n + foot, {
     polling: "raf",
     timeout: limitMs,
   });
@@ -158,14 +163,23 @@ const cellText = (page: Page, property: string, row: string, expected: RegExp, l
     { polling: "raf", timeout: limitMs },
   );
 
+/** Waits for the totals of `n` rows, which are drawn together, and adds how long after `since` that was. */
+async function totalsOf(page: Page, notes: string, n: number, run: Run, key: string, since: number) {
+  if (!TOTALS) return;
+  await page.waitForFunction(([id, text]) => document.querySelector(`[data-total="${id}"]`)?.textContent === text, [notes, `Filled in ${n.toLocaleString("en-US")}`] as const, { polling: "raf", timeout: 120_000 });
+  run[`${key}: its totals`] = Date.now() - since;
+}
+
 type Run = Record<string, number>;
 
 test("a 10,000-row database filters and sorts on the real stack", async ({ browser }, info) => {
   const config = info.project.name;
   const workspaceId = `w_benchdb_${randomBytes(4).toString("hex")}`;
   const out = execFileSync("node", ["src/admin/bin.ts", "invite", workspaceId, "Bench", "Studio", "--uses", String(RUNS + 2), "--role", "member"], { cwd: `${root}apps/server`, env, encoding: "utf8" });
+  // Each run joins as a new member, and Free has three.
+  execFileSync("node", ["src/admin/bin.ts", "plan", workspaceId, "team"], { cwd: `${root}apps/server`, env, encoding: "utf8" });
   const invite = new URL(/link:\s+(\S+)/.exec(out)![1]!);
-  const { tasks } = await seed(workspaceId);
+  const { tasks, notes } = await seed(workspaceId);
 
   const doneCount = all.filter((n) => status(n) === "Done").length;
   const over = 10_000;
@@ -190,15 +204,19 @@ test("a 10,000-row database filters and sorts on the real stack", async ({ brows
     //    computed. The first visit waits for the first sync and isn't timed.
     const nav = page.getByRole("navigation", { name: "Pages" });
     await nav.getByRole("link", { name: "Tasks" }).click({ timeout: 120_000 });
+    foot = TOTALS ? 1 : 0;
     await rowCount(page, ROWS, 300_000);
+    foot = 0;
     await nav.getByRole("link", { name: "Projects" }).click();
     await rowCount(page, PROJECTS);
+    foot = TOTALS ? 1 : 0;
     let t = Date.now();
     await nav.getByRole("link", { name: "Tasks" }).click();
     await rowCount(page, ROWS);
     await cellText(page, "Score", title(1), new RegExp(`^${score(1).toLocaleString("en-US").replace(",", ",?")}$`));
     await cellText(page, "Project budget", title(1), /^200$/);
     run["open, 10,000 rows with results"] = Date.now() - t;
+    await totalsOf(page, notes, ROWS, run, "open", t);
 
     // 2. Filters: a select, then a formula, then both; each timed from the last change to the row count.
     await page.getByRole("button", { name: /^Filter/ }).click();
@@ -208,6 +226,7 @@ test("a 10,000-row database filters and sorts on the real stack", async ({ brows
     await page.getByLabel("Filter 1 value").selectOption({ label: "Done" });
     await rowCount(page, doneCount);
     run["filter by select"] = Date.now() - t;
+    await totalsOf(page, notes, doneCount, run, "filter by select", t);
 
     await page.getByRole("button", { name: "+ Add a filter" }).click();
     await page.getByLabel("Filter 2 property").selectOption({ label: "Score" });
@@ -217,16 +236,19 @@ test("a 10,000-row database filters and sorts on the real stack", async ({ brows
     await page.getByLabel("Filter 2 value").press("Enter");
     await rowCount(page, doneAndOver);
     run["add a formula filter"] = Date.now() - t;
+    await totalsOf(page, notes, doneAndOver, run, "add a formula filter", t);
 
     t = Date.now();
     await page.getByRole("button", { name: "Remove filter 1" }).click();
     await rowCount(page, scoreOver);
     run["remove a filter"] = Date.now() - t;
+    await totalsOf(page, notes, scoreOver, run, "remove a filter", t);
 
     t = Date.now();
     await page.getByRole("button", { name: "Remove filter 1" }).click();
     await rowCount(page, ROWS);
     run["remove the last filter"] = Date.now() - t;
+    await totalsOf(page, notes, ROWS, run, "remove the last filter", t);
 
     // 3. Sorts: by a number, then by the formula, timed until the row that sorts first is the first shown.
     await page.getByRole("button", { name: /^Sort/ }).click();

@@ -238,7 +238,7 @@ export const WORKSPACE_HEADER = "x-workspace-id";
  * What this app's chat can show, beside the cards it began with (decision 0158). The server offers a model only the
  * changes the tab can show, so one opened before a release isn't sent a card it doesn't know.
  */
-export const CHAT_SHOWS = { "x-chat-shows": "database" } as const;
+export const CHAT_SHOWS = { "x-chat-shows": "database, family" } as const;
 /** How this browser writes numbers, so that chat gives a total as the table would (decision 0169). */
 export const NUMBERS_HEADER = "x-number-locale";
 export const STANDS_HEADER = "x-chat-stands";

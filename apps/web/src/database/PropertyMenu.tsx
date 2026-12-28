@@ -6,6 +6,7 @@ import { Icon } from "../ui/Icon.tsx";
 import { Menu } from "../ui/Menu.tsx";
 import { Popover, type Closing } from "../ui/Popover.tsx";
 import { TYPE_NAMES } from "./cells.ts";
+import { TOTALS, type TotalKind } from "./totals.ts";
 import { optionTint, TINT_NAMES, TINTS } from "./tints.ts";
 
 /** A change to a property, given it as the device holds it when the change is written (`editProperty`). */
@@ -35,6 +36,8 @@ type Props = {
   onHide?: () => void;
   /** Its column's width in this view (decision 0161). */
   width?: WidthProps;
+  /** What stands under it in this view (decision 0172). */
+  total?: TotalProps;
   /** Opens a formula's editor (M3 PR 5b). */
   onEditFormula?: () => void;
   /** What it opens beside. */
@@ -48,7 +51,7 @@ type Props = {
  * rest until the type changes back. Relations, formulas and rollups keep their type (M3 PR 5): links and results don't
  * convert, and the server refuses the change (decision 0047).
  */
-export function PropertyMenu({ property, others, canMoveLeft, canMoveRight, onEdit, onMove, onDelete, onHide, width, onEditFormula, anchor, onClose }: Props) {
+export function PropertyMenu({ property, others, canMoveLeft, canMoveRight, onEdit, onMove, onDelete, onHide, width, total, onEditFormula, anchor, onClose }: Props) {
   const refused = useRef(new Set<string>());
   const typeFixed = !isWritable(property);
   return (
@@ -94,6 +97,7 @@ export function PropertyMenu({ property, others, canMoveLeft, canMoveRight, onEd
           Edit formula
         </button>
       ) : null}
+      {total === undefined ? null : <TotalChoice {...total} />}
       {width === undefined ? null : <WidthLine {...width} />}
       <div className="actions">
         <button type="button" className="link" disabled={!canMoveLeft} onClick={() => onMove(-1)}>
@@ -115,6 +119,25 @@ export function PropertyMenu({ property, others, canMoveLeft, canMoveRight, onEd
         </button>
       </div>
     </Popover>
+  );
+}
+
+export type TotalProps = { kinds: readonly TotalKind[]; kind: TotalKind | null; onChange: (kind: TotalKind | null) => void };
+
+/** What stands under a column. */
+function TotalChoice({ kinds, kind, onChange }: TotalProps) {
+  return (
+    <label>
+      Total
+      <select value={kind ?? ""} onChange={(e) => onChange(kinds.find((k) => k === e.target.value) ?? null)}>
+        <option value="">None</option>
+        {kinds.map((k) => (
+          <option key={k} value={k}>
+            {TOTALS[k]}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }
 
@@ -155,14 +178,15 @@ function WidthLine({ width, canNarrow, canWiden, canReset, onStep, onFit, onRese
   );
 }
 
-/** A column's width alone: for the names' column, which has no other settings, and for someone who can only view. */
-export function WidthMenu({ name, width, anchor, onClose }: { name: string; width: WidthProps; anchor: () => Element | null; onClose: (how: Closing) => void }) {
+/** A column's width and total alone: for the names' column, which has no other settings, and for someone who can only view. */
+export function WidthMenu({ name, width, total, anchor, onClose }: { name: string; width: WidthProps; total?: TotalProps | undefined; anchor: () => Element | null; onClose: (how: Closing) => void }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => box.current?.querySelector<HTMLElement>('button[aria-disabled="false"]')?.focus(), []);
   return (
     <Popover className="property-menu" label={`Column ${name}`} anchor={anchor} onClose={onClose}>
       <div ref={box}>
         <WidthLine {...width} />
+        {total === undefined ? null : <TotalChoice {...total} />}
       </div>
       <div className="actions">
         <button type="button" className="link" onClick={() => onClose("done")}>

@@ -436,8 +436,22 @@ form input, form select, form textarea { font-weight: 400; }
 .database .grid-row { position: absolute; left: 0; box-sizing: border-box; display: flex; border-bottom: 1px solid var(--line); }
 .database .cell { box-sizing: border-box; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 8px; border-right: 1px solid var(--line); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; background: var(--paper); }
 .database .spacer { flex: none; }
+/* Numbers line up on the right (decision 0173). As a block, not a flex line: pushed to the end of that, one too long for
+   its column would lose its first digits, and read as another number. */
+.database .grid-row .cell.right:not(.editing) { display: block; text-align: right; line-height: 33px; font-variant-numeric: tabular-nums; }
+.database .grid-totals .cell.right .total, .database .cell.right.editing input { text-align: right; }
+.database .grid-header .cell.right .column-name { margin-left: auto; }
 .database .title-cell { position: sticky; left: 0; z-index: 1; font-weight: 500; }
 .database .grid-header .title-cell { z-index: 3; }
+/* The totals (decision 0172) stay at the foot as the header does at the top. Never cut off without a sign of it: part of a
+   number reads as another number. */
+.database .grid-totals { position: sticky; bottom: 0; z-index: 2; box-sizing: border-box; display: flex; background: var(--paper); border-top: 1px solid var(--line); }
+.database .grid-totals .title-cell { z-index: 3; font-weight: 400; }
+.database .grid-totals .cell { padding: 0; }
+.database .total { all: unset; box-sizing: border-box; width: 100%; height: 100%; padding: 0 8px; display: block; line-height: inherit; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.database .total-name, .database .total.none { color: var(--muted); font-weight: 400; }
+.database .total:hover { background: var(--hover); }
+.database .total:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
 .database .cell.active { box-shadow: inset 0 0 0 2px var(--accent); }
 .database .row-title { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 .database .title-cell .link { visibility: hidden; font-size: 12px; }

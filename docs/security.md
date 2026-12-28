@@ -377,7 +377,7 @@ An admin types the endpoint's address, and our server connects to it. So it has 
 - `https` on port 443, or on a port whoever runs the server lists, with no user name or password in the address.
 - Public addresses only, never our own site. The name is looked up once, every answer is checked, and the connection goes to an address that was checked.
 - No redirect is followed.
-- At most 3 minutes and 2 MB a reply. No proxy from the server's environment, and no headers that describe our machine.
+- At most 3 minutes a reply, 10 in chat, and 2 MB. No proxy from the server's environment, and no headers that describe our machine.
 - Whoever runs a self-hosted install may allow private addresses, and `http`, with `AI_PRIVATE_ENDPOINTS=on`, only where the private network holds nothing else.
 
 ## What AI can be tricked into

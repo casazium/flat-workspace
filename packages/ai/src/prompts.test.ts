@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ACTIONS, bytesOf, CHAT_SYSTEM_PROMPT, CONTEXT_CHARS, inlineTurn, MAX_INSTRUCTION, MAX_LANGUAGE, MAX_SELECTION, MAX_TITLE, neutralize, PromptError, SYSTEM_PROMPT, type InlineInput } from "./prompts.ts";
+import { ACTIONS, bytesOf, CHAT_SYSTEM_PROMPT, chatPrompt, CONTEXT_CHARS, inlineTurn, MAX_INSTRUCTION, MAX_LANGUAGE, MAX_SELECTION, MAX_TITLE, neutralize, PromptError, SYSTEM_PROMPT, type InlineInput } from "./prompts.ts";
 
 const input = (over: Partial<InlineInput> = {}): InlineInput => ({ action: "improve", selection: "Teh quick fox.", title: "Notes", before: "Before.", after: "After.", ...over });
 
@@ -93,5 +93,20 @@ describe("edge cases", () => {
 describe("negative: chat's instructions", () => {
   it("offer no way out of a change asked for: a small model took it, answering only that it didn't (decision 0140)", () => {
     expect(CHAT_SYSTEM_PROMPT).not.toContain("say you didn't");
+  });
+});
+
+describe("positive: chat's instructions for what a tab can show", () => {
+  it("tell of pages inside each other and of databases only where the tab can show them", () => {
+    expect(chatPrompt({ databases: true, families: true })).toBe(CHAT_SYSTEM_PROMPT);
+    const [both, noFamilies, neither] = [[true, true], [true, false], [false, false]].map(([databases, families]) => chatPrompt({ databases: databases!, families: families! }));
+    expect(both).toContain("`proposed` id");
+    expect(noFamilies).not.toContain("`proposed` id");
+    expect(noFamilies).toContain("create_database");
+    expect(neither).not.toContain("create_database");
+    expect(neither).toContain("You can make pages and rows, change");
+  });
+  it("say what chat has no way to do, to every tab", () => {
+    for (const databases of [true, false]) expect(chatPrompt({ databases, families: false })).toContain("never offer to do it");
   });
 });

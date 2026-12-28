@@ -16,7 +16,7 @@ Each acceptance item from [the M6 plan](m6-ai-mcp.md), with the tests that show 
 ## A workspace's own provider key
 
 - `apps/server/src/ai/route.test.ts:185` an owner's Anthropic key is checked, saved sealed, and shown by its last four characters; `:316` a key the provider refuses isn't saved; `:425` a key the provider stops taking turns AI off until a new one is saved; `:521` an old key's failure doesn't mark a newer one broken; `:438` a key sealed under another `AI_KEY_KEY` can't be read, and says so.
-- `apps/server/src/ai/settings.test.ts:25` a key is sealed for one workspace; `:48` it opens for no other workspace, nor without the server's key.
+- `apps/server/src/ai/settings.test.ts:27` a key is sealed for one workspace; `:50` it opens for no other workspace, nor without the server's key.
 - `apps/server/src/ai/route.test.ts:491` spending on an own key doesn't use up the server's budget for managed AI, but counts for the admins' cap; `:543` a model without a price is charged what was reserved, not nothing.
 - `apps/web/src/ai/AiScreen.test.tsx:108` an own OpenAI key is checked, one of its models chosen, and saved; `:206` a refused key is shown.
 - `packages/ai/src/anthropic.test.ts:108` a key's models are listed; `:122` a refused key is a key error. `packages/ai/src/openai.test.ts:74` and `:87` the same for OpenAI.
@@ -87,8 +87,8 @@ Each acceptance item from [the M6 plan](m6-ai-mcp.md), with the tests that show 
 
 - **Owners and admins manage AI and MCP; members use them:** `apps/web/e2e/ai.spec.ts:62` members have no AI screen; `apps/server/src/ai/route.test.ts:232` an admin manages AI as an owner does; `:260` members can't; `:250` guests have no AI; `apps/server/src/tokens/tokens.test.ts:169` guests make no tokens.
 - **Separate switches:** `apps/web/src/ai/AiScreen.test.tsx:90` MCP switches on and off apart from AI; `apps/server/src/ai/route.test.ts:275` with AI off nothing is sent; `apps/server/src/tokens/tokens.test.ts:177` with MCP off no token is made and those made stop.
-- **Defaults:** `packages/db/src/ai.test.ts:54` workspaces from before M6 start with AI off, new ones with it on; `apps/server/src/ai/settings.test.ts:11` on, managed, Claude Opus 5.5.
-- **Members see where requests go:** `apps/server/src/ai/route.test.ts:146`; `apps/server/src/ai/settings.test.ts:31` in each mode.
+- **Defaults:** `packages/db/src/ai.test.ts:54` workspaces from before M6 start with AI off, new ones with it on; `apps/server/src/ai/settings.test.ts:13` on, managed, Claude Opus 5.5.
+- **Members see where requests go:** `apps/server/src/ai/route.test.ts:146`; `apps/server/src/ai/settings.test.ts:33` in each mode.
 - **Private pages under a key or endpoint an admin chose:** `apps/server/src/agent/tools.test.ts:285` left out unless the person allowed it; `apps/server/src/ai/chat.test.ts:626` the same in chat; `apps/server/src/ai/route.test.ts:223` a member allows theirs; `:552` managed AI sends them for their owner without asking; `apps/web/src/ai/InlineAssist.test.tsx:179` the owner is asked first.
 - **Never published to devices:** `packages/db/src/ai.test.ts:97` the settings, key and usage; `packages/db/src/agent-edits.test.ts:117`; `packages/db/src/api-tokens.test.ts:120`; `packages/db/src/oauth.test.ts:89`.
 - **Offline:** `apps/web/src/ai/InlineAssist.test.tsx:163` Ask AI is off; `apps/web/src/ai/ChatPanel.test.tsx:403` chat says it needs a connection; `apps/web/src/ai/AiScreen.test.tsx:184` the settings say they can't be read; `apps/web/src/workspace/Workspace.ai.test.tsx:181` the slash menu leaves Ask AI out until the connection is back; `:141` going offline or coming back draws nothing of the workspace again, with no page open, and back online asks about AI again, an unchanged answer drawing nothing; `:169` answers about AI are told apart by every field.
@@ -106,7 +106,7 @@ Each acceptance item from [the M6 plan](m6-ai-mcp.md), with the tests that show 
 
 - **Cancelling:** `apps/web/e2e/ai.spec.ts:101` Stop ends a slow answer and charges what was held; `apps/server/src/ai/route.test.ts:447` a person who goes away mid-answer stops the provider and is charged the reservation; `apps/server/src/ai/meter.test.ts:60` a cancelled reply is charged its reservation; `packages/ai/src/anthropic.test.ts:187` and `packages/ai/src/openai.test.ts:162` our cancel reaches the provider.
 - **The cap race, with real concurrent Postgres transactions:** `apps/server/src/ai/meter.test.ts:140` twelve requests racing for the last of the cap, only as many as fit reserved; `:148` workspaces racing for the server's budget never pass it.
-- **A crash, on a fake clock:** `apps/server/src/ai/meter.test.ts:154` a reservation not settled in ten minutes is charged in full, a millisecond either side, and a late answer doesn't change it; `:163` the next reservation charges stale ones too.
+- **A crash, on a fake clock:** `apps/server/src/ai/meter.test.ts:154` a reservation not settled in fifteen minutes is charged in full, a millisecond either side, and a late answer doesn't change it; `:163` the next reservation charges stale ones too.
 - **The month boundary:** `apps/server/src/ai/meter.test.ts:169` a new UTC month starts a new cap; `:84` a request counts in the month it started; `apps/server/src/ai/notices.test.ts:161` notices start again each month.
 
 ## Markdown, both ways

@@ -139,7 +139,7 @@ export type ProviderDeps = {
   readonly config: AiConfig;
   readonly ownHost: string | null;
   /** Tests only: the provider for a mode, in place of the real ones. */
-  readonly providerFor?: (mode: Mode, key: string | null, endpointUrl: string | null) => Provider;
+  readonly providerFor?: (mode: Mode, key: string | null, endpointUrl: string | null, endpointMs?: number) => Provider;
 };
 
 export function endpointRules(config: AiConfig, ownHost: string | null): EndpointRules {
@@ -147,14 +147,15 @@ export function endpointRules(config: AiConfig, ownHost: string | null): Endpoin
 }
 
 /** A provider for a mode and key, as the request or a check needs. */
-export function makeProvider(deps: ProviderDeps, mode: Mode, key: string | null, endpointUrl: string | null): Provider {
-  if (deps.providerFor) return deps.providerFor(mode, key, endpointUrl);
+export function makeProvider(deps: ProviderDeps, mode: Mode, key: string | null, endpointUrl: string | null, endpointMs?: number): Provider {
+  if (deps.providerFor) return deps.providerFor(mode, key, endpointUrl, endpointMs);
   if (deps.config.standin) return standinProvider();
   if (mode === "managed") return anthropicProvider({ apiKey: deps.config.managedKey ?? "" });
   if (mode === "anthropic-key") return anthropicProvider({ apiKey: key ?? "" });
   if (mode === "openai-key") return openAiProvider({ apiKey: key ?? "", kind: "openai" });
+  const clock = endpointMs === undefined ? {} : { timeoutMs: endpointMs };
   // Many local endpoints take no key; the SDK still needs one to send.
-  return openAiProvider({ apiKey: key ?? "none", kind: "endpoint", baseURL: endpointUrl ?? "", fetch: endpointFetch(endpointRules(deps.config, deps.ownHost)) });
+  return openAiProvider({ apiKey: key ?? "none", kind: "endpoint", baseURL: endpointUrl ?? "", fetch: endpointFetch({ ...endpointRules(deps.config, deps.ownHost), ...clock }), ...clock });
 }
 
 /** Why AI can't answer in this workspace now, or null when it can. `plan`: managed AI, on a plan without it. */
@@ -175,16 +176,19 @@ export function keyOpens(config: AiConfig, workspaceId: string, settings: AiSett
   return openKey(config.keyKey, workspaceId, settings.sealedKey) !== null;
 }
 
-/** The provider and key a workspace's request goes to, or null when its key can't be opened (AI_KEY_KEY changed). */
-export function providerOf(deps: ProviderDeps, workspaceId: string, settings: AiSettings): Provider | null {
+/**
+ * The provider and key a workspace's request goes to, or null when its key can't be opened (AI_KEY_KEY changed).
+ * `endpointMs`: the longest its own endpoint may take, where that is more than the usual three minutes.
+ */
+export function providerOf(deps: ProviderDeps, workspaceId: string, settings: AiSettings, endpointMs?: number): Provider | null {
   if (settings.mode === "managed") return makeProvider(deps, "managed", null, null);
   let key: string | null = null;
   if (settings.sealedKey !== null) {
-    if (deps.config.keyKey === null) return deps.config.standin ? makeProvider(deps, settings.mode, null, settings.endpointUrl) : null;
+    if (deps.config.keyKey === null) return deps.config.standin ? makeProvider(deps, settings.mode, null, settings.endpointUrl, endpointMs) : null;
     key = openKey(deps.config.keyKey, workspaceId, settings.sealedKey);
     if (key === null) return null;
   }
-  return makeProvider(deps, settings.mode, key, settings.endpointUrl);
+  return makeProvider(deps, settings.mode, key, settings.endpointUrl, endpointMs);
 }
 
 /** What members are told about where their requests go (docs/design/m6-ai-mcp.md, "Where requests go is never hidden"). */

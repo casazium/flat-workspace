@@ -41,6 +41,8 @@ const TABLE_RESULT: Partial<Record<EarlierState, string>> = {
 
 /** Added to what became of a proposal that isn't given back whole, so its shortened text isn't taken for all of it. */
 const CUT = " (Its input is shortened here: the card had all of it. Don't copy it from here.)";
+/** Of a page meant to go inside another that was only proposed then. */
+const INSIDE = " It was to go inside another page proposed in the same answer.";
 /** Names a JSON parser guarding against prototype pollution refuses: one in a model's input would stop the whole request. */
 const UNSAFE = new Set(["__proto__", "constructor"]);
 
@@ -81,8 +83,10 @@ export function earlierCall({ tool, input, state, made: madeId, cut = false }: E
   if (tool === "rename_page") return made(tool, { pageId: short["pageId"], title: short["title"] });
   if (tool === "create_page" || tool === "create_database") {
     // Where the person moved it from, and the hash of a table, are the card's to know: the tool takes no such field.
-    const { from: _from, hash: _hash, ...asked } = short;
-    return made(tool, asked);
+    const { from: _from, hash: _hash, under, ...asked } = short;
+    const it = made(tool, asked);
+    // Its card's id means nothing in a later answer, where the page is known by its own once it is made.
+    return under === undefined ? it : { ...it, result: `${it.result}${INSIDE}` };
   }
   if (tool !== "edit_page") return made(tool, short);
   const { pageId, place, markdown } = short;

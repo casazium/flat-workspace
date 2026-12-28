@@ -17,7 +17,7 @@ import { lookUp } from "../previews/fetch.ts";
  * - The name is looked up once and every answer checked; the connection goes to an answer that was checked, never to a
  *   second lookup, so a name that changes between the check and the connection reaches nothing the check refused.
  * - No redirect is followed: the SDK gets it as it came, and fails.
- * - One clock for everything, three minutes; at most 2 MB of reply, counted after decompression.
+ * - One clock for everything, three minutes, or ten for chat (decision 0173); at most 2 MB of reply, counted after decompression.
  * - A connection of its own, no proxy from the environment, and none of the SDK's headers that describe our machine.
  */
 export const ENDPOINT_TIMEOUT_MS = 180_000;

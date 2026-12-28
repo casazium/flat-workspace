@@ -200,3 +200,17 @@ describe("positive: a new database", () => {
     expect(await made("[[damaged]]", 2)).toBeNull();
   });
 });
+
+describe("positive: a page and those inside it", () => {
+  const calls = async (words: string, rounds: number) => {
+    const turns = [chatTurn(words, null), ...Array.from({ length: rounds }, (_, i) => ({ role: "tool" as const, results: [{ callId: "c", content: JSON.stringify({ proposed: `pr_${i}` }), error: false }] }))];
+    const [event] = (await run(standinProvider().stream({ ...request("x"), tools: [{ name: "create_page", description: "x", schema: {} }], turns }))).events;
+    return event?.type === "tools" ? event.calls.map((c) => c.input as { title: string; parentId?: string; private?: boolean }) : null;
+  };
+  it("proposes them outer first, each under the card the last call came back with, and then stops", async () => {
+    const rounds = await Promise.all([0, 1, 2, 3].map((n) => calls("[[family]]", n)));
+    expect(rounds.map((r) => r?.map((c) => [c.title, c.parentId]) ?? null)).toEqual([[["Animals", undefined]], [["Cats", "pr_0"], ["Dogs", "pr_0"]], [["Kittens", "pr_1"]], null]);
+    expect(rounds[0]![0]).not.toHaveProperty("private");
+    expect((await calls("[[family]] [[private]]", 0))![0]).toMatchObject({ private: true });
+  });
+});
