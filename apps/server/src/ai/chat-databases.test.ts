@@ -280,9 +280,11 @@ describe("a table with a few rows fewer than were asked for", () => {
     const PRIVATE = "a private table of 10 people";
     script = [use(people(9, { private: true })), use(people(10)), use(people(10, { private: true })), say("Done.")];
     expect(shown(await ask(member, PRIVATE))).toEqual(["People 10 private"]);
-    // Refused where others see it, the second leaves the first.
-    script = [use(people(9, { private: true })), use(people(10)), say("Done.")];
-    expect(shown(await ask(member, PRIVATE))).toEqual(["People 9 private"]);
+    // Refused where others see it, the second leaves the first, whether its title is the same or only its first line.
+    for (const title of ["People", "Staff"]) {
+      script = [use(people(9, { private: true })), use(people(10, { title })), say("Done.")];
+      expect(shown(await ask(member, PRIVATE))).toEqual(["People 9 private"]);
+    }
     // Nor under another title and with other people.
     script = [use(people(9, { private: true })), use(books(10)), say("Done.")];
     expect(shown(await ask(member, PRIVATE))).toEqual(["People 9 private"]);

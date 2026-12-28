@@ -69,6 +69,7 @@ describe("negative", () => {
     "20 sample books",
     "a table with 5 columns",
     "a table with 5 more columns",
+    "10 authors and their records, as a table",
     "a table of 20 years of rainfall",
     "a table of 20% discounts",
     "a table of the 20th century",
