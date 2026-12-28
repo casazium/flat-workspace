@@ -125,6 +125,7 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
 - [x] **Chat writes totals as the table does** ([decision 0169](decisions/0169-totals-written-as-the-table-writes-them.md)): 5,628,000, not 5 628 000
 - [x] **Chat is put right when it says it changed something and didn't** ([decision 0170](decisions/0170-an-answer-that-claims-a-change.md)); a plain question no longer ends with a note about changes
 - [x] **A press on Apply isn't lost while chat is still writing** ([decision 0171](decisions/0171-a-card-that-holds-still.md))
+- [ ] **Totals under a table's columns** ([the plan](design/column-totals.md), proposed 2026-12-27): sum, average, count and so on, worked out on the device. Waiting for approval.
 - [x] **A page on moving from Obsidian** at `/from-obsidian` ([decision 0166](decisions/0166-a-page-on-moving-from-obsidian.md)). Read what it says of Obsidian against Obsidian's own pages at least twice a year; last read December 2026
 - [x] **A click on New isn't lost as a workspace opens** ([decision 0165](decisions/0165-a-list-that-holds-still.md)): the page list moved down under the press. Nor does an item that arrives in a menu move the others from under a pointer
 - [x] **Importing again undid a rename.** A page renamed here, with its text unchanged, got the export's title back when its file changed. Now it keeps its name ([0153](decisions/0153-names-kept-on-reimport.md)).
