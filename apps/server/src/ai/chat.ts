@@ -160,7 +160,9 @@ type KeepPrivate = { refused: number | null; onlyAsked: boolean; /** Tables mean
 /** The round in which an answer's new pages without text, or with a line of it, were asked about; and the person's message. */
 type Asked = { noText: number | null; /** The same for tables of one column. */ oneColumn: number | null; readonly said: string; /** Pages the model called Private for no reason that others will see: the calls it was left out of, and whether the next one is such a page. */ readonly strays: { calls: Set<ToolCall>; next: boolean } };
 /** The new pages this answer has proposed, by their cards' ids: another may be put inside one (decision 0173). */
-type Family = Map<string, { title: string; /** Its id for the model: "pr_1" for the first. */ short: string; private: boolean; /** What it goes inside: a proposed page's card, a page, or nothing. */ place: string | null; text: string | null; round: number }>;
+type Family = Map<string, { title: string; /** Its id for the model: "pr_1" for the first. */ short: string; private: boolean; /** What it goes inside: a proposed page's card, a page, or nothing. */ place: string | null; text: string; round: number }>;
+/** A page's letters and digits: written again, a model changes a mark or a space. */
+const wordsOf = (markdown: unknown): string => (typeof markdown === "string" ? markdown.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "") : "");
 /**
  * What the model reads with a new page's card, where the tab can put another inside it: where the next page goes. A
  * small model miscopies long ids, looks for a page it was given no id for, and puts each new page inside the last one
@@ -771,7 +773,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           }
           line({ type: "proposal", proposal });
           const inside = family !== null && proposal.tool === "create_page";
-          if (inside) family.set(proposal.id, { title: (proposal.preview as PagePreview).title, short: `pr_${family.size + 1}`, private: (proposal.preview as PagePreview).private, place: placeOf(proposal), text: textKey(proposal.input["markdown"]), round });
+          if (inside) family.set(proposal.id, { title: (proposal.preview as PagePreview).title, short: `pr_${family.size + 1}`, private: (proposal.preview as PagePreview).private, place: placeOf(proposal), text: wordsOf(proposal.input["markdown"]), round });
           const next = inside ? insideIt(family, proposal.id, placeOf(proposal)) : null;
           value = { proposed: next?.proposed ?? proposal.id, note: `Shown to the person as a proposal. Nothing has changed yet: they apply it or discard it after your answer. Don't propose it again.${next === null ? "" : ` ${next.note}`}` };
         }
@@ -843,7 +845,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     }
     // A model that lost its way proposes again what it did in an earlier round.
     const [name, place] = [textKey(input["title"]), placeOf(proposal)];
-    if (made !== null && name !== null && [...(family ?? new Map()).values()].some((p) => p.round < round && p.place === place && p.private === made.private && textKey(p.title) === name && p.text === textKey(input["markdown"]))) throw new ToolError("invalid", proposedSoFar(family!));
+    if (made !== null && name !== null && [...(family ?? new Map()).values()].some((p) => p.round < round && p.place === place && p.private === made.private && textKey(p.title) === name && p.text === wordsOf(input["markdown"]))) throw new ToolError("invalid", proposedSoFar(family!));
     if (made?.private === true) {
       keep.refused = null;
       // As shown: Apply refuses it if the page it goes under is no longer Private by then.

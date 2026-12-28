@@ -705,9 +705,21 @@ describe("a small model's slips with pages inside a page (decision 0174; each se
   });
 
   it("positive: a page proposed again is refused, saying which there are, and those missing still come", async () => {
-    script = [use(newPage("LLMs")), use(newPage("How", { parentId: "pr_1" })), use(newPage("how ", { parentId: "pr_1", markdown: (newPage("How").input as { markdown: string }).markdown }), newPage("LLMs")), use(newPage("Which", { parentId: "pr_1" })), say("Three.")];
+    script = [use(newPage("LLMs")), use(newPage("How", { parentId: "pr_1" })), use(newPage("how ", { parentId: "pr_1", markdown: `${(newPage("How").input as { markdown: string }).markdown}.` }), newPage("LLMs")), use(newPage("Which", { parentId: "pr_1" })), say("Three.")];
     expect(seen(await ask(member, PROMPT, {}, FAMILY)).map(([title]) => title)).toEqual(["LLMs", "How", "Which"]);
     expect(notes().filter((n) => n.startsWith(PROPOSED_ALREADY))).toEqual(Array(2).fill(expect.stringContaining('"LLMs" (pr_1), "How" (pr_2, inside pr_1).')));
+  });
+
+  it("negative: once a database is kept for Private, a page called Private isn't asked about or let through", async () => {
+    await ownAi();
+    script = [use(newPage("LLMs")), use({ ...newPage("Pay"), name: "create_database", input: { title: "Pay", csv: "Name,Pay\nAnn,3\n", private: true } }), use(newPage("Notes", { private: true })), use(newPage("Notes")), say("One.")];
+    expect(seen(await ask(member, PROMPT, {}, FAMILY)).map(([title]) => title)).toEqual(["LLMs"]);
+    expect(notes()).not.toContain(NOT_ASKED_PRIVATE);
+  });
+
+  it("negative: one with a word put right is a second card, not a repeat", async () => {
+    script = [use(newPage("LLMs", { markdown: "Due in March\n\nFor all" })), use(newPage("LLMs", { markdown: "Due in April\n\nFor all" })), say("Two.")];
+    expect(cards(await ask(member, PROMPT, {}, FAMILY)).map((c) => (c.preview as unknown as { markdown: string }).markdown.slice(0, 12))).toEqual(["Due in March", "Due in April"]);
   });
 
   it("negative: Private asked for in any words, earlier or now, or in another language, is kept as before", async () => {

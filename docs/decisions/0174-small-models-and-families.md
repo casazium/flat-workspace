@@ -17,7 +17,7 @@ Chat can propose a page and the pages inside it in one answer ([decision 0173](0
 
 **A new page's card has a short id for the model:** `pr_1` for the first of an answer, then `pr_2`. The card itself keeps its long one. A page inside another comes back with its own title for a name and the outer page's id for the next one, so the id at hand is the one the next page needs. The long id and the title still work as a parent.
 
-**A page proposed again word for word is refused,** when an earlier round proposed it in that place. The model reads which pages it has, and to go on with what is missing. One with other words is a second card, as before, and so are two in the same round.
+**A page proposed again with the same words is refused,** when an earlier round proposed it in that place. The model reads which pages it has, and to go on with what is missing. One with other words is a second card, as before, and so are two in the same round.
 
 **Short ids are taken out of an earlier answer's words** before the model reads them again: the next answer's pages have the same ones.
 
