@@ -75,24 +75,32 @@ const CODE_OR_BREAK = /(?<!`)(`{1,2})(?!`)[^`\n]+\1(?!`)|(?<!\\)(\\+)(?:r\2n|n)(
 const FORMULA = /^(?:abla|earrow|eqq?|geq|leq|otin|subseteq|supseteq|vdash|warrow)(?!\p{L})/u;
 const FORMULA_OR_WORD = /^(?:cong|e|eg|ot|u)(?!\p{L})/u;
 /** As much of a line as is looked at for what a break in it belongs to. */
-const LOOK_BACK = 400;
+const LOOK_BACK = 200;
 
-/** Whether the last of a mark in a line opens a quote: `("One`, and not `5" wide` or `the '90s`. */
-function opened(line: string, mark: string): boolean {
-  const at = line.lastIndexOf(mark);
-  return at !== -1 && (at === 0 || /[\s([{=,:]/.test(line[at - 1]!)) && !/^\d\ds?\b/.test(line.slice(at + 1, at + 5));
+/** The marks that end a quote, by the one that starts it. German has “ at the end, and « too. */
+const ENDS: Readonly<Record<string, string>> = { '"': '"', "'": "'", "“": "”", "„": "“”", "«": "»", "»": "«" };
+/** An apostrophe that a word starts with: the '90s, get 'em. */
+const SHORTENED = /^(?:\d\ds?|em|til|tis|twas|cause)(?![\p{L}\p{N}])/iu;
+
+/** The mark of the quote that is open at the end of some text, given the one open at its start: `("One`, and not `5" wide`. */
+function quoteAfter(open: string | null, text: string, from: number, to: number): string | null {
+  for (let i = from; i < to; i++) {
+    const mark = text[i]!;
+    if (open !== null) {
+      if (ENDS[open]!.includes(mark)) open = null;
+    } else if (Object.hasOwn(ENDS, mark) && (i === 0 || /[\s([{=,:]/.test(text[i - 1]!) || /\\n$/.test(text.slice(Math.max(0, i - 2), i))) && /\S/.test(text[i + 1] ?? "") && !(mark === "'" && SHORTENED.test(text.slice(i + 1, i + 8)))) open = mark;
+  }
+  return open;
 }
 
 /** Whether a "\n" is part of what its line says, by the line before it and what comes after. */
 function meantAsWritten(line: string, after: string): boolean {
-  if (opened(line, '"') || opened(line, "'")) return true;
-  if (line.lastIndexOf("“") > line.lastIndexOf("”") || line.lastIndexOf("«") > line.lastIndexOf("»")) return true;
-  // "The \n character".
-  if (/\s$/.test(line) && /^\s/.test(after)) return true;
+  // "The \n character", and not the spaces that end a line or start one.
+  if (/ $/.test(line) && /^ \S/.test(after)) return true;
   if (FORMULA.test(after) || (FORMULA_OR_WORD.test(after) && (/[\s({=^_]$/.test(line) || line.split("$").length % 2 === 0))) return true;
-  const word = line.slice(line.search(/\S*$/));
+  const word = line.slice(line.lastIndexOf(" ") + 1);
   // `s/a\nb/c/`, and a folder on a drive or a server, whose names may have spaces.
-  return /^["']?s\//.test(word) || (/^\p{Ll}/u.test(after) && (/(?:^|[\s("'])[a-z]:(?:\\|$)/i.test(line) || word.startsWith("\\\\")));
+  return (/^["']?s\//.test(word) && /^\S*\//.test(after)) || (/^\p{Ll}/u.test(after) && (/(?:^|[\s("'])[a-z]:(?:\\|$)/i.test(line) || word.startsWith("\\\\")));
 }
 
 /**
@@ -107,12 +115,17 @@ function withBreaks(text: string): string {
   const likely = new Set([...written.matchAll(LIKELY)].map((m) => m.index + m[0].indexOf("\\")));
   let sure = false;
   let start = 0;
+  /** The quote that is open, as far as the line has been read. */
+  let open: string | null = null;
+  let read = 0;
   const mended = written.replace(CODE_OR_BREAK, (it, marks: string | undefined, slashes: string, tabs: string, at: number) => {
+    const end = at + it.length;
+    open = quoteAfter(open, written, read, at);
+    read = end;
     if (marks !== undefined) return it;
     // Code in a block, that writes a break itself.
     if (slashes.length % 2 === 0) return it.replaceAll("\\\\", "\\");
-    const end = at + it.length;
-    if (meantAsWritten(written.slice(Math.max(start, at - LOOK_BACK), at), written.slice(end - tabs.length, end + 14))) return it;
+    if (open !== null || meantAsWritten(written.slice(Math.max(start, at - LOOK_BACK), at), written.slice(end - tabs.length, end + 80))) return it;
     sure ||= likely.has(at);
     start = end;
     // A formula's row ends in two of its own.

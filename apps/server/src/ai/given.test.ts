@@ -148,6 +148,8 @@ describe("edge cases: line breaks written out", () => {
     ["what code prints", 'One.\\n\\n```python\\nprint("Hello\\nWorld")\\n```', 'One.\n\n```python\nprint("Hello\\nWorld")\n```'],
     ["a break in quotes", String.raw`Use '\n'.join(x).\nThen print.`, "Use '\\n'.join(x).\nThen print."],
     ["a break in curly quotes", String.raw`Say “a\nb” or «c\nd».\n\nThen go.`, "Say “a\\nb” or «c\\nd».\n\nThen go."],
+    ["a break in quotes that start with their other mark", String.raw`Sag »a\nb« dazu.\n\nDann los.`, "Sag »a\\nb« dazu.\n\nDann los."],
+    ["a break in quotes that start a line", String.raw`One.\n\n"a\nb" is it.`, 'One.\n\n"a\\nb" is it.'],
     ["the name of a break", String.raw`One.\n\nThe \n character.`, "One.\n\nThe \\n character."],
     ["what is replaced", String.raw`One.\n\nTry s/a\nb/c/ now.`, "One.\n\nTry s/a\\nb/c/ now."],
     ["a folder with spaces", String.raw`See C:\Program Files\new\app.\n\nThen go`, "See C:\\Program Files\\new\\app.\n\nThen go"],
@@ -158,9 +160,29 @@ describe("edge cases: line breaks written out", () => {
     expect(read(markdown)).toBe(meant);
   });
 
+  it.each([
+    ['"We are ready," Dana said.', "We start in May."],
+    ["The „Start“ im Team.", "Dann «los» und »weiter« gehts."],
+    ["So “one”, ‘two’, 'three' and \"four\": done.", "It's 'five' then."],
+    ["This is for him, s/he knows.", "They, s/he.", "Next"],
+  ])("goes on after quotes that are closed: %s", (...lines) => {
+    expect(read(`# Notes\\n\\n${lines.join("\\n\\n")}\\n\\n- Ask early`)).toBe(`# Notes\n\n${lines.join("\n\n")}\n\n- Ask early`);
+  });
+
+  it("goes on after code whose strings end after a space, to the end of its block", () => {
+    const code = ["```python", 'who = input("Your name: ")', 'print(", ".join(who))', "print('Total: ', 5)", "```", "After."];
+    expect(read(`Run.\\n\\n${code.join("\\n")}`)).toBe(`Run.\n\n${code.join("\n")}`);
+  });
+
+  it("two spaces that end a line are not a space on each side", () => {
+    expect(read(String.raw`One.\n\nRoses  \n  are red`)).toBe("One.\n\nRoses  \n  are red");
+  });
+
   it("takes a mark after a number, and one that shortens a year, for no quote", () => {
     expect(read(String.raw`A 5" pipe.\n\nNext`)).toBe('A 5" pipe.\n\nNext');
     expect(read(String.raw`In the '90s.\n\nNext`)).toBe("In the '90s.\n\nNext");
+    expect(read(String.raw`Go get 'em.\n\nNext`)).toBe("Go get 'em.\n\nNext");
+    expect(read(String.raw`Press the " key.\n\nNext`)).toBe('Press the " key.\n\nNext');
     // A quote is over where its line is.
     expect(read(String.raw`Dana's plan.\n\n"Go."\n\nIt's done.`)).toBe('Dana\'s plan.\n\n"Go."\n\nIt\'s done.');
   });

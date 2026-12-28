@@ -19,7 +19,7 @@ Where chat takes Markdown for a page, line breaks that came written out are made
 - **Where it can't be told, the text stays as it was.** A first heading followed by a small letter is one such, as in `# The file\name`. The card shows it, and nothing is made before Apply.
 - **Tables are mended where they are read,** as before, for chat and MCP alike. A page's text through MCP is the caller's own and stays as written.
 
-What the rule can still get wrong is code or a pattern outside quotes and code marks, in text with no real line break: `Send Hello.\nWorld to it`, or a folder with neither a drive nor a server, such as `docs\new`, in text that is mended for another break.
+What the rule can still get wrong is code or a pattern outside quotes and code marks, in text with no real line break: `Send Hello.\nWorld to it`, or a folder with neither a drive nor a server, such as `docs\new`, in text that is mended for another break. And it leaves the breaks inside a quotation of several paragraphs as they came, since it can't tell them from those of a quoted piece of code.
 
 ## Alternatives considered
 
