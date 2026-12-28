@@ -16,7 +16,9 @@ The reading can be wrong, so it is only used to ask, and only where the answer p
 
 **It isn't done where anything may be Private**, since a model told to go on may write that where others see it: where the AI may see Private pages, where the person's words may ask for Private or aren't plainly English ([decision 0174](0174-small-models-and-families.md)), where the answer meant anything for Private or made a call too broken to tell, or after the chat's first message, as an earlier answer may have used a Private page. A single `private` nobody asked for is a slip, as in decision 0174, and doesn't count. Nor when too few tool calls are left.
 
-**A page proposed again with other text is asked about once.** The model may have lost count, or be putting its text right. If it makes the call again, it is a second card. A model that was putting its text right and doesn't make it again leaves the first card, which the person sees before applying it. This changes [decision 0174](0174-small-models-and-families.md), where it was one at once.
+**A call that can't be read isn't taken for a Private one where nothing can be Private.** With nothing in the broken call to go by, the server took it for one, and refused pages the person had asked for. It still does where the AI may see Private pages or the person's words may ask for one, and always where the call says Private.
+
+**A page proposed again with other text is asked about, once for each wording.** The model may have lost count, or be putting its text right. If it makes the call again, it is a second card. A model that was putting its text right and doesn't make it again leaves the first card, which the person sees before applying it. This changes [decision 0174](0174-small-models-and-families.md), where it was one at once.
 
 **Narrow and unbroken spaces in a title chat proposes become plain ones**, and in the name of the page it goes in.
 

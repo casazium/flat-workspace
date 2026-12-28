@@ -164,7 +164,7 @@ type Renames = { round: number; readonly of: Map<string, Renamed> };
 type Held = { /** The first round it was refused in: later ones wait for it. */ readonly round: number; readonly title: string | null; readonly heading: string | null; /** From a call too broken to tell what it was: a Private page may be what comes back, too. */ readonly unknown: boolean };
 type KeepPrivate = { refused: number | null; onlyAsked: boolean; /** Tables meant for Private that were refused or sent back, until each is offered there. */ tables: Held[]; /** This round's calls that ask for Private, or for a place under the person's own Private pages. */ meant: ReadonlySet<ToolCall>; readonly titles: Set<string | null>; readonly texts: Set<string | null> };
 /** The round in which an answer's new pages without text, or with a line of it, were asked about; and the person's message. */
-type Asked = { noText: number | null; /** The same for tables of one column. */ oneColumn: number | null; readonly said: string; /** Pages the model called Private for no reason that others will see: the calls it was left out of, and whether the next one is such a page. */ readonly strays: { calls: Set<ToolCall>; next: boolean }; /** The pages it proposed again with other text, by title and place, and the round it was asked about each. */ readonly twice: Map<string, number> };
+type Asked = { noText: number | null; /** The same for tables of one column. */ oneColumn: number | null; readonly said: string; /** Pages the model called Private for no reason that others will see: the calls it was left out of, and whether the next one is such a page. */ readonly strays: { calls: Set<ToolCall>; next: boolean }; /** The pages it proposed again with other text, each by title, place and text, and the round it was asked about it. */ readonly twice: Map<string, number> };
 /** The new pages this answer has proposed, by their cards' ids: another may be put inside one (decision 0173). */
 type Family = Map<string, { title: string; /** Its id for the model: "pr_1" for the first. */ short: string; private: boolean; /** What it goes inside: a proposed page's card, a page, or nothing. */ place: string | null; text: string; round: number }>;
 /** A page's letters and digits: written again, a model changes a mark or a space. */
@@ -215,13 +215,14 @@ const textKey = (value: unknown): string | null => (typeof value === "string" &&
 const oneLine = (key: string, said: string): boolean => key.length < SHORT_LINE && !key.includes("\n") && !said.includes(key);
 /**
  * Whether calls too broken to read may have asked for a Private page: `private` with anything but a no, or a parent
- * that is one of the person's own Private pages. With nothing of the call to go by, it may have.
+ * that is one of the person's own Private pages. With nothing of the call to go by, it may have, unless nothing in this
+ * answer can be Private (decision 0176).
  */
-async function mayBePrivate(pool: pg.Pool, caller: Caller, raw: string): Promise<boolean> {
+async function mayBePrivate(pool: pg.Pool, caller: Caller, raw: string, nothing: boolean): Promise<boolean> {
   const plain = raw.replace(/\\+"/g, '"');
-  if (!plain.includes("{")) return true;
+  if (!plain.includes("{")) return !nothing;
   const answers = [...plain.matchAll(/\bprivate["']?\s*[:=]\s*/gi)].map((m) => plain.slice(m.index + m[0].length, m.index + m[0].length + 10));
-  if (answers.some((a) => !/^(?:""|''|["']?(?:false|no|none|null|0)\b)/i.test(a))) return true;
+  if (answers.some((a) => !(nothing && a === "") && !/^(?:""|''|["']?(?:false|no|none|null|0)\b)/i.test(a))) return true;
   const parents = [...plain.matchAll(/["']?parentId["']?\s*[:=]\s*["']?([\w-]{1,64})/gi)].map((m) => m[1]!);
   if (parents.length === 0) return false;
   const { rowCount } = await pool.query("SELECT 1 FROM app.page WHERE id = ANY($1) AND workspace_id = $2 AND scope = 'private'", [parents, caller.workspaceId]);
@@ -514,12 +515,14 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     let toldMissing = false;
     /** Whether the tab was told that a Private page isn't allowed. */
     let refusedPrivate = false;
+    /** This AI hasn't seen a Private page and may not, and nothing the person wrote may ask for one (decision 0174). */
+    const nothingCanBePrivate = () => !mayKnowPrivate && !caller.privateAllowed && nothingPrivate(asks);
     /**
      * Whether this round says nothing. A writer's input counts only where it can't hold what was meant for Private: it
      * doesn't say so, this AI can't know any, and nothing the person wrote may ask for it (decision 0174).
      */
     const wordless = () => {
-      const open = !mayKnowPrivate && !caller.privateAllowed && nothingPrivate(asks) && !/"private"\s*:\s*(?!false\b)/i.test(words);
+      const open = nothingCanBePrivate() && !/"private"\s*:\s*(?!false\b)/i.test(words);
       return saysNothing(words, open ? offered : offered.filter((t) => READS.has(t.name)), asks);
     };
     /**
@@ -528,7 +531,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
      * where others see it.
      */
     const leftOut = (): string[] => {
-      if (family === null || family.size === 0 || mayKnowPrivate || caller.privateAllowed || !nothingPrivate(asks) || holds(keep) || refusedPrivate) return [];
+      if (family === null || family.size === 0 || !nothingCanBePrivate() || holds(keep) || refusedPrivate) return [];
       const names = pagesAsked(said);
       const without = withoutPage(names, [...family.values()].map((p) => p.title));
       return without.length < names.length || family.size === 1 ? without : [];
@@ -644,7 +647,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           // others see it. A table may come back as text on an open page, or as rows, which nothing else would tell.
           for (const one of garbledCalls(raw_)) {
             const kind = databases ? garbledKind(one) : "page";
-            if (kind === null || !(await mayBePrivate(pool, caller, one))) continue;
+            if (kind === null || !(await mayBePrivate(pool, caller, one, nothingCanBePrivate()))) continue;
             if (kind !== "page") keep.tables.push({ round: renames.round, title: null, heading: null, unknown: kind === "unknown" });
             if (kind !== "table") {
               if (keep.refused === null) keep.onlyAsked = true;
@@ -919,7 +922,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     const [name, place] = [textKey(input["title"]), placeOf(proposal)];
     const before = made === null || name === null ? [] : [...(family ?? new Map()).values()].filter((p) => p.round < round && p.place === place && p.private === made.private && textKey(p.title) === name);
     if (before.some((p) => p.text === wordsOf(input["markdown"]))) throw new ToolError("invalid", proposedSoFar(family!));
-    const twice = JSON.stringify([name, place, made?.private]);
+    const twice = JSON.stringify([name, place, made?.private, wordsOf(input["markdown"])]);
     if (before.length > 0 && (asked.twice.get(twice) ?? round) >= round) {
       asked.twice.set(twice, round);
       throw new ToolError("invalid", PROPOSED_OTHERWISE);

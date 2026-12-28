@@ -872,6 +872,32 @@ describe("pages the person named that were left out (decision 0176; seen of gpt-
     await notTold(PETS);
   });
 
+  it("positive: also after a call that couldn't be read and says nothing of Private", async () => {
+    for (const raw of [undefined, "", "unexpected end of input", '{"title":"Dogs","markdown":"a "b""}', '{"title":"Dogs","private":']) {
+      script = [use(newPage("Pets")), () => [{ stop: "garbled", usage: USAGE, ...(raw === undefined ? {} : { raw }) }], use(newPage("Cats")), say("Two."), use(newPage("Dogs"), newPage("Birds")), say("Four.")];
+      expect(titles(await ask(member, PETS, {}, FAMILY)), String(raw)).toEqual(["Pets", "Cats", "Dogs", "Birds"]);
+    }
+  });
+
+  it("negative: but not after one that says Private, or where the person or the AI may mean it", async () => {
+    const broken = (raw: string) => () => [{ stop: "garbled" as const, usage: USAGE, raw }];
+    script = [use(newPage("Pets")), broken('{"title":"Cats","private":true,"x'), say("One."), say("Never asked.")];
+    expect(titles(await notTold(PETS))).toEqual(["Pets"]);
+    // Asked for in Private, or by an AI that may see Private pages: made again without saying so, it isn't offered.
+    script = [broken(""), use(newPage("Cats")), say("None."), say("Never asked.")];
+    expect(titles(await notTold("Create the private pages: Cats, Dogs"))).toEqual([]);
+    await pool.query("DELETE FROM app.ai_setting WHERE workspace_id = $1", [WS]);
+    script = [broken(""), use(newPage("Cats")), say("None."), say("Never asked.")];
+    expect(titles(await notTold(PETS))).toEqual([]);
+  });
+
+  it("negative: each new wording of a page there is a card for is asked about, not only the first", async () => {
+    const worded = (n: number) => use(newPage("Pets", { markdown: `Wording ${n}\n\nof it` }));
+    script = [use(newPage("Pets")), worded(1), worded(2), worded(3), worded(3), say("Two.")];
+    expect(titles(await ask(member, "Create a page about pets", {}, FAMILY))).toEqual(["Pets", "Pets"]);
+    expect(resultsSent().filter((r) => r.content.startsWith(PROPOSED_OTHERWISE))).toHaveLength(3);
+  });
+
   it("negative: a change it proposed already isn't a second card when it goes on", async () => {
     const pageId = await page(member);
     const more = () => use(call("append_to_page", { pageId, markdown: "More" }));
