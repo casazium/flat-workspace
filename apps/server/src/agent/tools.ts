@@ -1067,8 +1067,7 @@ export async function trashRow({ pool }: ToolDeps, caller: Caller, input: { rowI
 // check it, and shown to the person, who applies it or not. What is shown is what would go in: the Markdown as it
 // will read once written, with what can't be kept listed, and for a change in place, what it takes out.
 
-/** Blocks as Markdown, naming only the people and pages the person may know. */
-/** Blocks as a card shows them, for the person to read. */
+/** Blocks as a card shows them, for the person to read, naming only the people and pages they may know. */
 async function asRead(pool: pg.Pool, caller: Caller, blocks: readonly unknown[]): Promise<string> {
   const doc = { type: "doc", content: blocks.length === 0 ? [{ type: "paragraph" }] : blocks };
   const named = namedIn(doc);

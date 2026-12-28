@@ -299,9 +299,20 @@ describe("positive: for a person to read", () => {
 
   it("writes marks as stars also beside a sign or another mark, and as code whatever is in it", () => {
     expect(md(p(t("Note:", "bold"), t(" read it")))).toBe("<strong>Note:</strong> read it");
-    expect(shown(p(t("Note:", "bold"), t(" "), t("(why?)", "italic"), t(" "), t("Both!", "bold", "italic"), t(" "), t("Gone.", "strike"), t(" "), t("Old!", "bold", "strike")))).toBe("**Note:** *(why?)* ***Both!*** ~~Gone.~~ ~~**Old!**~~");
+    expect(shown(p(t("Note:", "bold"), t(" "), t("(why?)", "italic"), t(" "), t("Both!", "bold", "italic"), t(" "), t("Gone.", "strike"), t(" "), t("Old!", "bold", "strike")))).toBe("**Note:** *(why?)* ***Both!*** ~~Gone.~~ **~~Old!~~**");
     expect(shown(p(t("a\\nb*", "inlineCode"), t(" "), t("c", "underline")))).toBe("`a\\nb*` <u>c</u>");
     expect(shown(p(t("Run!", "inlineCode", "bold")))).toBe("**`Run!`**");
+  });
+
+  it("opens and closes a mark once around what else is in it", () => {
+    expect(shown(p(t("Use ", "bold"), t("npm install", "bold", "inlineCode"), t(" first", "bold")))).toBe("**Use `npm install` first**");
+    expect(shown(p(t("Note: ", "bold"), t("really", "bold", "italic"), t(" important", "bold")))).toBe("**Note: *really* important**");
+    expect(shown(p(t("a", "italic"), t("b", "italic", "bold"), t("c", "bold")))).toBe("*a**b*****c**");
+    // The longest goes around.
+    expect(shown(p(t("a", "bold", "italic"), t(" b", "italic")))).toBe("***a** b*");
+    expect(shown(p(t("See ", "bold"), link("the docs", "https://x.test", "bold"), t(" first", "bold")))).toBe("**See [the docs](https://x.test) first**");
+    expect(shown(p(link("a ", "https://x.test"), link("b!", "https://x.test", "bold"), link("c", "https://y.test")))).toBe("[a **b!**](https://x.test)[c](https://y.test)");
+    expect(shown(p(t("By ", "bold"), { type: "mention", attrs: { kind: "user", targetId: "u_1" }, marks: [{ type: "bold" }] } as Json, t("!")))).toMatch(/^\*\*By \[@Ada Lovelace\]\([^)]*\)\*\*!$/);
   });
 
   it("writes links, cards, images and names with their addresses as they are", () => {
@@ -338,8 +349,9 @@ describe("edge cases: for a person to read", () => {
     expect(shown({ type: "table", content: [{ type: "tableRow", content: [cell(true, p(...broken))] }] })).toBe("| One!<br>Two |\n| --- |");
   });
 
-  it("writes a line end inside text as a space, in code too", () => {
-    expect(shown(p(t("a\r\nb\nc"), t("d\ne", "inlineCode")))).toBe("a b c`d e`");
+  it("breaks a line that ends inside text, as the page does, but not in a heading, a cell or a name", () => {
+    expect(shown(p(t("Roses are red\r\nViolets are blue")), { type: "quote", content: [p(t("a\nb"))] })).toBe("Roses are red\nViolets are blue\n\n> a\n> b");
+    expect(shown({ type: "heading", attrs: { level: 2 }, content: [t("a\nb")] }, { type: "table", content: [{ type: "tableRow", content: [cell(true, p(t("c\nd")))] }] })).toBe("## a b\n\n| c d |\n| --- |");
     expect(shown({ type: "image", attrs: { url: "https://x.test/a.png", alt: "Us\nboth" } })).toBe("![Us both](https://x.test/a.png)");
   });
 

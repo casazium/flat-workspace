@@ -11,7 +11,7 @@ On staging, a card for a new page began "Welcome aboard\!". The page itself was 
 
 ## Decision
 
-**A card's text is written for the person:** the same Markdown, without escapes, with stars for bold also beside a sign, addresses as they are, and a line break as a new line. Only a pipe in a table's cell keeps its backslash, or it would look like another column.
+**A card's text is written for the person:** the same Markdown, without escapes in text, with stars for bold also beside a sign and once around all that is bold, addresses as they are, and a line that breaks on the page as a new line. A pipe in a table's cell keeps its backslash, or it would look like another column, and a break in a cell or a heading is `<br>`.
 
 **Nothing reads it back.** Apply takes the text the model wrote, as before. What agents read of a page, and exports, keep their escapes.
 
@@ -19,4 +19,4 @@ On staging, a card for a new page began "Welcome aboard\!". The page itself was 
 
 ## Consequences
 
-- A star that is text looks on the card like one that makes text bold. The page shows which it is.
+- A sign that is text looks on the card like one that means something: a star, or a `#`, `-` or `>` where a line starts. The page shows which it is.

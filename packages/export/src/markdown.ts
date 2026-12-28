@@ -1,4 +1,4 @@
-import type { Node as PMNode } from "prosemirror-model";
+import type { Mark, Node as PMNode } from "prosemirror-model";
 
 /**
  * Our document as Markdown, for a model to read (docs/design/m6-ai-mcp.md, "Markdown, both ways"): CommonMark with
@@ -153,6 +153,9 @@ function restores(parent: PMNode): boolean {
 
 /** An id in a dialect address, encoded so no character of it can end the address. */
 const idPart = (id: string) => encodeURIComponent(id).replace(/[()!'*~]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+
+/** Marks as a person reads them. */
+const READ_AS: Readonly<Record<string, readonly [string, string]>> = { bold: ["**", "**"], italic: ["*", "*"], strike: ["~~", "~~"], underline: ["<u>", "</u>"] };
 
 class Writer {
   readonly names: Names;
@@ -376,6 +379,7 @@ class Writer {
 
   /** A text block's content on one line: hard breaks are `<br>`. */
   inline(node: PMNode, place: Place): string {
+    if (this.plain) return this.read(node, place);
     const segments: Segment[] = [];
     node.forEach((child) => {
       if (child.isText) {
@@ -383,7 +387,7 @@ class Writer {
         const link = child.marks.find((m) => m.type.name === "link");
         segments.push({ text: child.text!, marks, href: link === undefined ? null : (link.attrs["href"] as string) });
       } else if (child.type.name === "hardBreak") {
-        segments.push({ atom: this.plain && place === "flow" ? "\n" : "<br>" });
+        segments.push({ atom: "<br>" });
       } else {
         segments.push({ atom: this.mention(child) });
       }
@@ -414,6 +418,35 @@ class Writer {
     return out;
   }
 
+  /** The same for a person: each mark opens and closes once, around all it covers, and a line that breaks on the page breaks. */
+  private read(node: PMNode, place: Place): string {
+    const children = node.content.content.map((child) => ({ child, marks: child.marks.filter((m) => m.type.name !== "inlineCode") }));
+    const signs = (m: Mark): readonly [string, string] => (m.type.name === "link" ? ["[", `](${m.attrs["href"] as string})`] : READ_AS[m.type.name]!);
+    /** How many of the next children in a row have it: the longest goes around the others. */
+    const reach = (m: Mark, from: number) => {
+      let to = from;
+      while (to < children.length && children[to]!.marks.some((o) => o.eq(m))) to++;
+      return to;
+    };
+    let out = "";
+    const open: Mark[] = [];
+    children.forEach(({ child, marks }, i) => {
+      const kept = open.findIndex((m) => !marks.some((o) => o.eq(m)));
+      for (const m of kept === -1 ? [] : open.splice(kept).toReversed()) out += signs(m)[1];
+      const more = marks.filter((m) => !open.includes(m) && !open.some((o) => o.eq(m))).map((m) => ({ m, to: reach(m, i) }));
+      for (const { m } of more.sort((a, b) => b.to - a.to)) {
+        out += signs(m)[0];
+        open.push(m);
+      }
+      const text = child.isText ? child.text!.replace(/\r\n?|\n/g, place === "flow" ? "\n" : " ") : null;
+      if (text !== null) out += child.marks.some((m) => m.type.name === "inlineCode") ? codeSpan(text) : text;
+      else if (child.type.name === "hardBreak") out += place === "flow" ? "\n" : "<br>";
+      else out += this.mention(child);
+    });
+    for (const m of open.toReversed()) out += signs(m)[1];
+    return out;
+  }
+
   private mention(node: PMNode): string {
     const kind = node.attrs["kind"] as string;
     const id = node.attrs["targetId"] as string;
@@ -428,13 +461,12 @@ class Writer {
 
   /** One run of text with the same marks. Bold, italic and strike are Markdown when that reads back safely, else HTML. */
   private text(segment: Extract<Segment, { text: string }>, before: string, atStart: boolean, atEnd: boolean, place: Place, inLink = false): string {
-    const { marks } = segment;
-    const text = this.plain ? segment.text.replace(/[\r\n]+/g, " ") : segment.text;
+    const { text, marks } = segment;
     // Inline code can't be Markdown's with a line break in it (the break would end the line, and a container's prefix
     // with it), in a table cell with a pipe or backslash (GitHub splits the row before reading code), or in a link's
     // text with a bracket (`[`]:`…` reads as a reference definition): it is HTML then, its text escaped as any text,
     // a break as a character reference.
-    const html = !this.plain && (/[\r\n]/.test(text) || (place === "cell" && /[|\\]/.test(text)) || (inLink && /[[\]]/.test(text)));
+    const html = /[\r\n]/.test(text) || (place === "cell" && /[|\\]/.test(text)) || (inLink && /[[\]]/.test(text));
     const code = marks.has("inlineCode") && !html;
     const wrapped = marks.size > 0;
     let body = code ? codeSpan(text) : this.said(text, atStart && !wrapped, atEnd && !wrapped);
@@ -444,11 +476,11 @@ class Writer {
     const strike = marks.has("strike");
     // Markdown's own delimiters open and close only beside letters or digits, and never right after another.
     // Not around code: written as HTML, it starts and ends with a tag, which `*` beside it can't open or close on.
-    const markdown = this.plain || (!marks.has("inlineCode") && ALNUM_START.test(text) && ALNUM_END.test(text) && !/[*~]$/.test(before));
+    const markdown = !marks.has("inlineCode") && ALNUM_START.test(text) && ALNUM_END.test(text) && !/[*~]$/.test(before);
     if (markdown && (bold || italic)) {
       const stars = bold && italic ? "***" : bold ? "**" : "*";
       body = `${stars}${body}${stars}`;
-      if (strike) body = this.plain ? `~~${body}~~` : `<s>${body}</s>`;
+      if (strike) body = `<s>${body}</s>`;
     } else if (markdown && strike) {
       body = `~~${body}~~`;
     } else {
@@ -468,7 +500,7 @@ export function writeMarkdown(doc: PMNode, names: Names, paths: Paths | null = n
 
 /**
  * The document for a person to read before it is made (decision 0180): the same Markdown, without what is only there for
- * a program to read it back by. No escapes, and bold is `**` also beside a sign. Never read it back: a star that is text
+ * a program to read it back by. No escapes in text, and bold is `**` also beside a sign. Never read it back: a star that is text
  * looks like one that isn't.
  */
 export const readable = (doc: PMNode, names: Names): string => written(doc, new Writer(names, null, true)).markdown;
