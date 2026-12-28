@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AiError } from "./errors.ts";
-import { CLAIMED_TURN, chatTurn, inlineTurn, SYSTEM_PROMPT, WRITTEN_CALL_TURN } from "./prompts.ts";
+import { BLANK_TURN, CLAIMED_TURN, chatTurn, inlineTurn, SYSTEM_PROMPT, WRITTEN_CALL_TURN } from "./prompts.ts";
 import { chunks, scriptedProvider, standinProvider } from "./standin.ts";
 import type { StreamEvent, StreamRequest } from "./types.ts";
 
@@ -48,6 +48,15 @@ describe("positive", () => {
     const caught = [{ role: "assistant", text: "x" }, CLAIMED_TURN] as const;
     for (const said of [await chat("[[claims]]"), await chat("[[boasts]]"), await chat("[[boasts]]", ...caught)]) expect(said.events.map((e) => (e.type === "text" ? e.text : "")).join("")).toBe("I renamed the page.");
     expect((await chat("[[claims]]", ...caught)).events[0]).toEqual(proposed);
+    // And for an answer that says nothing.
+    const silent = [{ role: "assistant", text: "x" }, BLANK_TURN] as const;
+    const looked = { role: "tool", results: [{ callId: "c", content: "{}", error: false }] } as const;
+    for (const marker of ["[[blank]]", "[[mute]]"]) {
+      expect((await chat(marker)).events[0]).toMatchObject({ type: "tools", calls: [{ name: "search" }] });
+      expect((await chat(marker, looked)).events.map((e) => e.type)).toEqual(["done"]);
+    }
+    expect((await chat("[[blank]]", looked, ...silent)).events.map((e) => (e.type === "text" ? e.text : "")).join("")).toBe("I found nothing about that.");
+    expect((await chat("[[mute]]", looked, ...silent)).events.map((e) => e.type)).toEqual(["done"]);
     expect(last(await chat("[[stubborn]]", ...told))).toMatchObject({ type: "done", stop: "written" });
   });
 

@@ -1,5 +1,5 @@
 import { may, type Role } from "@workspace/access";
-import { AiError, bytesOf, chatPrompt, chatTurn, CLAIMED_TURN, claimsChange, costOf, EARLIER_STATES, EARLIER_TOOLS, earlierCall, managedCharge, MAX_EARLIER, MAX_MESSAGE, PromptError, worstCase, type AssistantTurn, type ModelUsage, type EarlierProposal, type NamedPage, type ToolCall, type ToolResult, type ToolSpec, type Turn, GARBLED_CALL_TURN, WRITTEN_CALL_TURN } from "@workspace/ai";
+import { AiError, BLANK_TURN, bytesOf, chatPrompt, chatTurn, CLAIMED_TURN, claimsChange, costOf, EARLIER_STATES, EARLIER_TOOLS, earlierCall, managedCharge, MAX_EARLIER, MAX_MESSAGE, PromptError, saysNothing, worstCase, type AssistantTurn, type ModelUsage, type EarlierProposal, type NamedPage, type ToolCall, type ToolResult, type ToolSpec, type Turn, GARBLED_CALL_TURN, WRITTEN_CALL_TURN } from "@workspace/ai";
 import { styleNamed, type NumberStyle } from "@workspace/schema/numbers";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -78,6 +78,12 @@ export const NO_TEXT_YET = "Nothing was proposed yet: this page would have no te
 export const ONE_LINE = "Nothing was proposed yet: this page would have only one short line. Make the call again with the whole page written out, telling its readers about its subject. If the person gave you that line or wants no more, make the same call again.";
 /** A line shorter than this is short. */
 export const SHORT_LINE = 150;
+/** Shown when the model said nothing, and nothing again once told so (decision 0175). */
+export const BLANK_AGAIN = "the AI model stopped without finishing its answer. Ask again, perhaps in other words";
+/** What it reads when, told to go on, it makes a call again that is a card already. */
+export const CARD_ALREADY = "Nothing was proposed: this answer already has a card for exactly this. Go on with what is still missing, or answer.";
+/** The tools that only read. */
+const READS = new Set(["search", "list_pages", "get_page", "get_database", "get_rows", "summarize_rows"]);
 /** Shown when the model's calls couldn't be read, asked once to make the call again. */
 export const GARBLED_AGAIN = "this model prepared a change that couldn't be read, so nothing was changed. Ask again, perhaps for less at once";
 export const GARBLED_AFTER = "this model prepared a change that couldn't be read, so the rest of the answer couldn't be finished. What it proposed can still be applied";
@@ -499,10 +505,27 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     let words = "";
     /** An answer that claimed a change it didn't propose, once the model was told so. */
     let claim: string | null = null;
-    const line = (event: ChatEvent) => {
+    /** Whether it was told, in this answer, that it said nothing; and whether nothing has come of that yet. */
+    let blank = false;
+    let quiet = false;
+    /** Whether the tab was told that a Private page isn't allowed. */
+    let refusedPrivate = false;
+    /**
+     * Whether this round says nothing. A writer's input counts only where it can't hold what was meant for Private: it
+     * doesn't say so, this AI can't know any, and nothing the person wrote may ask for it (decision 0174).
+     */
+    const wordless = () => {
+      const open = !mayKnowPrivate && !caller.privateAllowed && nothingPrivate(asks) && !/"private"\s*:\s*(?!false\b)/i.test(words);
+      return saysNothing(words, open ? offered : offered.filter((t) => READS.has(t.name)), asks);
+    };
+    const line = (given: ChatEvent) => {
+      // Asked to go on, it couldn't: what it proposed before stands as a whole answer.
+      const event: ChatEvent = quiet && proposed && given.type === "error" && !TOLD.has(given.code) ? { type: "done", stop: "end" } : given;
+      if (event.type === "step" || event.type === "text") quiet = false;
+      if (event.type === "private") refusedPrivate = true;
       if (event.type === "proposal") proposed = true;
       // The second try came to nothing: the first answer was whole, so it comes back, and the tab says what it didn't do.
-      const lost = claim !== null && !proposed && ((event.type === "error" && !TOLD.has(event.code)) || (event.type === "done" && (event.stop !== "end" || words.trim() === "")));
+      const lost = claim !== null && !proposed && ((event.type === "error" && !TOLD.has(event.code)) || (event.type === "done" && (event.stop !== "end" || wordless())));
       const events: ChatEvent[] = lost ? [{ type: "restart", claim: "back" }, { type: "text", text: claim! }, { type: "done", stop: "end" }] : [event];
       if (!raw.destroyed) raw.write(events.map((e) => `${JSON.stringify(e)}\n`).join(""));
     };
@@ -513,6 +536,8 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     const family: Family | null = families ? new Map() : null;
     const keep: KeepPrivate = { refused: null, onlyAsked: false, tables: [], meant: new Set(), titles: new Set(), texts: new Set() };
     const asked: Asked = { noText: null, oneColumn: null, said: said.toLowerCase(), strays: { calls: new Set(), next: false } };
+    /** The calls that came to a card, as they were made. */
+    const carded = new Set<string>();
     let calls = 0;
     let spent = 0;
     let warned = false;
@@ -631,6 +656,19 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
             turns = [...turns, { role: "assistant", text: words }, CLAIMED_TURN];
             continue;
           }
+          // It ended without a word: told once, it finishes. Not where anything was meant for Private: told to go on, it may
+          // write that where others see it, in words this server doesn't know for the same. Nor at the second try of an
+          // answer that claimed a change, which gives the first one back.
+          if (stop === "end" && (claim === null || proposed) && wordless()) {
+            if (words !== "") line({ type: "restart" });
+            if (!blank && !holds(keep) && calls < MAX_CALLS) {
+              blank = quiet = true;
+              turns = [...turns, { role: "assistant", text: "(No answer.)" }, BLANK_TURN];
+              continue;
+            }
+            // A card says what was proposed, and the tab why nothing Private was; without either there is nothing to see.
+            if (!proposed && !refusedPrivate) return line({ type: "error", code: "blank", message: BLANK_AGAIN });
+          }
           return line({ type: "done", stop });
         }
 
@@ -692,7 +730,14 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
             results.push({ callId: call.id, content: NOT_ASKED_PRIVATE, error: true });
             continue;
           }
-          results.push(await run(actor, call, offered, line, cited, renames, keep, asked, numbers, family));
+          const same = `${call.name} ${JSON.stringify(call.input)}`;
+          if (blank && carded.has(same)) {
+            results.push({ callId: call.id, content: CARD_ALREADY, error: true });
+            continue;
+          }
+          const result = await run(actor, call, offered, line, cited, renames, keep, asked, numbers, family);
+          if (!result.error && !READS.has(call.name)) carded.add(same);
+          results.push(result);
         }
         if (calls > MAX_CALLS) {
           // Told once to answer with what it has; asking again after that ends the answer here.
