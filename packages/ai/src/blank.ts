@@ -1,7 +1,7 @@
 import type { ToolSpec } from "./types.ts";
 
-/** The longest answer read for a tool's input: a search or a page's id is short. */
-const MOST = 1_000;
+/** The longest answer read for a tool's input: a new page's text can be long. */
+const MOST = 100_000;
 
 /**
  * Whether an answer says nothing (decision 0175): it has no words, or is only the input of one of the tools offered,

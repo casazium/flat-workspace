@@ -1668,6 +1668,29 @@ describe("an answer that says nothing (decision 0175; seen of gpt-oss:20b)", () 
     expect(await askAs("Make a private page")).toEqual(["step", "blank"]);
   });
 
+  it("a page written out as text: positive, it is made after all where nothing may be Private; negative, it stays where something may be", async () => {
+    const text = JSON.stringify({ title: "Uses", markdown: "One\n\nTwo" });
+    const PLAIN = "Create a page about the uses";
+    const tried = async (words: string, written = text, messages?: unknown[]) => {
+      script = [say(written), use(call("create_page", { title: "Uses", markdown: "One\n\nTwo" })), say("There.")];
+      return heard(await ask(member, words, messages === undefined ? {} : { messages })).slice(1);
+    };
+    // A managed AI may know Private pages.
+    expect(await tried(PLAIN)).toEqual(["done"]);
+    await ownAi();
+    expect(await tried(PLAIN)).toEqual(["restart", "step", "proposal", "There.", "done"]);
+    expect(await tried(PLAIN, JSON.stringify({ title: "Uses", private: false }))).toContain("restart");
+    for (const said of [true, "yes", null]) expect(await tried(PLAIN, JSON.stringify({ title: "Uses", private: said })), String(said)).toEqual(["done"]);
+    expect(await tried("Create a page about the uses, for me only")).toEqual(["done"]);
+    expect(await tried("", text, [{ role: "user", text: "Read the plan" }, { role: "assistant", text: "Ann leaves." }, { role: "user", text: PLAIN }])).toEqual(["done"]);
+    await pool.query("INSERT INTO app.ai_person_setting (user_id, workspace_id, private_allowed) VALUES ($1, $2, true) ON CONFLICT (user_id, workspace_id) DO UPDATE SET private_allowed = true", [member.id, WS]);
+    try {
+      expect(await tried(PLAIN)).toEqual(["done"]);
+    } finally {
+      await pool.query("DELETE FROM app.ai_person_setting WHERE user_id = $1", [member.id]);
+    }
+  });
+
   it("negative: a second try that can't start leaves the card and no fault, and one that breaks off says so", async () => {
     const pageId = await page(owner);
     const rename = use(call("rename_page", { pageId, title: "New" }));

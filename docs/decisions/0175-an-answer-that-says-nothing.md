@@ -10,13 +10,13 @@ A small model that searches a few times sometimes ends its answer without a word
 
 ## Decision
 
-**The model is told once.** An answer without words, or that is only the input of a tool that reads, is taken back. The model is told to finish: go on with what is missing, or say what it found, or that it found nothing. What it already proposed stays, and the same call made again isn't a second card.
+**The model is told once.** An answer without words, or that is only the input of a tool, is taken back. The model is told to finish: go on with what is missing, or say what it found, or that it found nothing. What it already proposed stays, and the same call made again isn't a second card.
 
 **Said nothing again, the person is told:** "The AI model stopped without finishing its answer. Ask again, perhaps in other words." Beside a card the answer just ends, as before, since the card says what was proposed. The same goes for a second try that fails before it does anything.
 
 This isn't done:
 
-- where anything in the answer was meant for Private, refused or proposed: told to go on, a model may write it again for others to see, in other words. For the same reason a bare input of a tool that writes is left as it is;
+- where anything in the answer was meant for Private, refused or proposed: told to go on, a model may write it again for others to see, in other words. For the same reason a bare input of a tool that writes is left as it is, unless it doesn't say Private, this AI can't know any Private page, and nothing the person wrote may ask for one ([decision 0174](0174-small-models-and-families.md));
 - at the second try of an answer that claimed a change ([decision 0170](0170-an-answer-that-claims-a-change.md)), which gives the first one back;
 - when the answer has used its tool calls, was cut off or was declined;
 - for a tool's input, where the person spoke of JSON in the conversation.

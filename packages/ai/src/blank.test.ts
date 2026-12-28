@@ -27,7 +27,7 @@ describe("edge cases", () => {
     for (const words of [" \n\t", "\u202f\u00a0", "{}", " { } "]) expect(says(words), JSON.stringify(words)).toBe(false);
   });
   it("what isn't quite JSON, is very long, or names what every object has, is left as it is", () => {
-    for (const words of ["{query: Refund}", `{"query":"${"x".repeat(1_000)}"}`, '{"toString":"x"}', '{"query":"a"} {"query":"b"}']) expect(says(words), words.slice(0, 40)).toBe(true);
+    for (const words of ["{query: Refund}", `{"query":"${"x".repeat(100_000)}"}`, '{"toString":"x"}', '{"query":"a"} {"query":"b"}']) expect(says(words), words.slice(0, 40)).toBe(true);
   });
   it("without tools, only no words are nothing", () => {
     expect(saysNothing('{"query":"x"}', [], "hi")).toBe(false);

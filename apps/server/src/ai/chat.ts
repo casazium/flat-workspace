@@ -510,8 +510,14 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     let quiet = false;
     /** Whether the tab was told that a Private page isn't allowed. */
     let refusedPrivate = false;
-    /** Whether this round says nothing. Only a reader's input counts: a writer's may hold what was meant for Private. */
-    const wordless = () => saysNothing(words, offered.filter((t) => READS.has(t.name)), asks);
+    /**
+     * Whether this round says nothing. A writer's input counts only where it can't hold what was meant for Private: it
+     * doesn't say so, this AI can't know any, and nothing the person wrote may ask for it (decision 0174).
+     */
+    const wordless = () => {
+      const open = !mayKnowPrivate && !caller.privateAllowed && nothingPrivate(asks) && !/"private"\s*:\s*(?!false\b)/i.test(words);
+      return saysNothing(words, open ? offered : offered.filter((t) => READS.has(t.name)), asks);
+    };
     const line = (given: ChatEvent) => {
       // Asked to go on, it couldn't: what it proposed before stands as a whole answer.
       const event: ChatEvent = quiet && proposed && given.type === "error" && !TOLD.has(given.code) ? { type: "done", stop: "end" } : given;
