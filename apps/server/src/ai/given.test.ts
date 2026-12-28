@@ -195,12 +195,29 @@ describe("edge cases: line breaks written out", () => {
   });
 
   it("is quick with the longest text, whatever is in it", () => {
-    const at = performance.now();
+    // By how time grows with the length, which a busy machine doesn't change: eight times the text takes eight times as
+    // long, and 64 times where each break reads the whole of it again. The best of three; too short a time tells nothing.
+    const best = (text: string) => {
+      const times = [0, 1, 2].map(() => {
+        const at = performance.now();
+        read(text);
+        return performance.now() - at;
+      });
+      return Math.min(...times);
+    };
+    const slow: string[] = [];
     for (const piece of ["\\", "`", "\\n", "# ", "`a", "\\\\n\\t", "a\\n\\n", ". ", "\\r", "# a ", "' ", '"a.\\nB" ', "C:\\n", "$\\n", "'s/", "s/", "\\n ", ".\\n["]) {
-      const long = piece.repeat(Math.floor(200_000 / piece.length));
-      for (const text of [`${long} x.\\n\\nB`, `One.\\n\\n${long}`, `${long}\\n`, `# a${long}\\n\\nB`]) read(text);
+      const texts = (length: number) => {
+        const long = piece.repeat(Math.floor(length / piece.length));
+        return [`${long} x.\\n\\nB`, `One.\\n\\n${long}`, `${long}\\n`, `# a${long}\\n\\nB`];
+      };
+      const short = texts(25_000);
+      for (const [i, text] of texts(200_000).entries()) {
+        const took = best(text);
+        if (took > 50 && took > 20 * best(short[i]!)) slow.push(`${text.slice(0, 20)}…`);
+      }
     }
-    expect(performance.now() - at).toBeLessThan(2_000);
+    expect(slow).toEqual([]);
   });
 });
 
