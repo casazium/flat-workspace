@@ -237,3 +237,29 @@ describe("narrow spaces (seen on staging: the total income is5,628,000)", () => 
     expect(performance.now() - from).toBeLessThan(3_000);
   });
 });
+
+describe("a page that is only proposed, as the model names it (decision 0174)", () => {
+  const said = (text: string, cards = 2, writing = false) => {
+    const { container } = render(<p>{answerText(text, { titleOf: (id) => TITLES[id], pageHref: (id) => `/p/${id}`, open: () => {}, hasCard: (id) => Number(/^pr_(\d+)$/.exec(id)?.[1] ?? 99) <= cards, writing })}</p>);
+    return container.firstElementChild!.innerHTML;
+  };
+  it("positive: isn't a link, by its card's id or its title, and its short id isn't said", () => {
+    expect(said("I proposed [LLMs](fw-page:pr_1), [How LLMs work](fw-page:How LLMs work) and **[Uses](fw-page:LLMs)**.")).toBe("I proposed LLMs, How LLMs work and <strong>Uses</strong>.");
+    expect(said("LLMs (parent id `pr_1`) and LLMs (pr_2).")).toBe("LLMs (parent id the card below) and LLMs.");
+    expect(said("[pr_1](fw-page:pr_1) waits")).toBe("the card below waits");
+  });
+  it("negative: a page that is there still is one, and a short name with no card stays as written", () => {
+    expect(said("[Plan](fw-page:p_1)")).toBe('<a href="/p/p_1">Plan</a>');
+    // An imported page's id has no underscore.
+    expect(said("[Notes](fw-page:pngYff8HG5bbhMm9UvXODV1)")).toBe('<a href="/p/pngYff8HG5bbhMm9UvXODV1">Notes</a>');
+    expect(said("See proposal **pr_7** there")).toBe("See proposal <strong>pr_7</strong> there");
+    expect(said("See pr_3 (pr_3) and `pr_1` in xpr_1", 0)).toBe("See pr_3 (pr_3) and `pr_1` in xpr_1");
+  });
+  it("edge case: while it is written, nothing of the link shows, and marks in a label are only text", () => {
+    for (const cut of ["(", "(fw-page:", "(fw-page:How LLMs", "(fw-page:pr_"]) expect(said(`I proposed [LLMs]${cut}`, 2, true), cut).toBe("I proposed ");
+    expect(said("[<b>x</b>](fw-page:javascript:alert)")).toBe("&lt;b&gt;x&lt;/b&gt;");
+    expect(said("[Uses (old)](fw-page:Uses (old)), then")).toBe("Uses (old), then");
+    // Never closed, it doesn't hide what follows.
+    expect(said(`[a](fw-page:p_1 ${"word ".repeat(50)}`, 2, true)).toContain("word word");
+  });
+});

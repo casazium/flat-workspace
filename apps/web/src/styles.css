@@ -901,6 +901,9 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
 .chat-cites { color: var(--muted); font-size: 12px; }
 .proposal { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: grid; gap: 6px; }
 .proposal h3 { margin: 0; font-size: 14px; }
+/* The words that say where else it can go take a line of their own, rather than squeeze the buttons. */
+.chat-panel .proposal .actions { flex-wrap: wrap; }
+.proposal .actions button:not(.link) { white-space: nowrap; }
 /* A change for another page than the one that was open: read before Apply. */
 .proposal .elsewhere { margin: 0; padding-left: 8px; border-left: 3px solid var(--warn); font-size: 14px; }
 .proposal pre { margin: 0; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; background: var(--hover); padding: 6px 8px; border-radius: 6px; }

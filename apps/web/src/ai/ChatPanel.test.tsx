@@ -1848,3 +1848,39 @@ describe("edge cases: cards inside another, as they are applied", () => {
     expect(screen.queryByText(/Check the page/)).toBeNull();
   });
 });
+
+describe("the short id of a proposed page, in an answer's words", () => {
+  it("is known for a card only where the answer has that many new pages", async () => {
+    const t = await family([ANIMALS, CATS]);
+    t.line({ type: "text", text: "See [Animals](fw-page:pr_1), pr_2 and pr_3, pr_0." });
+    t.line({ type: "done", stop: "end" });
+    await t.end();
+    expect(document.querySelector(".chat-answer .chat-text")!.textContent).toBe("See Animals, the card below and pr_3, pr_0.");
+  });
+});
+
+describe("a page chat called Private that others will see", () => {
+  const SAID = { ...CATS, preview: { ...CATS.preview, saidPrivate: true } } as ChatProposal;
+  const OWN = "Chat called this page Private, but others will see it here.";
+  const WITHIN = "Chat called a page inside this one Private, but others will see it here.";
+  it("positive: says so on its card, and on the card whose Apply all would make it", async () => {
+    const t = await family([ANIMALS, SAID, DOGS]);
+    t.line({ type: "done", stop: "end" });
+    await t.end();
+    expect(applyOf("Cats").getAttribute("aria-describedby")!.split(" ").map((id) => document.getElementById(id)!.textContent)).toContain(OWN);
+    const all = page("Animals").getByRole("button", { name: "Apply all 3 pages" });
+    expect(document.getElementById(all.getAttribute("aria-describedby")!)!.textContent).toBe(WITHIN);
+    expect(page("Dogs").queryByText(OWN)).toBeNull();
+  });
+  it("negative: says nothing where no page was called so, or where it is Private", async () => {
+    await family([ANIMALS, CATS, { ...newPage("pr_m", "Mine"), preview: { ...newPage("pr_m", "Mine").preview, private: true, saidPrivate: true } } as ChatProposal]);
+    expect(screen.queryByText(OWN)).toBeNull();
+    expect(screen.queryByText(WITHIN)).toBeNull();
+  });
+  it("edge case: is gone once the page is discarded", async () => {
+    await family([ANIMALS, SAID]);
+    fireEvent.click(page("Cats").getByRole("button", { name: "Discard" }));
+    expect(screen.queryByText(OWN)).toBeNull();
+    expect(screen.queryByText(WITHIN)).toBeNull();
+  });
+});

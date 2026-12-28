@@ -1120,7 +1120,7 @@ export async function previewRename({ pool }: ToolDeps, caller: Caller, input: {
   return { page: { id: page.id, title: page.title }, title };
 }
 
-export type PagePreview = { parent: { id: string; title: string } | null; private: boolean; title: string; markdown: string; changed: ReportItem[] };
+export type PagePreview = { parent: { id: string; title: string } | null; private: boolean; title: string; markdown: string; changed: ReportItem[]; /** Chat's model called it Private, though others will see it. */ saidPrivate?: boolean };
 
 /** A new page, checked as `createPage` checks it, without making it. */
 export async function previewPage({ pool }: ToolDeps, caller: Caller, input: { parentId?: unknown; title?: unknown; markdown?: unknown; private?: unknown }): Promise<PagePreview> {

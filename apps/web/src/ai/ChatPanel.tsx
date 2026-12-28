@@ -153,6 +153,12 @@ const withProposal = (list: readonly Proposed[], proposal: ChatProposal, replace
   { proposal, state: "open", key: newId("apply"), problem: null, made: null, other: asNewPage(proposal) ?? atTop(proposal) },
 ];
 
+/** Whether an answer has the card of this id. The model knows the cards of its new pages as pr_1, pr_2 and so on (decision 0174). */
+const hasCard = (a: Answer, id: string): boolean => {
+  const nth = /^pr_(\d{1,2})$/.exec(id)?.[1];
+  return a.proposals.some((p) => p.proposal.id === id) || (nth !== undefined && Number(nth) >= 1 && a.proposals.filter((p) => p.proposal.tool === "create_page").length >= Number(nth));
+};
+
 /** Sent when the person wanted a change and the answer only wrote it. */
 export const ASK_FOR_CHANGE = "Make that a change I can apply: propose it with your tools, rather than writing it in your answer.";
 
@@ -520,7 +526,7 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
             </p>
           ) : (
             <div key={i} className="chat-answer" aria-busy={!entry.done}>
-              {entry.text === "" ? null : <p className="chat-text">{answerText(entry.text, { titleOf: (id) => titleOf?.(id) ?? titles.get(id), pageHref, open: onOpenPage, hasCard: (id) => entry.proposals.some((p) => p.proposal.id === id), writing: !entry.done })}</p>}
+              {entry.text === "" ? null : <p className="chat-text">{answerText(entry.text, { titleOf: (id) => titleOf?.(id) ?? titles.get(id), pageHref, open: onOpenPage, hasCard: (id) => hasCard(entry, id), writing: !entry.done })}</p>}
               {entry.cites.length === 0 ? null : (
                 <p className="chat-cites">
                   Read:{" "}
@@ -549,6 +555,7 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
                     p={p}
                     outer={outerId(p.proposal) === null || outer?.made ? null : { title: proposalName(outer?.proposal), gone: outer === undefined || outer.state === "discarded" || outer.state === "changed" }}
                     inside={inside.length}
+                    insideSaid={inside.some((i) => saidPrivate(i.proposal))}
                     onApplyAll={() => void applyAll(p, inside, outer?.made ?? null)}
                     other={entry.asked === undefined || entry.proposals.some((o) => o.made !== null && o.made === p.proposal.input["parentId"]) ? null : elsewhere(p.proposal, entry.asked)}
                     writing={!entry.done}
@@ -657,15 +664,21 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
 /** The title a new page's card gives it. */
 const proposalName = (p: ChatProposal | undefined): string => (p !== undefined && "title" in p.preview ? p.preview.title?.trim() : "") || "Untitled";
 
-type CardProps = { p: Proposed; /** The page it goes inside, while that isn't made: `gone` when it won't be. */ outer: { title: string; gone: boolean } | null; /** How many cards still to apply go inside this one. */ inside: number; onApplyAll: () => void; /** What the person asked for, in their words. */ asked: string; /** The title of the page it changes, where that isn't the one open when it was asked for. */ other: string | null; busy: boolean; /** Whether the answer it came in is still being written. */ writing: boolean; onApply: () => void; onDiscard: () => void; onSwitch: (other: ChatProposal) => void; onAgain: () => void; pageHref: (pageId: string) => string; onOpenPage: (pageId: string) => void };
+/** Whether chat called this new page Private, though it goes where others see it (decision 0174). */
+const saidPrivate = ({ preview: v }: ChatProposal): boolean => "saidPrivate" in v && v.saidPrivate === true && !v.private;
 
-function ProposalCard({ p, outer, inside, onApplyAll, asked, other, busy, writing, onApply, onDiscard, onSwitch, onAgain, pageHref, onOpenPage }: CardProps) {
+type CardProps = { p: Proposed; /** The page it goes inside, while that isn't made: `gone` when it won't be. */ outer: { title: string; gone: boolean } | null; /** How many cards still to apply go inside this one. */ inside: number; /** Whether chat called one of those Private, though others will see it. */ insideSaid: boolean; onApplyAll: () => void; /** What the person asked for, in their words. */ asked: string; /** The title of the page it changes, where that isn't the one open when it was asked for. */ other: string | null; busy: boolean; /** Whether the answer it came in is still being written. */ writing: boolean; onApply: () => void; onDiscard: () => void; onSwitch: (other: ChatProposal) => void; onAgain: () => void; pageHref: (pageId: string) => string; onOpenPage: (pageId: string) => void };
+
+function ProposalCard({ p, outer, inside, insideSaid, onApplyAll, asked, other, busy, writing, onApply, onDiscard, onSwitch, onAgain, pageHref, onOpenPage }: CardProps) {
   const v = p.proposal.preview;
   const title = proposalTitle(p.proposal);
   const warning = useId();
   const wrong = "table" in v ? wrongCount(asked, v.table.count) : null;
   const wrongId = useId();
   const outerNote = useId();
+  const seenNote = useId();
+  const said = waits(p) && saidPrivate(p.proposal);
+  const saidInside = inside > 0 && outer === null && waits(p) && insideSaid;
   const section = useRef<HTMLElement>(null);
   const warns = other !== null && (p.state === "open" || p.state === "applying" || p.state === "failed");
   // Until its answer is finished, a new title may still be replaced by a corrected one, whose Apply can land just where
@@ -681,6 +694,11 @@ function ProposalCard({ p, outer, inside, onApplyAll, asked, other, busy, writin
       {warns ? (
         <p id={warning} className="elsewhere">
           Check the page: this is for “{other}”, not the page you had open when you asked.
+        </p>
+      ) : null}
+      {said || saidInside ? (
+        <p id={seenNote} className="elsewhere">
+          {said ? "Chat called this page Private, but others will see it here." : "Chat called a page inside this one Private, but others will see it here."}
         </p>
       ) : null}
       {"removed" in v && v.removed !== null ? (
@@ -717,11 +735,11 @@ function ProposalCard({ p, outer, inside, onApplyAll, asked, other, busy, writin
       ) : null}
       {p.state === "open" || p.state === "failed" || p.state === "applying" ? (
         <div className="actions">
-          <button type="button" onClick={once(onApply)} disabled={held || outer !== null || p.state === "applying"} aria-describedby={[warns ? warning : "", outer !== null && waits(p) ? outerNote : "", wrong === null ? "" : wrongId].join(" ").trim() || undefined}>
+          <button type="button" onClick={once(onApply)} disabled={held || outer !== null || p.state === "applying"} aria-describedby={[warns ? warning : "", said ? seenNote : "", outer !== null && waits(p) ? outerNote : "", wrong === null ? "" : wrongId].join(" ").trim() || undefined}>
             {p.state === "applying" ? "Applying…" : "Apply"}
           </button>
           {inside > 0 && outer === null && waits(p) ? (
-            <button type="button" onClick={once(() => {
+            <button type="button" aria-describedby={said || saidInside ? seenNote : undefined} onClick={once(() => {
                 // The button goes as the cards are applied, and the focus with it.
                 section.current?.focus({ preventScroll: true });
                 onApplyAll();

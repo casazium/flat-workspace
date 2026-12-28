@@ -17,7 +17,7 @@ import { memoryTransport } from "../mail.ts";
 import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
-import { answerLimit, INSIDE_IT, ONE_COLUMN, OWN_ANSWER_MS, PROPOSE_FIRST, PRIVATE_OFF_TABLE, PRIVATE_ONLY, PRIVATE_TABLE_ONLY } from "./chat.ts";
+import { answerLimit, NOT_ASKED_PRIVATE, nothingPrivate, ONE_COLUMN, OWN_ANSWER_MS, PROPOSE_FIRST, PROPOSED_ALREADY, PRIVATE_OFF_TABLE, PRIVATE_ONLY, PRIVATE_TABLE_ONLY } from "./chat.ts";
 
 /**
  * A database asked for in chat (decision 0158), over the real routes with a scripted model: one card, nothing written
@@ -566,7 +566,7 @@ describe("negative: a page and the pages inside it", () => {
     script = [use(newPage("LLMs")), inside(0, "Llama"), say("One.")];
     expect(cards(await ask(member, "pages"))).toHaveLength(1);
     expect(asked.at(-1)!.system).not.toContain("`proposed` id");
-    expect(resultsSent()[0]!.content).not.toContain(INSIDE_IT);
+    expect(resultsSent()[0]!.content).not.toContain("takes parentId");
     expect(resultsSent().at(-1)).toMatchObject({ error: true });
   });
 
@@ -670,5 +670,130 @@ describe("negative: a page meant to go inside a Private one isn't offered where 
     script = [use(newPage("Child", { parentId: "Plans" }), newPage("Plans")), use(newPage("Child", { parentId: "Plans" })), say("Two.")];
     expect(seen(await ask(member, "pages", {}, FAMILY))).toEqual([["Plans", false], ["Child", false]]);
     expect(resultsSent()[0]).toMatchObject({ error: true, content: expect.stringContaining(PROPOSE_FIRST) });
+  });
+});
+
+describe("a small model's slips with pages inside a page (decision 0174; each seen of gpt-oss:20b)", () => {
+  const PROMPT = "Create a page titled LLMs with a short introduction. Inside it, add three child pages.";
+  const seen = (res: LightMyRequestResponse) => cards(res).map((c) => [c.preview.title, c.preview.parent?.title ?? null, c.preview.private]);
+  const notes = () => resultsSent().map((r) => r.content);
+
+  it("positive: the outer page has a short id, and each page inside it tells of that one, not of its own", async () => {
+    script = [use(newPage("LLMs")), use(newPage("How", { parentId: "pr_1" })), use(newPage("Which", { parentId: " PR_1 " })), use(newPage("Deep", { parentId: "How" })), say("Four.")];
+    expect(seen(await ask(member, PROMPT, {}, FAMILY))).toEqual([["LLMs", null, false], ["How", "LLMs", false], ["Which", "LLMs", false], ["Deep", "How", false]]);
+    expect(resultsSent().map((r) => (JSON.parse(r.content) as { proposed: string }).proposed)).toEqual(["pr_1", "How", "Which", "Deep"]);
+    for (const note of notes().slice(0, 3)) expect(note).toContain('inside \\"LLMs\\" takes parentId \\"pr_1\\"');
+    for (const note of notes()) expect(note).not.toMatch(/pr_[0-9a-f]{8}-/);
+  });
+
+  it("positive: a stray private beside pages for others is left out, or asked about once, and the rest still come", async () => {
+    await ownAi();
+    script = [use(newPage("LLMs")), use(newPage("How", { parentId: "pr_1", private: true })), use(newPage("Which", { private: true })), use(newPage("Which", { parentId: "pr_1" })), use(newPage("Uses", { parentId: "pr_1" })), say("Four.")];
+    const res = await ask(member, PROMPT, {}, FAMILY);
+    expect(seen(res)).toEqual([["LLMs", null, false], ["How", "LLMs", false], ["Which", "LLMs", false], ["Uses", "LLMs", false]]);
+    expect(notes()).toContain(NOT_ASKED_PRIVATE);
+    expect(of(lines(res), "private")).toEqual([]);
+    // The person is told of the two it called so, and of no other.
+    expect(cards(res).map((c) => (c.preview as { saidPrivate?: boolean }).saidPrivate ?? false)).toEqual([false, true, true, false]);
+  });
+
+  it("positive: an earlier answer's short ids aren't given back, since this answer's pages have the same ones", async () => {
+    script = [say("Yes.")];
+    const messages = [{ role: "user", text: "Make LLMs" }, { role: "assistant", text: "I proposed [LLMs](fw-page:pr_1) (pr_1), and `pr_2` waits." }, { role: "user", text: "Now cats" }];
+    await ask(member, "", { messages }, FAMILY);
+    expect(asked[0]!.turns.filter((t) => t.role === "assistant").map((t) => (t as { text?: string }).text)).toEqual(["I proposed [LLMs], and that page waits."]);
+  });
+
+  it("positive: a page proposed again is refused, saying which there are, and those missing still come", async () => {
+    script = [use(newPage("LLMs")), use(newPage("How", { parentId: "pr_1" })), use(newPage("how ", { parentId: "pr_1", markdown: `${(newPage("How").input as { markdown: string }).markdown}.` }), newPage("LLMs")), use(newPage("Which", { parentId: "pr_1" })), say("Three.")];
+    expect(seen(await ask(member, PROMPT, {}, FAMILY)).map(([title]) => title)).toEqual(["LLMs", "How", "Which"]);
+    expect(notes().filter((n) => n.startsWith(PROPOSED_ALREADY))).toEqual(Array(2).fill(expect.stringContaining('"LLMs" (pr_1), "How" (pr_2, inside pr_1).')));
+  });
+
+  it("negative: once a database is kept for Private, a page called Private isn't asked about or let through", async () => {
+    await ownAi();
+    script = [use(newPage("LLMs")), use({ ...newPage("Pay"), name: "create_database", input: { title: "Pay", csv: "Name,Pay\nAnn,3\n", private: true } }), use(newPage("Notes", { private: true })), use(newPage("Notes")), say("One.")];
+    expect(seen(await ask(member, PROMPT, {}, FAMILY)).map(([title]) => title)).toEqual(["LLMs"]);
+    expect(notes()).not.toContain(NOT_ASKED_PRIVATE);
+  });
+
+  it("negative: one with a word put right is a second card, not a repeat", async () => {
+    script = [use(newPage("LLMs", { markdown: "Due in March\n\nFor all" })), use(newPage("LLMs", { markdown: "Due in April\n\nFor all" })), say("Two.")];
+    expect(cards(await ask(member, PROMPT, {}, FAMILY)).map((c) => (c.preview as unknown as { markdown: string }).markdown.slice(0, 12))).toEqual(["Due in March", "Due in April"]);
+  });
+
+  it("negative: Private asked for in any words, earlier or now, or in another language, is kept as before", async () => {
+    await ownAi();
+    const child = () => newPage("How", { parentId: "pr_1", private: true });
+    for (const text of ["Create a page with a private one in it", "Create the page and one just for me", "Erstelle eine Seite und eine nur f\u00fcr mich", "\u521b\u5efa\u9875\u9762"]) {
+      script = [use(newPage("LLMs")), use(child()), use(newPage("How", { parentId: "pr_1" })), say("One.")];
+      const res = await ask(member, text, {}, FAMILY);
+      expect(seen(res).map(([title]) => title), text).toEqual(["LLMs"]);
+      expect(of(lines(res), "private"), text).toHaveLength(1);
+    }
+    script = [use(newPage("LLMs")), use(child()), say("One.")];
+    const messages = [{ role: "user", text: "Keep what I write in Private" }, { role: "user", text: PROMPT }];
+    expect(seen(await ask(member, "", { messages }, FAMILY)).map(([title]) => title)).toEqual(["LLMs"]);
+  });
+
+  it("negative: nor after an earlier answer, whose words may come from a Private page", async () => {
+    await ownAi();
+    script = [use(newPage("LLMs")), use(newPage("How", { parentId: "pr_1", private: true })), use(newPage("How", { parentId: "pr_1" })), say("One.")];
+    const messages = [{ role: "user", text: "Read the plan and sum it up" }, { role: "assistant", text: "Ann leaves in March." }, { role: "user", text: PROMPT }];
+    const res = await ask(member, "", { messages }, FAMILY);
+    expect([seen(res).map(([title]) => title), of(lines(res), "private").length]).toEqual([["LLMs"], 1]);
+  });
+
+  it("negative: nor beside a database meant for Private in the same calls, nor under a page that is there", async () => {
+    await ownAi();
+    script = [use(newPage("LLMs")), use({ ...newPage("Pay"), name: "create_database", input: { title: "Pay", csv: "Name,Pay\nAnn,3\n", private: true } }, newPage("Notes", { parentId: "pr_1", private: true })), say("One.")];
+    const res = await ask(member, PROMPT, {}, FAMILY);
+    expect(seen(res).map(([title]) => title)).toEqual(["LLMs"]);
+    const plan = await page(member, "Plan");
+    script = [use(newPage("LLMs")), use(newPage("How", { parentId: plan, private: true })), say("One.")];
+    expect(seen(await ask(member, PROMPT, {}, FAMILY)).map(([title]) => title)).toEqual(["LLMs"]);
+    expect(notes()).not.toContain(NOT_ASKED_PRIVATE);
+  });
+
+  it("edge cases: under a card there is none of, it is asked about; and the same words stay for a Private copy, other words for a second page", async () => {
+    await ownAi();
+    script = [use(newPage("LLMs")), use(newPage("How", { parentId: "pr_9", private: true })), say("One.")];
+    await ask(member, PROMPT, {}, FAMILY);
+    expect(notes()).toContain(NOT_ASKED_PRIVATE);
+    await pool.query("DELETE FROM app.ai_setting");
+    script = [use(newPage("Notes")), use(newPage("Notes", { private: true })), use(newPage("Notes", { private: true, markdown: "Put\n\nright" })), say("Three.")];
+    expect(seen(await ask(member, PROMPT, {}, FAMILY)).map(([, , mine]) => mine)).toEqual([false, true, true]);
+  });
+
+  it("edge cases: a page whose title another has, or that says nothing, is named by its short id, and a miss lists them", async () => {
+    script = [use(newPage("Q1")), use(newPage("Q1", { parentId: "pr_1" })), use(newPage("None", { parentId: "pr_1" })), use(newPage("Jan", { parentId: "Q1" })), say("Three.")];
+    await ask(member, PROMPT, {}, FAMILY);
+    expect(resultsSent().slice(0, 3).map((r) => (JSON.parse(r.content) as { proposed: string }).proposed)).toEqual(["pr_1", "pr_2", "pr_3"]);
+    expect(notes()[3]).toContain('Proposed so far: "Q1" (pr_1), "Q1" (pr_2, inside pr_1), "None" (pr_3, inside pr_1).');
+  });
+
+  it("negative: nor is it left out before any page for others, beside a Private one, or where Private may be read", async () => {
+    // This AI may read Private: the words may come from there.
+    script = [use(newPage("LLMs")), use(newPage("How", { parentId: "pr_1", private: true })), use(newPage("How", { parentId: "pr_1" })), say("One.")];
+    expect(seen(await ask(member, PROMPT, {}, FAMILY)).map(([title]) => title)).toEqual(["LLMs"]);
+    await ownAi();
+    script = [use(newPage("LLMs", { private: true })), use(newPage("LLMs")), say("None.")];
+    const res = await ask(member, PROMPT, {}, FAMILY);
+    expect([seen(res), of(lines(res), "private").length]).toEqual([[], 1]);
+  });
+
+  it("edge cases: said to be Private twice, it is believed; and the same title elsewhere or twice at once is no repeat", async () => {
+    await ownAi();
+    script = [use(newPage("LLMs")), use(newPage("How", { private: true })), use(newPage("How", { private: true })), use(newPage("How", { parentId: "pr_1" })), say("One.")];
+    const res = await ask(member, PROMPT, {}, FAMILY);
+    expect([seen(res).length, of(lines(res), "private").length]).toEqual([1, 1]);
+    await pool.query("DELETE FROM app.ai_setting");
+    script = [use(newPage("Notes")), use(newPage("Notes", { parentId: "pr_1" })), use(newPage("Week"), newPage("Week", { markdown: "Other\n\nwords" })), say("Four.")];
+    expect(seen(await ask(member, PROMPT, {}, FAMILY)).map(([title, parent]) => [title, parent])).toEqual([["Notes", null], ["Notes", "Notes"], ["Week", null], ["Week", null]]);
+  });
+
+  it("edge cases: what surely asks for nothing Private", () => {
+    for (const text of [PROMPT, "add a page about caf\u00e9s".replace("\u00e9", "e"), "a page with \u201cquotes\u201d and 3 \ud83c\udfe0"]) expect(nothingPrivate(text), text).toBe(true);
+    for (const text of ["", "LLMs", "the salary page", "only I may read the page", "don't let others see the page", "a page with na\u00efve words", "the page \u9875", "my secrets and more", "keep the page hidden", ...["for me only", "only to me", "don't show it to the team", "keep it from the team", "keep it between us", "invisible to the team", "unshared", "unlisted", "restricted to me", "not for the team", "only Ann and I may read it", "nur fuer mich"].map((end) => `Create a page about LLMs and one inside it, ${end}`)]) expect(nothingPrivate(text), text).toBe(false);
   });
 });
