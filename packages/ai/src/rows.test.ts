@@ -23,6 +23,10 @@ describe("positive", () => {
     ["a table of all 50 states", 50],
     ["a table of 20 books, each with title and author", 20],
     ["5 colours and 10 rows in a table", 10],
+    ["Create a database of 20 sample books on this page", 20],
+    ["Here is what I need: a database of 20 sample books with only title and author", 20],
+    ["a table of 20 sample customers, no duplicates", 20],
+    ["a table of 20 books from the 1990s", 20],
     ["a table holding 20 dummy books", 20],
   ])("%s", (message, rows) => expect(rowsAsked(message)).toBe(rows));
 
@@ -89,7 +93,12 @@ describe("negative", () => {
     "a table of my 20 customers",
     "Put our 20 best customers in a table",
     "a table of 20 books from the list below",
-    "a table with 20 books, only the ones I own",
+    "a table with 20 books, only the good ones",
+    "a table with the 20 books I pasted",
+    "a table of the 10 tasks from the meeting notes",
+    "a table for the 12 clients on the Clients page",
+    "a table with 10 rows, header included",
+    "a table with 10 sample rows including the header",
   ])("rows that are there already, or some left out: %s", (message) => expect(rowsAsked(message)).toBeNull());
 
   it("asks for nothing where the number was no count of rows, or that many are there", () => {

@@ -17,7 +17,7 @@ Asked for a database of 20 sample books, `gpt-oss:20b` made one of 19 in 5 of 10
 
 **The first table is kept.** It is offered when the answer ends without that table made again, or if the next has fewer rows still. The next is known by its title or its first two lines; any other table is offered beside it, also one with the same columns. Two things keep the first from being offered: the same table is meant for Private the next time, or the AI may not be used any more.
 
-**The number is read from the message by patterns, in English,** as the names of pages are (0176): one exact number, for one new table, from 5 to 200. "About 20", "10 at most", "two tables of 20" and "20 per genre" aren't counted. Nor is a number of rows that are there already ("these 20 records", "my 20 customers"), or one with some left out ("except", "skip duplicates"): a model asked for more of those would make them up.
+**The number is read from the message by patterns, in English,** as the names of pages are (0176): one exact number, for one new table, from 5 to 200. "About 20", "10 at most", "two tables of 20" and "20 per genre" aren't counted. Nor, where the message plainly says so, is a number of rows that are there already ("these 20 records", "my 20 customers"), or one with some left out ("except", "skip duplicates"): a model asked for more of those would make them up. Sample data is made up anyway, so there it is counted.
 
 **The model reads how many rows a table it proposed has,** so that it needn't say what it only meant to do.
 

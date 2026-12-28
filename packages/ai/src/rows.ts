@@ -37,14 +37,18 @@ const OTHERS = /\b(?:tables|databases|spreadsheets)\b|\b(?:each|per|every)\b|\b(
 /** After the number: it is a limit, or the person thinks again. */
 const LIMITED = /^[^.!?;]{0,40}?\b(?:at (?:most|least)|max(?:imum)?|min(?:imum)?|or (?:so|more|fewer|less)|actually|make it|make that)\b/i;
 /** The rows are somewhere already, or some are left out: how many there should be isn't known, and a model mustn't make some up. */
-const SOURCE = /\b(?:these|those|here|above|below|following|attached|existing|(?:this|that|my|our) (?:page|list|note|notes|text|file|data)|(?:my|our) (?:\w+ )?\d+|the (?:\w+ )?\d+ (?:[\w-]+ )?(?:rows|records|entries)|except|excluding|exclude|skip|skipping|ignore|ignoring|omit|omitting|without|minus|only|unless|duplicates?|(?:leave|leaving|left) out|(?:including|includes?|counting|with) (?:the |a |its )?head(?:er|ers|ing|ings)(?: row| line)?)\b/i;
+const SOURCE = /\b(?:these|those|here|above|below|following|attached|existing|(?:this|that|my|our) (?:page|list|note|notes|text|file|data)|(?:my|our) (?:\w+ )?\d+|the (?:\w+ )?\d+ (?:[\w-]+ )?(?:rows|records|entries)|except|excluding|exclude|skip|skipping|ignore|ignoring|omit|omitting|without|minus|only|unless|duplicates?|(?:leave|leaving|left) out|from (?:the|my|our)(?= [a-z])|on the (?:[\w-]+ ){1,3}page|I (?:have |just |already )?(?:pasted|wrote|sent|listed|gave|made|have|own))\b/i;
+/** A line of names is counted with the rows. */
+const HEADER = /\b(?:(?:including|includes?|counting|with) (?:the |a |its )?head(?:er|ing)s?|head(?:er|ing)s?(?: row| line)? (?:included|counted))\b/i;
+/** Sample data is made up anyway, wherever the table goes. */
+const MADE_UP = new RegExp(String.raw`\b${N} ${SAMPLE} [a-z]`, "i");
 /** One table and then another. */
 const TWO = new RegExp(String.raw`\b${TABLE}\b.*\b(?:a|an|another|one) (?:[\w-]+ )?${TABLE}\b`, "i");
 
 export function rowsAsked(message: string): number | null {
   // "12 rows, one for each month" is twelve in all, and "20 books, each with a title" is twenty.
   const text = message.slice(0, MOST_READ).replace(/\s+/g, " ").replace(/\beach (?=(?:one )?(?:with|having|has|should have)\b)/gi, "").replace(/\bone (?:row )?(?:for |per )(?:each |every )?/gi, "");
-  if (!new RegExp(String.raw`\b${TABLE}\b`, "i").test(text) || OTHERS.test(text) || SOURCE.test(text) || TWO.test(text)) return null;
+  if (!new RegExp(String.raw`\b${TABLE}\b`, "i").test(text) || OTHERS.test(text) || HEADER.test(text) || (SOURCE.test(text) && !MADE_UP.test(text)) || TWO.test(text)) return null;
   const found = new Set<number>();
   for (const pattern of PATTERNS) {
     for (const match of text.matchAll(pattern)) {
