@@ -17,7 +17,8 @@ export type AnswerView = {
   writing?: boolean;
 };
 
-const PROPOSAL = "pr_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![\\w-])";
+/** A card's id, or the short one the model knows a new page's card by. */
+const PROPOSAL = "pr_(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|\\d{1,2})(?![\\w-])";
 /** Bold that is a proposal's id and nothing else. */
 const ONLY_PROPOSAL = new RegExp(`^\`?${PROPOSAL}\`?$`, "i");
 /** A space of any kind on one line: models write narrow and unbroken ones too. */
@@ -28,7 +29,7 @@ const LABEL = String.raw`(?:(?:page|row|database|proposal)${SPACE}+)?(?:id\b:?${
 const PART = new RegExp(
   [
     "```[^]*?(?:```|$)",
-    String.raw`\[([^\]\n]{1,500})\]\((?:fw-page:([\w-]{1,64})|(p_[\w-]{1,64}))\)`,
+    String.raw`\[([^\]\n]{1,500})\]\((?:fw-page:([^)\n]{1,200})|(p_[\w-]{1,64}))\)`,
     String.raw`\*\*(?=[^\s*])([^\n]{0,1000}?[^\s*])\*\*(?!\*)`,
     "`(?!(?:pr?_|fw-page:)[\\w-]+`)[^`\\n]+`",
     String.raw`${SPACE}?[(（]${LABEL}${"`?"}(?:fw-page:)?(${PROPOSAL}|p_[\w-]{1,64})${"`?"}[)）]`,
@@ -50,7 +51,7 @@ function settled(text: string): string {
   const at = Math.max(0, text.length - 700);
   const tail = text
     .slice(at)
-    .replace(/\[[^\]\n]{1,500}\](?:\((?:[fp][\w:-]*)?)?$/, "")
+    .replace(/\[[^\]\n]{1,500}\](?:\((?:fw-page:[^)\n]*|[fp][\w:-]*)?)?$/, "")
     .replace(UNFINISHED, "$1")
     .replace(/\*+$/, (marks, i: number, all: string) => (/\S/.test(all[i - 1] ?? " ") ? marks : ""))
     .replace(/([^*])\*$/, "$1");
@@ -130,16 +131,23 @@ function parts(text: string, view: AnswerView): ReactNode[] {
     const joined = JOINED.test(text[at - 1] ?? " ");
     const linked = marked ?? plain;
     let shown: ReactNode[] | null = null;
+    // Short, it may be anything: a new page's card only where there are that many.
+    const cardId = proposal ?? bracketed;
+    const other = cardId !== undefined && /^pr_\d{1,2}$/i.test(cardId) && view.hasCard?.(cardId.toLowerCase()) !== true;
     let from = at;
     if (linked !== undefined) {
       const words = label!.replaceAll("**", "");
-      if (marked !== undefined || named(linked) !== undefined || isMade(linked)) shown = [link(at, linked, /^`?p_[\w-]+`?$/.test(words) ? (named(linked) ?? "page") : words)];
+      // A page that is only proposed, by its title or its card's id: there is nothing to open yet.
+      if (marked !== undefined && !/^p_[\w-]{1,62}$/.test(marked)) shown = /^`?pr?_[\w-]+`?$/.test(words) ? ["the card below"] : parts(words, view);
+      else if (marked !== undefined || named(linked) !== undefined || isMade(linked)) shown = [link(at, linked, /^`?p_[\w-]+`?$/.test(words) ? (named(linked) ?? "page") : words)];
     } else if (strong !== undefined) {
       if (startsBold(text, at) && !/[\w*/]/.test(text[at + whole.length] ?? " ")) shown = [<strong key={at}>{parts(strong, view)}</strong>];
       if (shown !== null && ONLY_PROPOSAL.test(strong)) {
         if (saidBefore(at) > 0) [shown, from] = [[], at - saidBefore(at)];
         else beforeId(at);
       }
+    } else if (other) {
+      shown = null;
     } else if (proposal !== undefined) {
       // Bare, it may be all a sentence says: "I made pr_…".
       if (!joined) {

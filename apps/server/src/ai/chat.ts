@@ -160,20 +160,42 @@ type KeepPrivate = { refused: number | null; onlyAsked: boolean; /** Tables mean
 /** The round in which an answer's new pages without text, or with a line of it, were asked about; and the person's message. */
 type Asked = { noText: number | null; /** The same for tables of one column. */ oneColumn: number | null; readonly said: string };
 /** The new pages this answer has proposed, by their cards' ids: another may be put inside one (decision 0173). */
-type Family = Map<string, { title: string; private: boolean }>;
-/** What the model reads with a new page's card, where the tab can put another inside it. */
-export const INSIDE_IT = "To put another new page inside this one, call create_page now with this `proposed` id as its parentId.";
+type Family = Map<string, { title: string; /** Its id for the model: "pr_1" for the first. */ short: string; private: boolean; /** What it goes inside: a proposed page's card, a page, or nothing. */ place: string | null; round: number }>;
+/**
+ * What the model reads with a new page's card, where the tab can put another inside it: where the next page goes. A
+ * small model miscopies long ids, looks for a page it was given no id for, and puts each new page inside the last one
+ * it was given an id for. So the outer page has a short id, and a page inside it tells of that one, with its own title
+ * for its name (decision 0174).
+ */
+export function insideIt(family: Family, id: string, under: string | null): { proposed: string; note: string } {
+  const { title, short } = family.get(id)!;
+  const outer = under === null ? undefined : family.get(under);
+  const to = outer ?? { title, short };
+  return { proposed: outer !== undefined && proposedAs(family, title)?.id === id ? title : short, note: `Any other new page that belongs inside ${JSON.stringify(to.title)} takes parentId "${to.short}". If one is still missing, call create_page for it now; there is no need to search or list pages first.` };
+}
+/** What it reads when it proposes the same page again: what there is, since it has lost count. */
+export const PROPOSED_ALREADY = "Nothing was proposed: this answer already has a card for this page. Don't propose it again. The new pages it has so far:";
+export function proposedSoFar(family: Family): string {
+  const pages = [...family.values()].map((p) => `${JSON.stringify(p.title)} (${p.short}${p.place !== null && family.has(p.place) ? `, inside ${family.get(p.place)!.short}` : ""})`);
+  return `${PROPOSED_ALREADY} ${pages.join(", ")}. If the person asked for others, call create_page for the next one that is missing.`;
+}
+/** What it reads the first time it calls one more page Private beside those others will see, though nobody asked for that. */
+export const NOT_ASKED_PRIVATE = "Nothing was proposed yet: the person didn't ask for a Private page, and the other pages of this answer aren't. Make the call again without private, and with the parentId of the page it goes inside, if any.";
+/** Words that may ask for something to be kept from others. */
+const KEPT_FROM_OTHERS = /priva|person(?:al|n)|secre|confid|sensitiv|diary|journal|salar|medic|health|password|\bmyself\b|\balone\b|\bhid|\bothers\b|\bvisib|\bseen?\b|\bshar|\bpublic|\bno[ -]?(?:one|body)\b|\b(?:only|just)(?: for)? (?:i|me|my)\b|\bmy (?:own|eyes)\b/i;
+/** Whether what the person wrote surely asks for nothing Private: only told of English, and not where a word leaves a doubt. */
+export const nothingPrivate = (asks: string): boolean => /\b(?:the|and|with|about)\b/i.test(asks) && !/[^\p{Script=Latin}\P{L}]|[à-öø-ÿ]/iu.test(asks) && !KEPT_FROM_OTHERS.test(asks);
 /** What it reads when a page names one above it that isn't there: that one may only be asked for in the same calls. */
-export const PROPOSE_FIRST = "To go inside a new page, propose that page first, then call create_page for this one with that card's `proposed` id as its parentId.";
+export const PROPOSE_FIRST = "To go inside a new page, propose that page first, then call create_page for this one with the id that page's card gives as its parentId.";
 /**
  * The proposed page a new one is to go inside, named by its card's id, or by its title where only one has it: calls
  * made together are written before any card has an id.
  */
 function proposedAs(family: Family | null, parentId: unknown): { id: string; title: string; private: boolean } | null {
   if (family === null || typeof parentId !== "string") return null;
-  const known = family.get(parentId);
-  if (known !== undefined) return { id: parentId, ...known };
   const wanted = textKey(parentId);
+  const known = [...family].find(([id, page]) => id === wanted || page.short === wanted);
+  if (known !== undefined) return { id: known[0], ...known[1] };
   const named = wanted === null ? [] : [...family].filter(([, page]) => textKey(page.title) === wanted);
   return named.length === 1 ? { id: named[0]![0], ...named[0]![1] } : null;
 }
@@ -434,13 +456,13 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
       }
       const provider = providerOf(providerDeps, caller.workspaceId, settings, OWN_ANSWER_MS);
       if (provider === null) throw new AiRefusal(403, "key-broken", "the workspace's AI key can't be read on this server: an admin must save it again");
-      await answer(request, reply, { caller, settings, provider, turns, said: body.messages.at(-1)!.text, stands: request.headers[STANDS_HEADER] === "yes" || body.messages.some((m) => m.proposals?.some((p) => p.state !== "discarded") ?? false), databases: shows(request.headers[SHOWS_HEADER], "database"), families: shows(request.headers[SHOWS_HEADER], "family"), numbers: styleNamed(request.headers[NUMBERS_HEADER]) });
+      await answer(request, reply, { caller, settings, provider, turns, said: body.messages.at(-1)!.text, asks: body.messages.filter((m) => m.role === "user").map((m) => m.text).join("\n"), stands: request.headers[STANDS_HEADER] === "yes" || body.messages.some((m) => m.proposals?.some((p) => p.state !== "discarded") ?? false), databases: shows(request.headers[SHOWS_HEADER], "database"), families: shows(request.headers[SHOWS_HEADER], "family"), numbers: styleNamed(request.headers[NUMBERS_HEADER]) });
     },
   );
 
-  type Answering = { caller: Caller; settings: AiSettings; provider: NonNullable<ReturnType<typeof providerOf>>; turns: Turn[]; /** The person's message, as they wrote it. */ said: string; /** Whether an earlier answer's proposal was applied or still can be: "I added it" may be of that one. */ stands: boolean; /** Whether their tab can show a new database's card. */ databases: boolean; /** Whether it can apply a page inside one that is itself only proposed. */ families: boolean; /** How their tables write numbers. */ numbers: NumberStyle | null };
+  type Answering = { caller: Caller; settings: AiSettings; provider: NonNullable<ReturnType<typeof providerOf>>; turns: Turn[]; /** The person's message, as they wrote it. */ said: string; /** All they wrote in this conversation. */ asks: string; /** Whether an earlier answer's proposal was applied or still can be: "I added it" may be of that one. */ stands: boolean; /** Whether their tab can show a new database's card. */ databases: boolean; /** Whether it can apply a page inside one that is itself only proposed. */ families: boolean; /** How their tables write numbers. */ numbers: NumberStyle | null };
 
-  async function answer(request: FastifyRequest, reply: FastifyReply, { caller, settings, provider, turns, said, stands, databases, families, numbers }: Answering): Promise<void> {
+  async function answer(request: FastifyRequest, reply: FastifyReply, { caller, settings, provider, turns, said, asks, stands, databases, families, numbers }: Answering): Promise<void> {
     const system = chatPrompt({ databases, families });
     const stopped = (code: string, why: string, advice = "ask again, perhaps for less at once"): ChatEvent => ({ type: "error", code, message: proposed ? `${why}. ${STOPPED_AFTER}` : `${why}: ${advice}` });
     const tooSlow = () => stopped("time", `the answer took longer than ${settings.mode === "endpoint" ? "ten" : "three"} minutes`, /\b(?:tables?|databases?|rows?|columns?)\b/i.test(said) ? "ask again, perhaps for fewer rows or columns" : undefined);
@@ -460,6 +482,8 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
       if (!raw.writableFinished) controller.abort();
     });
     let proposed = false;
+    /** Whether it was told that nothing Private was asked for. */
+    let toldNotPrivate = false;
     /** What this round says, so far. */
     let words = "";
     /** An answer that claimed a change it didn't propose, once the model was told so. */
@@ -604,13 +628,26 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         const actor: Caller = { ...caller, role: now_.role, privateAllowed: current.mode === "managed" || (await privateAllowed(caller.userId, caller.workspaceId)) };
         const results: ToolResult[] = [];
         renames.round++;
+        // Before anything is kept back for Private: a small model fills that field in for no reason, and every page after
+        // it would be refused.
+        const stray = new Set<ToolCall>();
+        const made = called.calls.map((call): ToolCall => {
+          const kind = strayPrivate(actor, call, family, asks);
+          if (kind === "inside") {
+            const { private: _private, ...input } = inputOf(call);
+            return { ...call, input };
+          }
+          if (kind === "apart" && !toldNotPrivate) stray.add(call);
+          return call;
+        });
+        if (stray.size > 0) toldNotPrivate = true;
         // Before any runs: the page others would see may be the first of the two.
         const meant = new Set<ToolCall>();
         // Until no more are found: a page inside one that is itself inside a Private one may be written before either.
         for (let found = -1; found !== meant.size; ) {
           found = meant.size;
-          for (const call of called.calls) {
-            if (meant.has(call) || !MAKES.has(call.name) || !(await meansPrivate(caller, inputOf(call), family, keep, meant.size > 0))) continue;
+          for (const call of made) {
+            if (meant.has(call) || stray.has(call) || !MAKES.has(call.name) || !(await meansPrivate(caller, inputOf(call), family, keep, meant.size > 0))) continue;
             meant.add(call);
             const title = textKey(inputOf(call)["title"]);
             if (title !== null) keep.titles.add(title);
@@ -626,12 +663,16 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           if (unread) keep.tables = keep.tables.filter((t) => !t.unknown);
           for (const text of textsOf(call)) keep.texts.add(text);
         }
-        for (const call of called.calls) {
+        for (const call of made) {
           calls++;
           // Every call is a step, run or not: the panel starts a round's words after the round's steps.
           line({ type: "step", tool: call.name });
           if (calls > MAX_CALLS) {
             results.push({ callId: call.id, content: `This answer has used its ${MAX_CALLS} tool calls: answer now with what you have.`, error: true });
+            continue;
+          }
+          if (stray.has(call)) {
+            results.push({ callId: call.id, content: NOT_ASKED_PRIVATE, error: true });
             continue;
           }
           results.push(await run(actor, call, offered, line, cited, renames, keep, asked, numbers, family));
@@ -710,8 +751,9 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           if (waiting(keep, round) && (await seenByOthers(caller, proposal))) throw tableFirst(caller);
           line({ type: "proposal", proposal });
           const inside = family !== null && proposal.tool === "create_page";
-          if (inside) family.set(proposal.id, { title: (proposal.preview as PagePreview).title, private: (proposal.preview as PagePreview).private });
-          value = { proposed: proposal.id, note: `Shown to the person as a proposal. Nothing has changed yet: they apply it or discard it after your answer. Don't propose it again.${inside ? ` ${INSIDE_IT}` : ""}` };
+          if (inside) family.set(proposal.id, { title: (proposal.preview as PagePreview).title, short: `pr_${family.size + 1}`, private: (proposal.preview as PagePreview).private, place: placeOf(proposal), round });
+          const next = inside ? insideIt(family, proposal.id, placeOf(proposal)) : null;
+          value = { proposed: next?.proposed ?? proposal.id, note: `Shown to the person as a proposal. Nothing has changed yet: they apply it or discard it after your answer. Don't propose it again.${next === null ? "" : ` ${next.note}`}` };
         }
       }
       return { callId: call.id, content: resultText(value), error: false };
@@ -779,6 +821,9 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
       }
       throw new ToolError("invalid", NO_TEXT_YET);
     }
+    // A model that lost its way proposes again what it did in an earlier round.
+    const [name, place] = [textKey(input["title"]), placeOf(proposal)];
+    if (made !== null && name !== null && [...(family ?? new Map()).values()].some((p) => p.round < round && p.place === place && p.private === made.private && textKey(p.title) === name)) throw new ToolError("invalid", proposedSoFar(family!));
     if (made?.private === true) {
       keep.refused = null;
       // As shown: Apply refuses it if the page it goes under is no longer Private by then.
@@ -795,6 +840,23 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     }
     return proposal;
   }
+
+  /**
+   * Whether a call for a new page says Private for no reason: pages others will see were proposed in this answer, none
+   * of them Private, and nothing the person wrote asks for that. "inside" one of those, where it can't be Private; or
+   * "apart". Only where this AI may not read Private pages: else the text may come from one.
+   */
+  function strayPrivate(caller: Caller, call: ToolCall, family: Family | null, asks: string): "inside" | "apart" | null {
+    if (family === null || family.size === 0 || caller.privateAllowed || call.name !== "create_page") return null;
+    const input = inputOf(call);
+    if (input["private"] !== true || [...family.values()].some((p) => p.private) || !nothingPrivate(asks)) return null;
+    const parent = input["parentId"];
+    if (proposedAs(family, parent) !== null) return "inside";
+    return parent === undefined || (typeof parent === "string" && parent.startsWith("pr_")) ? "apart" : null;
+  }
+
+  /** What a proposed page goes inside: a card of this answer, a page that is there, or nothing. */
+  const placeOf = ({ input }: Proposal): string | null => (input["under"] ?? input["parentId"] ?? null) as string | null;
 
   /**
    * Whether a call for a new page or database is meant for Private: it says so, in any words but a no, or names one of

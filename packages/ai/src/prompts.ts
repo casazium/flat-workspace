@@ -103,7 +103,7 @@ export function bytesOf(system: string, turns: readonly Turn[], tools: readonly 
 /** How a new database is made (decision 0158). */
 const DATABASES = "When the person asks for a database or a table of things, call create_database with every row written out in that call, as many as they asked for.";
 /** How a page and the pages inside it are made in one answer (decision 0173). */
-const FAMILIES = "When the person asks for a page with other pages inside it, propose them all in this answer: first the outer page with create_page, then each page inside it with create_page and, as its parentId, the `proposed` id the outer one came back with. Don't wait for the person to apply the first.";
+const FAMILIES = "When the person asks for a page with other pages inside it, propose them all in this answer: first the outer page with create_page, then each page inside it with create_page and, as its parentId, the `proposed` id the outer one came back with. Pages beside each other all take the same parentId. Leave out private unless the person asked for it. Don't wait for the person to apply the first.";
 /** Models offered to make a view or a calculated column, which they have no tool for. */
 const NOT_POSSIBLE = "You can make pages, databases and rows, change the text and titles of pages, and change rows. You have no way to change a database's columns, formulas, views, filters or sorts, or how anything looks (alignment, width, color). When asked for one of these, say in a sentence that you can't, and never offer to do it.";
 const CHAT_LINES = [

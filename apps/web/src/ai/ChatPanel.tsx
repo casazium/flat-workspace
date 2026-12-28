@@ -153,6 +153,12 @@ const withProposal = (list: readonly Proposed[], proposal: ChatProposal, replace
   { proposal, state: "open", key: newId("apply"), problem: null, made: null, other: asNewPage(proposal) ?? atTop(proposal) },
 ];
 
+/** Whether an answer has the card of this id. The model knows the cards of its new pages as pr_1, pr_2 and so on (decision 0174). */
+const hasCard = (a: Answer, id: string): boolean => {
+  const nth = /^pr_(\d{1,2})$/.exec(id)?.[1];
+  return a.proposals.some((p) => p.proposal.id === id) || (nth !== undefined && Number(nth) >= 1 && a.proposals.filter((p) => p.proposal.tool === "create_page").length >= Number(nth));
+};
+
 /** Sent when the person wanted a change and the answer only wrote it. */
 export const ASK_FOR_CHANGE = "Make that a change I can apply: propose it with your tools, rather than writing it in your answer.";
 
@@ -520,7 +526,7 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
             </p>
           ) : (
             <div key={i} className="chat-answer" aria-busy={!entry.done}>
-              {entry.text === "" ? null : <p className="chat-text">{answerText(entry.text, { titleOf: (id) => titleOf?.(id) ?? titles.get(id), pageHref, open: onOpenPage, hasCard: (id) => entry.proposals.some((p) => p.proposal.id === id), writing: !entry.done })}</p>}
+              {entry.text === "" ? null : <p className="chat-text">{answerText(entry.text, { titleOf: (id) => titleOf?.(id) ?? titles.get(id), pageHref, open: onOpenPage, hasCard: (id) => hasCard(entry, id), writing: !entry.done })}</p>}
               {entry.cites.length === 0 ? null : (
                 <p className="chat-cites">
                   Read:{" "}

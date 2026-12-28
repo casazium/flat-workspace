@@ -1848,3 +1848,13 @@ describe("edge cases: cards inside another, as they are applied", () => {
     expect(screen.queryByText(/Check the page/)).toBeNull();
   });
 });
+
+describe("the short id of a proposed page, in an answer's words", () => {
+  it("is known for a card only where the answer has that many new pages", async () => {
+    const t = await family([ANIMALS, CATS]);
+    t.line({ type: "text", text: "See [Animals](fw-page:pr_1), pr_2 and pr_3, pr_0." });
+    t.line({ type: "done", stop: "end" });
+    await t.end();
+    expect(document.querySelector(".chat-answer .chat-text")!.textContent).toBe("See Animals, the card below and pr_3, pr_0.");
+  });
+});
