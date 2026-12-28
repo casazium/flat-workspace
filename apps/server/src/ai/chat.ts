@@ -164,7 +164,7 @@ type Renames = { round: number; readonly of: Map<string, Renamed> };
 type Held = { /** The first round it was refused in: later ones wait for it. */ readonly round: number; readonly title: string | null; readonly heading: string | null; /** From a call too broken to tell what it was: a Private page may be what comes back, too. */ readonly unknown: boolean };
 type KeepPrivate = { refused: number | null; onlyAsked: boolean; /** Tables meant for Private that were refused or sent back, until each is offered there. */ tables: Held[]; /** This round's calls that ask for Private, or for a place under the person's own Private pages. */ meant: ReadonlySet<ToolCall>; readonly titles: Set<string | null>; readonly texts: Set<string | null> };
 /** The round in which an answer's new pages without text, or with a line of it, were asked about; and the person's message. */
-type Asked = { noText: number | null; /** The same for tables of one column. */ oneColumn: number | null; readonly said: string; /** Pages the model called Private for no reason that others will see: the calls it was left out of, and whether the next one is such a page. */ readonly strays: { calls: Set<ToolCall>; next: boolean }; /** The pages it proposed again with other text, each by title, place and text, and the round it was asked about it. */ readonly twice: Map<string, number> };
+type Asked = { noText: number | null; /** The same for tables of one column. */ oneColumn: number | null; readonly said: string; /** Pages the model called Private for no reason that others will see: the calls it was left out of, and whether the next one is such a page. */ readonly strays: { calls: Set<ToolCall>; next: boolean }; /** The pages it proposed again with other text, each by title and place: the wordings it was asked about, and in which round. */ readonly twice: Map<string, Array<{ text: string; round: number }>> };
 /** The new pages this answer has proposed, by their cards' ids: another may be put inside one (decision 0173). */
 type Family = Map<string, { title: string; /** Its id for the model: "pr_1" for the first. */ short: string; private: boolean; /** What it goes inside: a proposed page's card, a page, or nothing. */ place: string | null; text: string; round: number }>;
 /** A page's letters and digits: written again, a model changes a mark or a space. */
@@ -187,8 +187,10 @@ const pagesOf = (family: Family): string => [...family.values()].map((p) => `${J
 export function proposedSoFar(family: Family): string {
   return `${PROPOSED_ALREADY} ${pagesOf(family)}. If the person asked for others, call create_page for the next one that is missing.`;
 }
-/** What it reads the first time it proposes a page again with other text: a model that lost count does, and one that puts its text right. */
+/** What it reads when it proposes a page again with other text: a model that lost count does, and one that puts its text right. */
 export const PROPOSED_OTHERWISE = "Nothing was proposed yet: this answer already has a card for a page with this title in this place, with other text. If you only lost count, don't make it again: go on with what is still missing, or answer. If the first one's text was wrong, or the person asked for two, make the same call again.";
+/** After this many wordings of one page that it was asked about, the next is a card. */
+const MOST_WORDINGS = 2;
 /** What it reads the first time it calls one more page Private beside those others will see, though nobody asked for that. */
 export const NOT_ASKED_PRIVATE = "Nothing was proposed yet: the person didn't ask for a Private page, and the other pages of this answer aren't. Make the call again without private, and with the parentId of the page it goes inside, if any.";
 /** Words that may ask for something to be kept from others. The card says so too, for the words this misses. */
@@ -220,9 +222,9 @@ const oneLine = (key: string, said: string): boolean => key.length < SHORT_LINE 
  */
 async function mayBePrivate(pool: pg.Pool, caller: Caller, raw: string, nothing: boolean): Promise<boolean> {
   const plain = raw.replace(/\\+"/g, '"');
-  if (!plain.includes("{")) return !nothing;
+  if (!nothing && !plain.includes("{")) return true;
   const answers = [...plain.matchAll(/\bprivate["']?\s*[:=]\s*/gi)].map((m) => plain.slice(m.index + m[0].length, m.index + m[0].length + 10));
-  if (answers.some((a) => !(nothing && a === "") && !/^(?:""|''|["']?(?:false|no|none|null|0)\b)/i.test(a))) return true;
+  if (answers.some((a) => !/^(?:""|''|["']?(?:false|no|none|null|0)\b)/i.test(a))) return true;
   const parents = [...plain.matchAll(/["']?parentId["']?\s*[:=]\s*["']?([\w-]{1,64})/gi)].map((m) => m[1]!);
   if (parents.length === 0) return false;
   const { rowCount } = await pool.query("SELECT 1 FROM app.page WHERE id = ANY($1) AND workspace_id = $2 AND scope = 'private'", [parents, caller.workspaceId]);
@@ -922,11 +924,15 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     const [name, place] = [textKey(input["title"]), placeOf(proposal)];
     const before = made === null || name === null ? [] : [...(family ?? new Map()).values()].filter((p) => p.round < round && p.place === place && p.private === made.private && textKey(p.title) === name);
     if (before.some((p) => p.text === wordsOf(input["markdown"]))) throw new ToolError("invalid", proposedSoFar(family!));
-    const twice = JSON.stringify([name, place, made?.private, wordsOf(input["markdown"])]);
-    if (before.length > 0 && (asked.twice.get(twice) ?? round) >= round) {
-      asked.twice.set(twice, round);
+    // Not for ever: a page it keeps putting right is a second card in the end.
+    const [again, wording] = [JSON.stringify([name, place, made?.private]), wordsOf(input["markdown"])];
+    const wordings = asked.twice.get(again) ?? [];
+    const earlier = wordings.filter((w) => w.round < round);
+    if (before.length > 0 && earlier.length < MOST_WORDINGS && !earlier.some((w) => w.text === wording)) {
+      asked.twice.set(again, [...wordings, { text: wording, round }]);
       throw new ToolError("invalid", PROPOSED_OTHERWISE);
     }
+    asked.twice.delete(again);
     if (made?.private === true) {
       keep.refused = null;
       // As shown: Apply refuses it if the page it goes under is no longer Private by then.
