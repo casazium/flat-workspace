@@ -323,6 +323,11 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
   const knownStatus = useRef(aiStatus);
   knownStatus.current = aiStatus;
+  /** Which workspace it is of. After a switch the last one's stays until the next is known, which a choice about privacy may not. */
+  const [statusOf, setStatusOf] = useState<string | null>(null);
+  const knownStatusOf = useRef(statusOf);
+  knownStatusOf.current = statusOf;
+  const aiStatusHere = statusOf === workspaceId ? aiStatus : null;
   const role = ready ? load.role : null;
   const onAiScreen = path === AI_PATH;
   // Only the latest question's answer counts: an earlier one that comes back later is out of date.
@@ -339,6 +344,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     api.aiStatus().then(
       (status) => {
         // The same answer again keeps what's there, so asking on focus or on coming back online draws nothing.
+        if (n === aiAsked.current && api.workspace() === asked && knownStatusOf.current !== asked) setStatusOf(asked);
         if (n === aiAsked.current && api.workspace() === asked && !sameStatus(knownStatus.current, status)) setAiStatus(status);
         if (n === aiAsked.current) told();
       },
@@ -355,10 +361,13 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   /** The person's choice about their Private pages (decision 0177). Known at once from the server's yes: asking again may fail. */
   const allowPrivate = async (allowed: boolean) => {
     const asked = workspaceId;
-    await api.setAiPrivate(allowed);
-    if (api.workspace() !== asked) return;
-    setAiStatus((s) => (s === null ? s : { ...s, privateAllowed: allowed }));
-    askAiStatusLater.current();
+    try {
+      await api.setAiPrivate(allowed);
+      if (api.workspace() === asked) setAiStatus((s) => (s === null || knownStatusOf.current !== asked ? s : { ...s, privateAllowed: allowed }));
+    } finally {
+      // Also after a failure: it may have been saved though its answer was lost.
+      askAiStatusLater.current();
+    }
   };
   const askAiStatusLater = useRef(askAiStatus);
   askAiStatusLater.current = askAiStatus;
@@ -1838,24 +1847,23 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
               )
             ) : showingAi ? (
               manager ? (
-                <>
-                  <AiScreen
-                    key={load.me.workspace.id}
-                    workspaceName={load.me.workspace.name}
-                    settings={api.aiSettings}
-                    save={api.saveAiSettings}
-                    check={api.checkAi}
-                    saveKey={api.saveAiKey}
-                    models={api.aiModels}
-                    saveModel={api.saveAiModel}
-                    forgetKey={api.forgetAiKey}
-                    csv={api.aiUsageCsv}
-                    changed={askAiStatus}
-                  />
-                  <PrivateAi key={`mine-${load.me.workspace.id}`} status={aiStatus} allow={allowPrivate} />
-                </>
+                <AiScreen
+                  key={load.me.workspace.id}
+                  workspaceName={load.me.workspace.name}
+                  settings={api.aiSettings}
+                  save={api.saveAiSettings}
+                  check={api.checkAi}
+                  saveKey={api.saveAiKey}
+                  models={api.aiModels}
+                  saveModel={api.saveAiModel}
+                  forgetKey={api.forgetAiKey}
+                  csv={api.aiUsageCsv}
+                  changed={askAiStatus}
+                >
+                  <PrivateAi status={aiStatusHere} allow={allowPrivate} />
+                </AiScreen>
               ) : writer ? (
-                <MemberAi key={load.me.workspace.id} status={aiStatus} allow={allowPrivate} />
+                <MemberAi key={load.me.workspace.id} status={aiStatusHere} allow={allowPrivate} />
               ) : (
                 <p className="empty">Guests don't have AI.</p>
               )

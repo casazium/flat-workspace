@@ -50,6 +50,15 @@ describe("positive", () => {
     expect(screen.getByText(/^Answers by a model your admins chose, at llm\.example\.com\. The workspace's owners/)).toBeTruthy();
     expect(box()).not.toBeNull();
   });
+
+  it("says who could read it, what it does and what it doesn't undo, the first of it with the switch", () => {
+    setup();
+    const said = document.getElementById(box()!.getAttribute("aria-describedby")!)!.textContent!;
+    expect(said).toMatch(/admins chose where AI requests go, so they could read what's sent\. Allowed, chat can read and make Private pages/);
+    const section = screen.getByRole("region", { name: "Your Private pages" }).textContent;
+    expect(section).toMatch(/tools you connected yourself aren't affected/);
+    expect(section).toMatch(/still sends its earlier messages with your next question, so start a new chat/);
+  });
 });
 
 describe("negative", () => {
@@ -58,7 +67,7 @@ describe("negative", () => {
     fireEvent.click(box()!);
     await asked[0]!.no(Object.assign(new Error("offline"), { status: 0 }));
     expect(box()!.checked).toBe(true);
-    expect(screen.getByRole("alert").textContent).toBe("AI may still use your Private pages: it needs a connection. Try again once you're online.");
+    expect(screen.getByRole("alert").textContent).toBe("The server didn't answer, so this may not have been saved. Look here again once you're online.");
     fireEvent.click(box()!);
     expect(screen.queryByRole("alert")).toBeNull();
     await asked[1]!.yes();
@@ -66,6 +75,12 @@ describe("negative", () => {
     await asked[2]!.no(new Error("the server is busy"));
     expect(box()!.checked).toBe(false);
     expect(screen.getByRole("alert").textContent).toBe("AI may not use your Private pages yet: the server is busy");
+    fireEvent.click(box()!);
+    await asked[3]!.yes();
+    fireEvent.click(box()!);
+    await asked[4]!.no(new Error("the server is busy"));
+    expect(box()!.checked).toBe(true);
+    expect(screen.getByRole("alert").textContent).toBe("AI may still use your Private pages: the server is busy");
   });
 
   it("isn't there with managed AI, where nobody is asked, nor before the server has answered", () => {
@@ -97,17 +112,9 @@ describe("edge cases", () => {
     expect(asked).toHaveLength(1);
     expect([box()!.checked, box()!.disabled, box()!.getAttribute("aria-busy")]).toEqual([true, false, "true"]);
     expect(document.activeElement).toBe(box());
+    expect(screen.getByRole("status").textContent).toBe("Saving…");
     await asked[0]!.yes();
     expect(box()!.getAttribute("aria-busy")).toBe("false");
-  });
-
-  it("an answer after the screen is closed changes nothing", async () => {
-    for (const how of ["yes", "no"] as const) {
-      const { asked, unmount } = setup();
-      fireEvent.click(box()!);
-      unmount();
-      await (how === "yes" ? act(async () => {}) : asked[0]!.no(new Error("late")));
-      expect(screen.queryByRole("alert")).toBeNull();
-    }
+    expect(screen.getByRole("status").textContent).toBe("");
   });
 });

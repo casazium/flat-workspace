@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import type { AiStatus } from "../workspace/api.ts";
 
 export type PrivateAiProps = {
@@ -13,11 +13,6 @@ export function PrivateAi({ status, allow }: PrivateAiProps) {
   /** What was just asked for, shown until the server has answered. */
   const [asked, setAsked] = useState<boolean | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const live = useRef(true);
-  useEffect(() => {
-    live.current = true;
-    return () => void (live.current = false);
-  }, []);
   if (status?.privateAsked !== true) return null;
   const change = (allowed: boolean) => {
     // Not disabled meanwhile, which would take the keyboard away from it.
@@ -25,12 +20,12 @@ export function PrivateAi({ status, allow }: PrivateAiProps) {
     setAsked(allowed);
     setProblem(null);
     allow(allowed).then(
-      () => live.current && setAsked(null),
+      () => setAsked(null),
       (e: unknown) => {
-        if (!live.current) return;
         setAsked(null);
-        const why = (e as { status?: number }).status === 0 ? "it needs a connection. Try again once you're online." : (e as Error).message;
-        setProblem(`${allowed ? "AI may not use your Private pages yet" : "AI may still use your Private pages"}: ${why}`);
+        // Without an answer it may have been saved all the same: the status is asked for again, and the switch shows it.
+        if ((e as { status?: number }).status === 0) return setProblem("The server didn't answer, so this may not have been saved. Look here again once you're online.");
+        setProblem(`${allowed ? "AI may not use your Private pages yet" : "AI may still use your Private pages"}: ${(e as Error).message}`);
       },
     );
   };
@@ -42,9 +37,13 @@ export function PrivateAi({ status, allow }: PrivateAiProps) {
         Allow AI on my Private pages
       </label>
       <p className="hint" id={`${id}-hint`}>
-        This choice is yours alone, for this workspace. Allowed, chat can read and make Private pages for you, and Ask AI works on them. The workspace's admins chose where AI requests go, so they could read what's sent.
-        Turned off, neither can open them any more; tools you connected yourself aren't affected. A chat you have open still sends its earlier messages with your next question, so start a new chat to leave those out.
+        The workspace's admins chose where AI requests go, so they could read what's sent. Allowed, chat can read and make Private pages for you, and Ask AI works on them.
       </p>
+      <p className="hint">
+        This choice is yours alone, for this workspace. Turned off, neither can open them any more; tools you connected yourself aren't affected. A chat you have open still sends its earlier messages with your next question, so start a new chat to leave those out.
+      </p>
+      {/* Always here, so that a screen reader hears what is put in it. */}
+      <p role="status">{asked === null ? "" : "Saving…"}</p>
       {problem === null ? null : (
         <p className="problem" role="alert">
           {problem}

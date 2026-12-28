@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import type { mountEditor } from "@workspace/editor/tiptap";
 import { Profiler } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { settingsLink, settingsListed } from "../ui/testing.ts";
+import { pickNow, settingsLink, settingsListed } from "../ui/testing.ts";
 import { ApiError, type Account, type AiSettings, type AiStatus } from "./api.ts";
 import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
 import { AI_PATH, SETTINGS_PATH } from "./settings.ts";
@@ -128,6 +128,10 @@ describe("positive", () => {
       fireEvent.click(choice()!);
       await waitFor(() => expect(choice()!.getAttribute("aria-busy")).toBe("false"));
       expect([saved, choice()!.checked, asked()]).toEqual([[false], false, before + 1]);
+      if (role !== "member") {
+        // Under the settings, which are the workspace's.
+        expect(screen.getByText(/Where AI runs/).compareDocumentPosition(choice()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      }
       cleanup();
     }
   });
@@ -312,5 +316,55 @@ describe("edge cases", () => {
     await waitFor(() => expect(choice()!.getAttribute("aria-busy")).toBe("false"));
     await act(async () => late({ ...OWN, privateAllowed: true }));
     expect(choice()!.checked).toBe(false);
+  });
+
+  it("shows what the server holds when its answer to a change was lost, and a refusal changes nothing", async () => {
+    const { api, answer } = setup(as("member"), AI_PATH, OWN);
+    await waitFor(() => expect(choice()?.checked).toBe(false));
+    api.setAiPrivate = async () => Promise.reject(new ApiError(500, "broken"));
+    fireEvent.click(choice()!);
+    expect((await screen.findByRole("alert")).textContent).toBe("AI may not use your Private pages yet: broken");
+    expect(choice()!.checked).toBe(false);
+    api.setAiPrivate = async (allowed) => {
+      answer({ ...OWN, privateAllowed: allowed });
+      throw new ApiError(0, "can't reach the server");
+    };
+    fireEvent.click(choice()!);
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/may not have been saved/));
+    await waitFor(() => expect(choice()!.checked).toBe(true));
+  });
+
+  it("never shows one workspace's choice in another, nor puts a late answer there", async () => {
+    const two: Account = { ...ACCOUNT, workspaces: [{ id: "w_1", name: "Studio", role: "member" }, { id: "w_2", name: "Lab", role: "member" }] };
+    const { api, answer, go } = setup(two, AI_PATH, { ...OWN, privateAllowed: true });
+    await waitFor(() => expect(choice()?.checked).toBe(true));
+    let late!: () => void;
+    api.setAiPrivate = () => new Promise((resolve) => (late = () => resolve(undefined)));
+    fireEvent.click(choice()!);
+    answer(new ApiError(0, "offline"));
+    pickNow("Lab");
+    await waitFor(() => expect(api.workspace()).toBe("w_2"));
+    go(AI_PATH);
+    await screen.findByText(/once this device reaches the server/);
+    expect(choice()).toBeNull();
+    answer({ ...OWN, privateAllowed: true });
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(choice()?.checked).toBe(true));
+    await act(async () => (answer(new ApiError(0, "offline")), late()));
+    expect(choice()!.checked).toBe(true);
+  });
+
+  it("comes under an owner's settings once those have loaded, or can't", async () => {
+    const { api } = fakeWorld([page({ id: "p_a", title: "Alpha" })], as("owner"));
+    api.aiStatus = async () => OWN;
+    let fail!: (e: Error) => void;
+    api.aiSettings = () => new Promise((_, reject) => (fail = reject));
+    render(<Workspace api={api} connect={fakeConnector().connect} rows={fakeWorld([], as("owner")).rows} path={AI_PATH} navigate={() => {}} />);
+    await waitFor(() => expect(fail).toBeTypeOf("function"));
+    await act(async () => {});
+    expect(screen.getByText("Loading…")).toBeTruthy();
+    expect(choice()).toBeNull();
+    await act(async () => fail(new ApiError(0, "offline")));
+    await waitFor(() => expect(choice()).not.toBeNull());
   });
 });

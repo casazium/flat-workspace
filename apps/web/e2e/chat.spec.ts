@@ -179,10 +179,17 @@ test.describe("negative", () => {
     await expect(allow).toBeVisible();
     await say(page, "What does this page say? [[read]]");
     await expect(chat(page).locator(".chat-text")).toContainText("WHAT DOES THIS PAGE SAY?", { timeout: 30_000 });
-    // And it's still so in a tab opened later.
+    // And it's still so in a tab opened later, where Ask AI asks too, and allows it again.
     await page.reload();
     await openScreen(page, "AI");
     await expect(choice).not.toBeChecked();
+    await (await openSidebar(page)).getByRole("link", { name: "Diary" }).click();
+    await editor(page).locator("p", { hasText: "dear diary" }).selectText();
+    await page.getByRole("toolbar", { name: "Selected text" }).getByRole("button", { name: "Ask AI" }).click();
+    const inline = page.getByRole("region", { name: "Ask AI" });
+    await inline.getByRole("button", { name: "Allow AI on my Private pages" }).click();
+    await expect(inline.getByRole("button", { name: "Allow AI on my Private pages" })).toHaveCount(0);
+    await expect.poll(() => query("SELECT private_allowed FROM app.ai_person_setting WHERE workspace_id = $1", [workspaceId])).toEqual([{ private_allowed: true }]);
   });
 
   test("an answer that comes back empty is finished, or said to be missing", async ({ browser }) => {
