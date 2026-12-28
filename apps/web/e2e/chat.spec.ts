@@ -159,6 +159,8 @@ test.describe("negative", () => {
     await editor(page).click();
     await type(page, "dear diary");
     await saved(page);
+    // The title goes apart from the text, and chat reads what the server has.
+    await expect.poll(() => query("SELECT title FROM app.page WHERE workspace_id = $1 AND scope = 'private'", [workspaceId]), { timeout: 30_000 }).toEqual([{ title: "Diary" }]);
     const allow = chat(page).getByRole("button", { name: "Allow AI on my Private pages" });
     await openChat(page);
     await allow.click();

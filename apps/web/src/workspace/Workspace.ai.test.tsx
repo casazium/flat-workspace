@@ -318,6 +318,15 @@ describe("edge cases", () => {
     expect(choice()!.checked).toBe(false);
   });
 
+  it("shows it turned on, too, though asking again fails", async () => {
+    const { api, answer } = setup(as("member"), AI_PATH, OWN);
+    api.setAiPrivate = async () => void answer(new ApiError(0, "offline"));
+    await waitFor(() => expect(choice()?.checked).toBe(false));
+    fireEvent.click(choice()!);
+    await waitFor(() => expect(choice()!.getAttribute("aria-busy")).toBe("false"));
+    expect(choice()!.checked).toBe(true);
+  });
+
   it("shows what the server holds when its answer to a change was lost, and a refusal changes nothing", async () => {
     const { api, answer } = setup(as("member"), AI_PATH, OWN);
     await waitFor(() => expect(choice()?.checked).toBe(false));
