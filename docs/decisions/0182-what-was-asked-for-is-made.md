@@ -28,7 +28,7 @@ Of 200 typical prompts asked of `gpt-oss:20b`, eleven ended with nothing to appl
 
 **A database goes inside a page of the same answer,** as a page does (0173): its card waits for that page's, and it is Private where that is. The button that makes them all says "Apply all 3" where a database is among them.
 
-**Rows left out are named.** Where the person asks for a change to "all" or "every" and leaves none out ("except", "but"), and two or more rows of one list were changed, the model is told once which of that list have no card, and asked whether they were meant. Only for a list that it picked out by conditions and that was given whole, and not for rows that read so already. If more are left than the answer has calls for, it is told to say so.
+**Rows left out are named.** Where the person asks for a change to "all" or "every" and leaves none out ("except", "but"), and two or more rows of one list were changed, the model is told which of that list have no card, and asked whether they were meant. It is told once more if that brought some of them and not all. Only for a list that it picked out by conditions and that was given whole, and not for rows that read so already. If more are left than the answer has calls for, it is told to say so.
 
 **The same change to a row makes one card.**
 

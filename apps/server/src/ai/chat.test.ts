@@ -2097,4 +2097,19 @@ describe("finishing what was asked", () => {
     await ask(member, "Mark all the tasks as done");
     expect(notes()).toEqual([]);
   });
+
+  it("edge cases: it is told of rows left once more if the first time brought some, and no more than that", async () => {
+    const { dbId, ids } = await table(["Task 1", "Task 2", "Task 3", "Task 4", "Task 5", "Task 6"]);
+    const told = async (...rounds: Array<ReturnType<typeof use>>) => {
+      script = [list(dbId), mark(ids[0]!, ids[1]!), say("All."), ...rounds, say("Never asked.")];
+      const events = lines(await ask(member, "Mark all the tasks as done"));
+      expect(events.at(-1)).toMatchObject({ type: "done", stop: "end" });
+      return [cards(events).length, notes().length];
+    };
+    expect(await told(mark(ids[2]!), say("All."), mark(ids[3]!, ids[4]!, ids[5]!), say("All."))).toEqual([6, 2]);
+    // Two reminders at most, though each brings one more.
+    expect(await told(mark(ids[2]!), say("All."), mark(ids[3]!), say("All."))).toEqual([4, 2]);
+    // The first brought none.
+    expect(await told(say("All."))).toEqual([2, 1]);
+  });
 });

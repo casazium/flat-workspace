@@ -549,7 +549,9 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     let claims = 0;
     let refusedSince = false;
     /** Whether it was told, in this answer, which rows it left out. */
-    let toldRows = false;
+    let toldRows = 0;
+    /** How many rows were left when it was last told. */
+    let leftBefore = Infinity;
     /** Whether it was told, in this answer, that it said nothing; and whether nothing has come of that yet. */
     let blank = false;
     let quiet = false;
@@ -590,7 +592,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         line({ type: "proposal", proposal: short.proposal });
       }
       // Asked to go on, it couldn't: what it proposed before stands as a whole answer.
-      const event: ChatEvent = (quiet || toldMissing || toldRows) && proposed && given.type === "error" && !TOLD.has(given.code) ? { type: "done", stop: "end" } : given;
+      const event: ChatEvent = (quiet || toldMissing || toldRows > 0) && proposed && given.type === "error" && !TOLD.has(given.code) ? { type: "done", stop: "end" } : given;
       if (event.type === "step" || event.type === "text") quiet = false;
       if (event.type === "private") refusedPrivate = true;
       if (event.type === "proposal") proposed = true;
@@ -731,13 +733,16 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
             turns = [...turns, { role: "assistant", text: spoke ? words.trim() : "(No answer.)" }, missingTurn(missing)];
             continue;
           }
-          // Asked to change all the rows that fit, it changed some of them: told once which are left (decision 0182).
-          const rows = stop === "end" && !toldRows && !holds(keep) && calls < MAX_CALLS ? rowsLeft(said, asked.lists, asked.changes) : [];
-          if (rows.length > 0) {
+          // Asked to change all the rows that fit, it changed some of them: told which are left, and once more if that
+          // brought some of them (decision 0182).
+          const rows = stop === "end" && toldRows < 2 && !holds(keep) && calls < MAX_CALLS ? rowsLeft(said, asked.lists, asked.changes) : [];
+          if (rows.length > 0 && rows.length < leftBefore) {
             const spoke = !wordless();
             if (!spoke && words !== "") line({ type: "restart" });
             line({ type: "step", tool: "update_row" });
-            toldRows = quiet = true;
+            quiet = true;
+            toldRows++;
+            leftBefore = rows.length;
             turns = [...turns, { role: "assistant", text: spoke ? words.trim() : "(No answer.)" }, rowsLeftTurn(rows, MAX_CALLS - calls)];
             continue;
           }
@@ -836,7 +841,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
             continue;
           }
           const same = `${call.name} ${JSON.stringify(call.input)}`;
-          if ((blank || toldMissing || toldRows) && carded.has(same)) {
+          if ((blank || toldMissing || toldRows > 0) && carded.has(same)) {
             results.push({ callId: call.id, content: CARD_ALREADY, error: true });
             continue;
           }
