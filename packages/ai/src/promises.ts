@@ -26,12 +26,13 @@ const TOOLS = /\b(?:create_page|create_database|create_row|update_row|update_pag
 const WAITS = /\b(?:if|unless|once|until|as soon as|let me know|when(?:ever)? you|(?:after|before) (?:you|I|we)|would|could|tomorrow|later|(?:on|by|next|this) (?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|week|month))\b/i;
 /** A question to the person, wherever it stands. */
 const ASKING = /\b(?:should|shall|would|could|can|do|does|did|which|what|who|where|when|how|is|are|may)\b[^.!?\n]*\?/i;
-/** A text asked for may promise anything in its writer's name: "I'll update the page" in an email. */
+/** A text asked for may promise anything in its writer's name: "I'll update the page" in an email. Not where it goes in the app. */
 const TEXT = /\b(?:e-?mails?|letters?|messages?|repl(?:y|ies)|drafts?|posts?|speech|scripts?|stor(?:y|ies)|announcements?|notes? to)\b/i;
+const IN_THE_APP = /\b(?:pages?|databases?|tables?|rows?|wikis?|trackers?|lists?)\b/i;
 
 export function promisesChange(answer: string, asked = ""): boolean {
   if (TOOLS.test(answer.slice(0, 20_000))) return !ASKING.test(wordsOf(answer).join("\n"));
-  if (TEXT.test(asked) || /\?\s*$/.test(answer.slice(-200))) return false;
+  if ((TEXT.test(asked) && !IN_THE_APP.test(asked)) || /\?\s*$/.test(answer.slice(-200))) return false;
   const sentences = wordsOf(answer);
   return !ASKING.test(sentences.join("\n")) && sentences.some((s) => !WAITS.test(s) && s.split(/[:;]\s/).some((part) => PROMISES.some((r) => r.test(part.trim()))));
 }

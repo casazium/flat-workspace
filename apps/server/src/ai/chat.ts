@@ -205,10 +205,12 @@ export const NOT_ASKED_PRIVATE = "Nothing was proposed yet: the person didn't as
 const KEPT_FROM_OTHERS = /priva|person(?:al|n)|secre|confid|sensitiv|diary|journal|salar|medic|health|password|invisib|restrict|unshar|unlist|\b(?:me|myself|mine|my|i|i'm|us|our|ours|we|team|teammates?|colleagues?|coworkers?|everyone|everybody|anyone|anybody|someone|others?|people|boss|manager|staff|only|alone|between|except|keep|hide|hidden|hiding|visible|visibility|see|seen|shar(?:e|ed|ing)|public|nobody|no[ -]one|not|(?:do|ca|wo|should|must)n['’]?t|cannot|just for|lock(?:ed)?|access|never|without|nur|mich|mir)\b/i;
 /** "A page called Team handbook": there it is part of a name, and says nothing of who may see it. */
 const TEAM_IN_A_NAME = /\b(pages? (?:called|named|titled)) ["“']?team(?= [a-z])/gi;
+/** "Make me a page": who asks, not who may see it. */
+const MAKE_ME = /\b(make|build|create|give|write) me(?= an? )/gi;
 /** Whether what the person wrote surely asks for nothing Private: only told of English, and not where a word leaves a doubt. */
 export const nothingPrivate = (asks: string): boolean => /\b(?:the|and|with|about)\b/i.test(asks) && !/[^\p{Script=Latin}\P{L}]|[à-öø-ÿ]/iu.test(asks) && !KEPT_FROM_OTHERS.test(asks.replace(TEAM_IN_A_NAME, "$1"));
-/** The same of what may be told to go on (decision 0182): English by more words, as a short request may have none of those. */
-export const asksOpenly = (asks: string): boolean => /\b(?:the|and|with|about|this|from|of|make|build|add|set|page)\b/i.test(asks) && !/[^\p{Script=Latin}\P{L}]|[à-öø-ÿ]/iu.test(asks) && !KEPT_FROM_OTHERS.test(asks.replace(TEAM_IN_A_NAME, "$1"));
+/** The same of what may be told to go on (decision 0182): English by more words, though none that another language has too. */
+export const asksOpenly = (asks: string): boolean => /\b(?:the|and|with|about|this|from|make|build|add|create an?|set up)\b/i.test(asks) && !/[^\p{Script=Latin}\P{L}]|[à-öø-ÿ]/iu.test(asks) && !KEPT_FROM_OTHERS.test(asks.replace(TEAM_IN_A_NAME, "$1").replace(MAKE_ME, "$1"));
 /** What it reads when it asks for something Private inside a page that others will see. */
 const NOT_PRIVATE_THERE = "The page it goes inside will be seen by others, so it can't be Private. Leave out parentId to put it in Private, or leave out private.";
 /** What it reads when a page names one above it that isn't there: that one may only be asked for in the same calls. */
@@ -228,6 +230,12 @@ function proposedAs(family: Family | null, parentId: unknown): { id: string; tit
 /** A page to go inside that isn't there, with what the model can do about it, where the tab can put one inside another. */
 const notThere = (error: ToolError, family: Family | null): ToolError =>
   family === null ? error : new ToolError("not_found", `${error.message}. ${PROPOSE_FIRST}${family.size === 0 ? "" : ` Proposed so far: ${pagesOf(family)}.`}`);
+/** Whether a row of the table is named in what a call would write, in any form. */
+export function sharesRows(csv: unknown, input: unknown): boolean {
+  const text = JSON.stringify(input ?? null).toLowerCase();
+  const names = String(csv).split(/\r?\n/).slice(1).map((row) => (/^\s*"?([^",]*)/.exec(row)?.[1] ?? "").trim().toLowerCase());
+  return names.some((name) => name.length > 1 && text.includes(JSON.stringify(name).slice(1, -1)));
+}
 /** A title or text to compare by; one with no words matches nothing. */
 const textKey = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value.trim().toLowerCase() : null);
 /** Text that is one short line, and not one the person gave. */
@@ -692,6 +700,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           for (const one of garbledCalls(raw_)) {
             const kind = databases ? garbledKind(one) : "page";
             if (kind === null || !(await mayBePrivate(pool, caller, one, nothingCanBePrivate()))) continue;
+            if (asked.short !== null && /private["'\s]*[:=](?!\s*["']?(?:false|no)\b)/i.test(String(one)) && !(asked.short.proposal.preview as DatabasePreview).private && sharesRows(asked.short.proposal.input["csv"], one)) asked.short = null;
             if (kind !== "page") keep.tables.push({ round: renames.round, title: null, heading: null, unknown: kind === "unknown" });
             if (kind !== "table") {
               if (keep.refused === null) keep.onlyAsked = true;
@@ -803,6 +812,8 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           }
         }
         keep.meant = meant;
+        // The same rows are meant for Private now, whatever they are called there: the first isn't for others either.
+        if (asked.short !== null && !(asked.short.proposal.preview as DatabasePreview).private && [...meant].some((call) => sharesRows(asked.short!.proposal.input["csv"], call.input))) asked.short = null;
         for (const call of meant) {
           const asked = inputOf(call);
           // The page whose text was asked for is back, so another beside it isn't that page put elsewhere. The same goes
@@ -1062,8 +1073,8 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
   }
 
   /**
-   * Whether "root" as a place can only be the top of the workspace (decision 0182). Not where a page is called that, nor
-   * beside anything meant for Private, in this round or before: what goes inside that must not come out where others
+   * Whether "root" as a place can only be the top of the workspace (decision 0182). Not where a page they
+   * may see is called that, nor beside anything meant for Private, in this round or before: what goes inside that must not come out where others
    * see it.
    */
   async function rootIsTop(caller: Caller, calls: readonly ToolCall[], family: Family | null, keep: KeepPrivate): Promise<boolean> {
@@ -1072,7 +1083,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     const titles = [...(family?.values() ?? [])].map((p) => p.title).concat(inputs.map((i) => String(i["title"] ?? "")));
     if (titles.some(namesTop)) return false;
     for (const input of inputs) if (await meansPrivate(caller, namesTop(input["parentId"]) ? { ...input, parentId: undefined } : input, family, keep, false)) return false;
-    const { rowCount } = await pool.query("SELECT 1 FROM app.page WHERE workspace_id = $1 AND lower(btrim(title)) = ANY($2) LIMIT 1", [caller.workspaceId, ["root", "/", "0"]]);
+    const { rowCount } = await pool.query("SELECT 1 FROM app.page WHERE workspace_id = $1 AND trashed_at IS NULL AND (scope = 'workspace' OR owner_id = $3) AND lower(btrim(title)) = ANY($2) LIMIT 1", [caller.workspaceId, ["root", "/", "0"], caller.userId]);
     return (rowCount ?? 0) === 0;
   }
 
@@ -1113,7 +1124,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         line({ type: "private" });
         throw new ToolError("invalid", PRIVATE_OFF_TABLE);
       }
-      if (wanted && under?.private === false) throw new ToolError("invalid", NOT_PRIVATE_THERE);
+      if (wanted && under?.private === false) throw new ToolError("invalid", "The page it goes inside will be seen by others, so it can't be Private there. Leave out parentId, with private true, to put it in Private.");
       made = await previewDatabase(tools, caller, applied);
     } catch (error) {
       if (meant && error instanceof ToolError) held();
@@ -1144,7 +1155,10 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     if (!again || asked.short === null || (!preview.private && (keptPrivate || waiting(keep, round)))) return proposal;
     const first = asked.short.proposal;
     asked.short = null;
-    return (first.preview as DatabasePreview).table.count > preview.table.count ? first : proposal;
+    if ((first.preview as DatabasePreview).table.count <= preview.table.count) return proposal;
+    // The one with more rows, where the last one goes.
+    const { parentId: _parentId, under: _under, ...kept } = first.input;
+    return { ...first, input: { ...kept, parentId: applied.parentId, ...(under === null ? {} : { under: under.id }) }, preview: { ...(first.preview as DatabasePreview), parent: preview.parent } };
   }
 
   /**

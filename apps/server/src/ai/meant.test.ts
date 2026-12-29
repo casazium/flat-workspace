@@ -62,8 +62,11 @@ describe("negative", () => {
       "Set Task 1 and Task 2 to 5 hours each",
       "Which of all these are done?",
       "Set both to high, that's all",
+      "Change every second task to done",
+      "Mark all of them as done, not Task 3",
+      "Should all of these be done?",
     ]) expect(rowsLeft(said, [list], [change(1), change(2)]), said).toEqual([]);
-    for (const said of ["Mark all of them as done", "Set the priority of all Omar's tasks to high", "Move every open task to Friday", "Please push each of these back a week", "Change everything to high"]) expect(rowsLeft(said, [list], [change(1), change(2)]), said).toHaveLength(1);
+    for (const said of ["Mark all of them as done", "Set the priority of all Omar's tasks to high", "Move every open task to Friday", "Please push each of these back a week", "Change everything to high", "Set the priority to high for all Omar's tasks", "Mark all tasks that are not started as in progress", "Set all tasks without an owner to Omar", "Complete all of Omar's tasks", "Close all the open bugs", "All of Omar's tasks should be high"]) expect(rowsLeft(said, [list], [change(1), change(2)]), said).toHaveLength(1);
   });
 
   it("leaves no rows where not all were asked for, one was changed, or they aren't of one list", () => {

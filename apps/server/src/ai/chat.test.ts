@@ -2055,17 +2055,30 @@ describe("finishing what was asked", () => {
     const at = (parentId: string, title: string) => call("create_page", { title, markdown: `${TEXT} ${title}`, parentId });
     script = [use(at(mine, "Inside"), at("root", "Beside")), say("I can't.")];
     expect(cards(lines(await ask(owner, "Zwei Seiten bitte"))).filter((c) => c.preview["private"] !== true)).toEqual([]);
+    const notes = async (who: Person) => {
+      script = [use(at("root", "Notes")), say("I can't.")];
+      return cards(lines(await ask(who, "Add a page Notes inside the page Root"))).length;
+    };
     const called = await page(owner, "One", { title: " ROOT ", private: true });
-    script = [use(at("root", "Notes")), say("I can't.")];
-    expect(cards(lines(await ask(member, "Add a page Notes inside the page Root")))).toEqual([]);
-    await pool.query("UPDATE app.page SET title = 'Plan' WHERE id = $1", [called]);
+    expect(await notes(owner)).toBe(0);
+    // Nothing tells anyone else that there is one.
+    expect(await notes(member)).toBe(1);
+    await pool.query("UPDATE app.page SET scope = 'workspace', owner_id = NULL WHERE id = $1", [called]);
+    expect(await notes(member)).toBe(0);
+    await pool.query("UPDATE app.page SET trashed_at = now() WHERE id = $1", [called]);
+    expect(await notes(member)).toBe(1);
   });
 
   it("negative: a promise isn't put right where the person may want it kept from others, or in words this server doesn't know", async () => {
-    for (const message of ["Make a page only I can see with the numbers", "Make a page for my salary history", "Erstelle eine Seite", "Créez une page à part", "ページを作って"]) {
+    for (const message of ["Make a page only I can see with the numbers", "Make a page for my salary history", "Erstelle eine Seite", "Fais une page pour moi seul", "Crea una page solo para mi", "Maak een pagina alleen voor mezelf of zo", "Créez une page à part", "ページを作って"]) {
       script = [say("I'll create the page."), say("Never asked.")];
       expect(kinds(lines(await ask(member, message))), message).toEqual(["text", "done"]);
     }
+  });
+
+  it("positive: a promise is put right for one who writes “make me”, too", async () => {
+    script = [say("I'll create the page."), use(call("create_page", { title: "Cats", markdown: TEXT })), say("Proposed.")];
+    expect(cards(lines(await ask(member, "Make me a page about cats")))).toHaveLength(1);
   });
 
   it("edge cases: a change to a row and back again makes three cards, the last of which stands", async () => {

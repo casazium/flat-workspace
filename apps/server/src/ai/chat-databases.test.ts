@@ -17,7 +17,7 @@ import { memoryTransport } from "../mail.ts";
 import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
-import { answerLimit, GARBLED_AFTER, NOT_ASKED_PRIVATE, nothingPrivate, ONE_COLUMN, OWN_ANSWER_MS, PROPOSE_FIRST, PROPOSED_ALREADY, PROPOSED_OTHERWISE, PRIVATE_OFF_TABLE, PRIVATE_ONLY, PRIVATE_TABLE_ONLY } from "./chat.ts";
+import { answerLimit, GARBLED_AFTER, NOT_ASKED_PRIVATE, nothingPrivate, ONE_COLUMN, OWN_ANSWER_MS, PROPOSE_FIRST, PROPOSED_ALREADY, PROPOSED_OTHERWISE, PRIVATE_OFF_TABLE, PRIVATE_ONLY, PRIVATE_TABLE_ONLY, sharesRows } from "./chat.ts";
 
 /**
  * A database asked for in chat (decision 0158), over the real routes with a scripted model: one card, nothing written
@@ -1173,6 +1173,42 @@ describe("a database inside a page of the same answer (decision 0182)", () => {
     expect(seen(await ask(member, "a table and a page", {}, FAMILY))).toEqual([["create_database", "People", null, false]]);
     const rows = (n: number) => `Name,City\n${Array.from({ length: n }, (_, i) => `P${i},Oslo`).join("\n")}`;
     script = [use(newPage("Kitchen")), use(table({ parentId: "pr_1", csv: rows(19) })), use(table({ parentId: "pr_1", csv: rows(18) })), say("Two.")];
-    expect(seen(await ask(member, "a page Kitchen with a database of 20 people", {}, FAMILY)).at(-1)).toEqual(["create_database", "People", "Kitchen", false]);
+    const [kitchen, people] = cards(await ask(member, "a page Kitchen with a database of 20 people", {}, FAMILY));
+    expect(people).toMatchObject({ input: { parentId: null, under: kitchen!.id, csv: rows(19) }, preview: { parent: { title: "Kitchen" } } });
+    // First at the top, then inside the page: the one with more rows, in the last place.
+    script = [use(table({ csv: rows(19) })), use(newPage("Kitchen")), use(table({ parentId: "pr_1", csv: rows(18) })), say("Two.")];
+    const [outer, moved] = cards(await ask(member, "a page Kitchen with a database of 20 people", {}, FAMILY));
+    expect(moved).toMatchObject({ input: { parentId: null, under: outer!.id, csv: rows(19) }, preview: { parent: { title: "Kitchen" } } });
+    script = [use(newPage("Twin", { markdown: "One thing\n\nand more" }), newPage("Twin", { markdown: "Another thing\n\nand more" })), use(table({ parentId: "Twin" })), say("Two.")];
+    expect(seen(await ask(member, "twins with a table", {}, FAMILY)).map((c) => c[1])).toEqual(["Twin", "Twin"]);
+  });
+
+  it("negative: a table that waits for its missing rows isn't offered to others once anything is meant for Private", async () => {
+    const rows = (first: string, n: number) => `${first},City\n${Array.from({ length: n }, (_, i) => `P${i},Oslo`).join("\n")}`;
+    const short = () => use(table({ csv: rows("Name", 19) }));
+    const others = async (who: Person, ...rounds: Array<ReturnType<typeof use>>) => {
+      script = [short(), ...rounds, say("Done.")];
+      return cards(await ask(who, "a database of 20 people", {}, FAMILY)).filter((c) => !c.preview.private);
+    };
+    expect(await others(member)).toHaveLength(1);
+    expect(await others(member, use(table({ title: "Salaries", csv: rows("Who", 20), private: true })))).toEqual([]);
+    expect(await others(member, use(newPage("Mine", { private: true })), use(table({ parentId: "pr_1", title: "Salaries", csv: rows("Who", 20) })))).toEqual([]);
+    expect(await others(member, use(newPage("Mine", { private: true, markdown: "P0 lives in Oslo\n\nP1 too" })))).toEqual([]);
+    // Too broken to read, twice; one that says it isn't Private leaves the first.
+    const broken = (isPrivate: boolean) => (): readonly Step[] => [{ stop: "garbled", usage: USAGE, raw: `create_database {"title":"Salaries","private":${isPrivate},"csv":"Who,City\\nP0,Oslo\\nP1,"Rome"` }];
+    expect(await others(member, broken(true), broken(true))).toEqual([]);
+    expect(await others(member, broken(false), broken(false))).toHaveLength(1);
+    // Refused there too, where the person hasn't allowed AI on their Private pages.
+    await ownAi();
+    expect(await others(member, use(table({ title: "Salaries", csv: rows("Who", 20), private: true })))).toEqual([]);
+    expect(said()).toContain(PRIVATE_OFF_TABLE);
+  });
+
+  it("edge cases: knows a table's rows in whatever a call would write", () => {
+    const csv = 'Name,City\r\n"Ada, Countess",Oslo\n Bo ,Rome\n\nX,1';
+    for (const input of [{ csv: "Who\nBO" }, { markdown: "Pay of ada is 5" }, { title: "bo" }]) expect(sharesRows(csv, input), JSON.stringify(input)).toBe(true);
+    // The heading, another column, a name of one letter, and nothing at all say nothing.
+    for (const input of [{ csv: "Name,City\nCy,Oslo" }, { markdown: "x" }, {}, null, undefined]) expect(sharesRows(csv, input), JSON.stringify(input)).toBe(false);
+    for (const none of ["", "Name", undefined]) expect(sharesRows(none, { csv: "Name\nBo" })).toBe(false);
   });
 });

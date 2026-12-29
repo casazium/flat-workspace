@@ -82,7 +82,7 @@ describe("edge cases", () => {
 
   it("a text that was asked for may promise anything, but names no tool", () => {
     for (const asked of ["Write an email to Jim", "Draft a reply", "Write a short message to the team"]) expect(promisesChange("Hi Jim,\n\nI'll update the page today.", asked), asked).toBe(false);
-    expect(promisesChange("I'll update the page today.", "Update the page")).toBe(true);
+    for (const asked of ["Update the page", "Create a database of blog posts", "Add a page with email templates", "Make a page of user stories"]) expect(promisesChange("I'll update the page today.", asked), asked).toBe(true);
     expect(promisesChange("Use create_page for it.", "Write an email to Jim")).toBe(true);
   });
 

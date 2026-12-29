@@ -49,10 +49,14 @@ export type RowList = ReadonlyArray<{ id: string; title: string; cells: Record<s
 /** A change it proposed to a row: what the cells will read. */
 export type RowChange = { rowId: string; cells: ReadonlyArray<{ propertyId: string; name: string; shown: string }> };
 
-/** "Set all of Omar's tasks", "mark every one": the change is of all. Not "mark two of them, and tell me all the others". */
-const ALL = /\b(?:set|mark|change|move|make|push|update|give|assign|put|raise|lower|switch|turn|postpone|bump|reassign)(?: (?!and\b|then\b|tell\b|show\b|list\b|give\b|but\b)[^\s,.;!?]+){0,4}? (?:all|every|everything|each (?:of|one|task|row))\b/i;
-/** Some are left out on purpose. */
-const BUT = /\b(?:except|excluding|but|besides|other than|apart from|only|not|leave|skip|without|unless)\b/i;
+/** "Set all of Omar's tasks", "all of them should be high": the change is of all. Not "mark two of them, and tell me all the others". */
+const ALL_OF = "(?:all|every(?! (?:second|other|third|\\d))|everything|each (?:of|one|task|row))\\b";
+const ALL = new RegExp(
+  `\\b(?:set|mark|change|move|make|push|update|give|assign|put|raise|lower|switch|turn|postpone|bump|reassign|complete|finish|close)(?: (?!(?:and|then|tell|show|list|give|but)\\b)[^\\s,.;!?]+){0,8}? ${ALL_OF}|^\\W*${ALL_OF}[^.?!]{0,80} (?:should|must|needs? to) (?:be|become|have|go|move)\\b`,
+  "i",
+);
+/** Some are left out on purpose. Not "all that are not started", which says which are meant. */
+const BUT = /\b(?:except|excluding|but|besides|other than|apart from|leave|skip|unless|only (?:the|those|these))\b|[,;] ?(?:and )?not\b|\band not\b/i;
 const shownAs = (value: unknown): string => (typeof value === "boolean" ? (value ? "Yes" : "No") : Array.isArray(value) ? value.join(", ") : String(value ?? ""));
 /** Whether a row reads as a card shows it. Two people of one name are read with their ids, and two properties by theirs. */
 const reads = (row: RowList[number], { propertyId, name, shown }: RowChange["cells"][number]): boolean => {

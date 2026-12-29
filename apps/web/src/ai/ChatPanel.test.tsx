@@ -1970,6 +1970,10 @@ describe("a database inside a page of the same answer (decision 0182)", () => {
     fireEvent.click(page("Animals").getByRole("button", { name: "Apply all 2" }));
     await waitFor(() => expect(page("Animals").getByRole("alert")).toBeTruthy());
     expect(t.applied).toHaveLength(1);
+    // Open again, and still to be made with the page.
+    expect(costs().queryByRole("alert")).toBeNull();
+    expect(costs().getByRole<HTMLButtonElement>("button", { name: "Discard" }).disabled).toBe(false);
+    expect(page("Animals").getByRole("button", { name: "Apply all 2" })).toBeTruthy();
   });
 
   it("edge case: once the page is made, it is applied under it alone", async () => {
