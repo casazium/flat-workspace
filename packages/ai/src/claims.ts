@@ -71,7 +71,7 @@ export function claimsChange(answer: string): boolean {
   return plainOf(answer)
     .split(/[.!?:;](?=\s|$)|\n+/)
     // What would be so if something were done isn't done.
-    .map((s) => s.trim().slice(0, 500).replace(/\badded up\b/gi, "summed").replace(/\b(tasks?) (?:owned by|assigned to)\b/gi, "$1 of").replace(/\bof every (?=(?:task|row|entry|record)\b)/gi, "of each ").replace(/\b(?:if|unless|whether|once)\b.*$/i, ""))
+    .map((s) => s.trim().slice(0, 500).replace(/\badded up\b/gi, "summed").replace(/\b(tasks?) owned by\b/gi, "$1 of").replace(/\bof every (?=(?:task|row|entry|record)\b)/gi, "of each ").replace(/\b(?:if|unless|whether|once)\b.*$/i, ""))
     .some((s) => !DENIED.test(s) && !PAST.test(s) && !(SUMMED.test(s) && !PLACED.test(s)) && [...CLAIMS, ...PASSIVE].some((r) => r.test(s)));
 }
 
