@@ -775,8 +775,8 @@ async function whereTo(pool: pg.Pool, caller: Caller, what: "page" | "database",
   const parent = input.parentId === undefined || input.parentId === null ? null : await reach(pool, caller, input.parentId, "edit");
   if (parent !== null && parent.kind !== "page") {
     const said = what === "page" ? "pages go under pages; rows go in a database" : "a database goes under a page, or at the top";
-    // Said here, since at the top without it others would see what was to go among the person's own.
-    throw new ToolError("invalid", parent.scope === "private" ? `${said}. This one is Private: leave out parentId, with private true` : said);
+    // Where it can go instead, or a model gives up. At the top of the workspace others would see what was to go among the person's own.
+    throw new ToolError("invalid", parent.scope === "private" ? `${said}. This one is Private: leave out parentId, with private true` : `${said}: leave out parentId to make it at the top of the workspace`);
   }
   if (wantsPrivate && parent?.scope === "workspace") throw SEEN_THERE(what);
   return { parent, scope: parent?.scope ?? (wantsPrivate ? "private" : "workspace") };

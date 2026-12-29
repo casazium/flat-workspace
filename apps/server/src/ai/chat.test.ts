@@ -474,7 +474,7 @@ describe("positive: rows", () => {
       "say what changes: the title or some cells",
       expect.stringMatching(/database/),
       PRIVATE_OFF,
-      "pages go under pages; rows go in a database",
+      "pages go under pages; rows go in a database: leave out parentId to make it at the top of the workspace",
     ]);
   });
 });
@@ -2203,5 +2203,77 @@ describe("what the model is told of the open page", () => {
     const { dbId } = await database();
     const rowId = (await createRow(tools, await caller(), { databaseId: dbId, title: "Feed the quoll", cells: {}, idempotencyKey: key() })).rowId;
     expect(await told(member, dbId, "Mark Feed the quoll as done")).toBe(`Mark Feed the quoll as done\n\n(The database I have open: ${dbId}${thisDatabase(false)})\n(The row I call "Feed the quoll": ${rowId})`);
+  });
+});
+
+/** What chat knows of the app itself, and pictures it can't have found (decision 0184). */
+describe("the app's own facts, and made-up pictures", () => {
+  const cat = "![Cat](https://cats.example/400/300)";
+
+  it("positive: it is told to look the app up, and given the facts; that is a step, and no page is named for it", async () => {
+    script = [use(call("app_help", { topic: "import" })), say("Settings, then Import.")];
+    const events = lines(await ask(member, "How do I import my notes?"));
+    expect(asked[0]!.system).toContain("call app_help and answer only from what it says");
+    expect(resultsSent()).toMatchObject([{ error: false, content: expect.stringContaining("Choose a ZIP or files") }]);
+    expect(of(events, "step")).toEqual([{ type: "step", tool: "app_help" }]);
+    expect(of(events, "cite")).toEqual([]);
+    expect(events.at(-1)).toMatchObject({ type: "done", stop: "end" });
+  });
+
+  it("negative: a topic there isn't comes back with those there are", async () => {
+    script = [use(call("app_help", { topic: "weather" })), say("I don't know.")];
+    await ask(member, "How do I change the weather?");
+    expect(resultsSent()).toMatchObject([{ error: true, content: expect.stringContaining("choose one of pages") }]);
+  });
+
+  it("positive: a page with a picture isn't offered, and is without it: the model is told what the person can do", async () => {
+    const text = "Cats sleep.\n\nThey sleep for most of the day.";
+    script = [use(call("create_page", { title: "Cats", markdown: `${text}\n\n${cat}` })), use(call("create_page", { title: "Cats", markdown: text })), say("Proposed, without a picture.")];
+    expect(cardsOf(await ask(member, "a page about cats with a picture"))).toMatchObject([{ preview: { title: "Cats", markdown: text } }]);
+    expect(resultsSent().map((r) => [r.error, r.content.includes("you can't add pictures")])).toEqual([[true, true], [false, false]]);
+  });
+
+  it("negative: however the picture is written, and whoever gave its address, no change to a page is offered with one", async () => {
+    const pageId = await page(member);
+    const { blocks } = await read(member, pageId);
+    const place = { pageId, from: blocks[0]!.id, to: blocks[0]!.id, hashes: [blocks[0]!.hash] };
+    const written = [cat, `- ${cat}`, `[${cat}](https://cats.example)`, "![Cat](https://x.example/Cat_(1).jpg)", "![a [b] c](https://x.example/1.jpg)", "![Cat][1]\n\n[1]: https://x.example/1.jpg", `Text before.\n\n${cat}`];
+    script = [use(call("append_to_page", { pageId, markdown: cat }), ...written.map((markdown) => call("update_page", { ...place, markdown }))), say("I can't add pictures.")];
+    expect(cardsOf(await ask(member, "Add https://cats.example/400/300 as a picture", { pageId }))).toEqual([]);
+    expect(resultsSent().map((r) => [r.error, r.content.includes("you can't add pictures")])).toEqual(["", ...written].map(() => [true, true]));
+  });
+
+  it("edge case: text about a picture, its address as a link, and one written as code are offered", async () => {
+    const pageId = await page(member);
+    for (const markdown of ["A photo of a cat.", "[Cat](https://cats.example/400/300)", `\`\`\`\n${cat}\n\`\`\``]) {
+      script = [use(call("append_to_page", { pageId, markdown })), say("Proposed.")];
+      expect(cardsOf(await ask(member, "add this", { pageId }))).toHaveLength(1);
+    }
+  });
+
+  it("edge case: what else a page shows differently from how it was written refuses nothing", async () => {
+    script = [use(call("create_page", { title: "Deep", markdown: "###### A small heading\n\nAnd text below it, <u>underlined</u> too." })), say("Proposed.")];
+    const cards = cardsOf(await ask(member, "a page"));
+    expect(cards).toHaveLength(1);
+    // Or this test shows nothing: there was something to note.
+    expect((cards[0]!["preview"] as { changed: unknown[] }).changed.length).toBeGreaterThan(0);
+  });
+
+  it("edge case: a page for Private refused for its picture isn't offered to others the next time", async () => {
+    const text = "Secret.\n\nNobody else should read this.";
+    script = [use(call("create_page", { title: "Mine", markdown: `${text}\n\n${cat}`, private: true })), use(call("create_page", { title: "Mine", markdown: text })), say("Proposed.")];
+    expect(cardsOf(await ask(member, "a private page with a cat")).filter((c) => (c["preview"] as { private: boolean }).private !== true)).toEqual([]);
+  });
+
+  it("edge case: a page inside one that is only proposed is refused for a picture too", async () => {
+    const text = "One.\n\nTwo lines of it here.";
+    script = [
+      use(call("create_page", { title: "Pets", markdown: text })),
+      use(call("create_page", { title: "Cats", parentId: "pr_1", markdown: `${text}\n\n${cat}` })),
+      say("Proposed."),
+    ];
+    const cards = cardsOf(await member.call("POST", "/api/ai/chat", { chatId: chatId(), pageId: null, messages: [{ role: "user", text: "a page about pets, and one inside about cats" }] }, { "x-chat-shows": "database, family" }));
+    expect(cards.map((c) => (c["preview"] as { title: string }).title)).toEqual(["Pets"]);
+    expect(resultsSent().at(-1)).toMatchObject({ error: true, content: expect.stringContaining("you can't add pictures") });
   });
 });
