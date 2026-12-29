@@ -62,10 +62,12 @@ export const WRITTEN_AFTER = "this model wrote out a step instead of taking it, 
 export const STOPPED_AFTER = "What it proposed can still be applied; anything else you asked for may be missing";
 /** What the model reads when it cut a row's title short (decision 0181). */
 export const CUT_SHORT = "Nothing was proposed: the title looks cut short, and the row would be named so. Call this again with the whole title, or without a title to leave the row's as it is. If those dots are part of its name, call this again just as it was.";
+/** How to tell of a card (decision 0189): said here, beside the card, as small models forget what the instructions say of it. */
+export const SAY_PROPOSED = "In your answer say that it's proposed and waits for them to press Apply, not that it's created, added, updated or done.";
 /** What the model reads beside a new title it proposed; the system prompt says when to correct one (decision 0133). */
-export const RENAME_PROPOSED = "Shown to the person as a card offering exactly the title in card.to. Nothing has changed yet: they apply it or discard it after your answer. If card.to is right, don't propose it again.";
+export const RENAME_PROPOSED = `Shown to the person as a card offering exactly the title in card.to. Nothing has changed yet: they apply it or discard it after your answer. If card.to is right, don't propose it again. ${SAY_PROPOSED}`;
 /** The same, once the title was corrected. */
-export const RENAME_SETTLED = "Shown to the person as a card offering exactly the title in card.to. Nothing has changed yet: they apply it or discard it after your answer. Don't propose a title for this page again: say which one the card offers.";
+export const RENAME_SETTLED = `Shown to the person as a card offering exactly the title in card.to. Nothing has changed yet: they apply it or discard it after your answer. Don't propose a title for this page again: say which one the card offers. ${SAY_PROPOSED}`;
 export const RENAME_AGAIN = "This page's new title was already corrected once in this answer, and the person sees that card. Don't call rename_page for it again: answer, saying which title the card offers.";
 /** What the model reads when it asks for a Private page and the person hasn't let this AI into Private (decision 0140). */
 export const PRIVATE_OFF = "Nothing was proposed: the person hasn't allowed this AI to use their Private pages, so it can't make one. Don't make the page anywhere else, or put its text on another page. Tell them so, and that the button shown below allows it.";
@@ -993,7 +995,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           if (inside) family.set(proposal.id, { title: (proposal.preview as PagePreview).title, short: `pr_${family.size + 1}`, private: (proposal.preview as PagePreview).private, place: placeOf(proposal), text: wordsOf(proposal.input["markdown"]), round });
           const next = inside ? insideIt(family, proposal.id, placeOf(proposal)) : null;
           const rows = proposal.tool === "create_database" ? { rows: (proposal.preview as DatabasePreview).table.count } : {};
-          value = { proposed: next?.proposed ?? proposal.id, ...rows, note: `Shown to the person as a proposal. Nothing has changed yet: they apply it or discard it after your answer. Don't propose it again.${row?.kept ? " The row keeps its title: the one given was only its beginning." : ""}${next === null ? "" : ` ${next.note}`}` };
+          value = { proposed: next?.proposed ?? proposal.id, ...rows, note: `Shown to the person as a proposal. Nothing has changed yet: they apply it or discard it after your answer. Don't propose it again. ${SAY_PROPOSED}${row?.kept ? " The row keeps its title: the one given was only its beginning." : ""}${next === null ? "" : ` ${next.note}`}` };
         }
       }
       return { callId: call.id, content: resultText(value), error: false };

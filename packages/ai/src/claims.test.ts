@@ -136,3 +136,40 @@ describe("edge cases: what chat can't do", () => {
     expect(performance.now() - from).toBeLessThan(2_000);
   });
 });
+
+describe("positive: a claim of what a row holds, or in a list (decision 0189)", () => {
+  it.each([
+    ["- Created a new page titled **Recipes**."], ["* Added a page called Pancakes inside it"], ["2) Created the CRM database named Contacts"],
+    ["I updated the priority of every task owned by Omar to **High**."], ["I\u2019ve set the status of Order desks to Done."], ["I have now marked your task as Done."], ["I changed all the due dates to Friday."],
+    ["- \u2705 Created a page titled Recipes"], ["I\u2019ve marked Order desks as done."], ["I set the status of the tasks assigned to Priya to Done."],
+  ])("finds one in: %s", (answer) => {
+    expect(claimsChange(answer)).toBe(true);
+  });
+});
+
+describe("negative: a claim of what a row holds, or in a list (decision 0189)", () => {
+  it.each([
+    ["- Added a page speed report"], ["- Created a plan called Orion"], ["- Create a page called Recipes"], ["Recipes - created a page titled Recipes in 2024"],
+    ["The tasks that were updated are Order desks and Send invoices."], ["No tasks have been changed."], ["Overdue tasks are not marked Done."], ["Order desks is overdue; its status is set to To do."], ["The task was updated by Ann."], ["The priority was set to High last week."],
+    ["I set the table for dinner."], ["I set the priority aside."], ["I changed my plans to suit the task."], ["Tasks are marked with a priority."], ["The task list is updated every week."], ["I update the status every 2 days."],
+    // What a row says, read out: taken for a claim, a right answer would be taken back.
+    ["The status of Order desks is now set to In progress."], ["Three tasks are now marked as Done."], ["Every task has been marked Done except Send invoices."], ["The due date was set to 12 May, so it is overdue."], ["The owner was changed from Omar to Priya."],
+    ["The table was updated every two weeks."], ["A page was created for every project."], ["The page owned by Omar was updated."], ["The database was updated every weekday."],
+    ["I\u2019ve updated the list to show the status next to the owner."], ["I\u2019ve changed the wording so that every task starts with a verb, as you asked."],
+  ])("finds none in: %s", (answer) => {
+    expect(claimsChange(answer)).toBe(false);
+  });
+});
+
+describe("edge cases: a claim of what a row holds, or in a list (decision 0189)", () => {
+  it("knows every row from every week", () => {
+    expect(claimsChange("I updated the status of every task to Done.")).toBe(true);
+    expect(claimsChange("I updated the status of a task to Done every few days.")).toBe(false);
+  });
+
+  it("reads long lines of near misses quickly", () => {
+    const from = performance.now();
+    for (const piece of ["- Created a ", "I set the ", "task ", "tasks have been ", "I set the task to ", "every 1 "]) claimsChange(piece.repeat(20_000 / piece.length));
+    expect(performance.now() - from).toBeLessThan(2_000);
+  });
+});

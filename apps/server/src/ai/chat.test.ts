@@ -16,7 +16,7 @@ import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { memoryTransport } from "../mail.ts";
 import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
-import { BLANK_AGAIN, CARD_ALREADY, CUT_SHORT, MADE_ALREADY, MADE_ONCE, NAME_OR_NONE, NO_NAME, ONLY_OUTLINE, fit, historyOf, MAX_CALLS, MAX_RESULT, NUMBERS_HEADER, SHOWS_HEADER, STANDS_HEADER, TODAY_HEADER, PRIVATE_OFF, PRIVATE_ONLY, PROPOSED_ALREADY, RENAME_AGAIN, RENAME_PROPOSED, RENAME_SETTLED, resultText, STOPPED_AFTER, WRITTEN_AFTER, WRITTEN_AGAIN, NO_TEXT_YET, GARBLED_AFTER, GARBLED_AGAIN, ONE_LINE, SHORT_LINE } from "./chat.ts";
+import { BLANK_AGAIN, CARD_ALREADY, CUT_SHORT, MADE_ALREADY, MADE_ONCE, NAME_OR_NONE, NO_NAME, ONLY_OUTLINE, fit, historyOf, MAX_CALLS, MAX_RESULT, NUMBERS_HEADER, SHOWS_HEADER, STANDS_HEADER, TODAY_HEADER, PRIVATE_OFF, PRIVATE_ONLY, PROPOSED_ALREADY, RENAME_AGAIN, RENAME_PROPOSED, RENAME_SETTLED, SAY_PROPOSED, resultText, STOPPED_AFTER, WRITTEN_AFTER, WRITTEN_AGAIN, NO_TEXT_YET, GARBLED_AFTER, GARBLED_AGAIN, ONE_LINE, SHORT_LINE } from "./chat.ts";
 
 /**
  * Chat (M6 PR 2c, decision 0082) against Postgres and a real page service, with a scripted model: the model reads the
@@ -2634,5 +2634,43 @@ describe("an answer that thinks aloud", () => {
   it("edge case: an answer that claimed a change comes back whole when the second try only thinks", async () => {
     script = [say("I added the row."), say("The user says nothing was added. Need to call create_row.")];
     expect(seen(await chat("Add a row for Ann"))).toBe("I added the row.");
+  });
+});
+
+describe("how to tell of a card (decision 0189)", () => {
+  const told = () => resultsSent().map((r) => r.content);
+
+  it("positive: it is said beside every kind of card", async () => {
+    const pageId = await page(owner, "One");
+    script = [
+      use(call("append_to_page", { pageId, markdown: "Two" }), call("create_page", { title: "Ideas", markdown: "What we could do next year, and what each would cost.\n\nAnd who would do it." }), call("create_database", { title: "Pets", csv: "Name,Kind\nRex,Dog\nTom,Cat" }), call("rename_page", { pageId, title: "Our plan" })),
+      say("I've proposed four changes."),
+    ];
+    const events = lines(await member.call("POST", "/api/ai/chat", { chatId: chatId(), pageId, messages: [{ role: "user", text: "Do all of it" }] }, { "x-chat-shows": "database" }));
+    expect(of(events, "proposal")).toHaveLength(4);
+    expect(told()).toHaveLength(4);
+    for (const content of told()) expect(content).toContain(SAY_PROPOSED);
+    // Where a title was corrected, too.
+    expect(RENAME_SETTLED).toContain(SAY_PROPOSED);
+  });
+
+  it("negative: not where nothing was proposed, or something was only read", async () => {
+    const pageId = await page(owner, "One");
+    script = [use(call("get_page", { pageId }), call("append_to_page", { pageId: "p_none", markdown: "Two" })), say("I couldn't.")];
+    const events = lines(await member.call("POST", "/api/ai/chat", { chatId: chatId(), pageId, messages: [{ role: "user", text: "Add a line" }] }));
+    expect(of(events, "proposal")).toEqual([]);
+    expect(told()).toHaveLength(2);
+    for (const content of told()) expect(content).not.toContain(SAY_PROPOSED);
+  });
+
+  it("edge case: a page claimed in a list, or a row's value, with no card is put right once", async () => {
+    for (const claim of ["Done:\n\n- Created a new page titled **Recipes**.", "I updated the priority of every task to High."]) {
+      script = [say(claim), say("Which page do you mean?"), say("Never asked for.")];
+      asked.length = 0;
+      const events = lines(await member.call("POST", "/api/ai/chat", { chatId: chatId(), pageId: null, messages: [{ role: "user", text: "Do it for me" }] }));
+      expect(of(events, "restart"), claim).toHaveLength(1);
+      expect(asked, claim).toHaveLength(2);
+      expect(asked[1]!.turns.at(-1), claim).toEqual(CLAIMED_TURN);
+    }
   });
 });
