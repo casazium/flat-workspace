@@ -153,7 +153,6 @@ type Mark = {
   totals: Map<string, number>;
   tokens: Map<string, string>;
   guestWrites: number;
-  rows: Map<string, number> | null;
 };
 const mark = (w: Working): Mark => ({
   world: w.world,
@@ -167,7 +166,6 @@ const mark = (w: Working): Mark => ({
   totals: new Map(w.totals),
   tokens: new Map(w.tokens),
   guestWrites: w.guestWrites,
-  rows: w.rows === null ? null : new Map(w.rows),
 });
 function undo(w: Working, m: Mark): void {
   w.world = m.world;
@@ -194,7 +192,6 @@ function undo(w: Working, m: Mark): void {
   w.tokens.clear();
   for (const [k, v] of m.tokens) w.tokens.set(k, v);
   w.guestWrites = m.guestWrites;
-  for (const [id, n] of m.rows ?? []) w.rows!.set(id, n);
 }
 
 const SUBTREE_CHANGES = new Set<Change["kind"]>(["trashPage", "restorePage", "movePage", "deletePage"]);
@@ -213,10 +210,7 @@ async function applyOne(db: pg.ClientBase, w: Working, actor: string, change: Ch
   const next = applyChange(w.world, actor, change, stamp, w.view);
   const nextView = viewAfter(w.view, next, change);
   for (const id of affected) w.touched.add(id);
-  if (change.kind === "createPage") {
-    w.touched.add(change.page.id);
-    if (w.rows !== null && change.page.kind === "row") w.rows.set(change.page.parentId!, rowsIn(w, change.page.parentId!) + 1);
-  }
+  if (change.kind === "createPage") w.touched.add(change.page.id);
   if (change.kind === "deletePage") for (const id of affected) w.deleted.add(id);
   if (SUBTREE_CHANGES.has(change.kind)) for (const id of affected) w.recheck.add(id);
 
@@ -260,6 +254,8 @@ async function applyOne(db: pg.ClientBase, w: Working, actor: string, change: Ch
   if ((change.kind === "deletePage" || (change.kind === "movePage" && change.scope !== undefined)) && affected.some((id) => w.view.page(id)?.kind === "database")) w.reshaped = true;
   w.world = next;
   w.view = nextView;
+  // Counted once nothing can refuse it any more: making a page is an operation's only change.
+  if (w.rows !== null && change.kind === "createPage" && change.page.kind === "row") w.rows.set(change.page.parentId!, rowsIn(w, change.page.parentId!) + 1);
 }
 
 /** A page's own deletion, which the upload route never takes. */

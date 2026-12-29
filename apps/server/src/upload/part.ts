@@ -33,6 +33,12 @@ function reaches(op: Op): boolean {
   }
 }
 
+/**
+ * Whether Postgres can be asked for this id. It fails on a NUL, which would lose every operation beside it, and answers
+ * half a surrogate pair as another character. No page has such an id: with every page read, the operation is refused.
+ */
+const askable = (id: string): boolean => id.isWellFormed() && !id.includes("\0");
+
 /** The pages and stored rows an upload names, or null when it is decided from more than those and what is above them. */
 export function partOf(actor: string, upload: Upload): Part | null {
   if (upload.ops.some(reaches)) return null;
@@ -46,7 +52,7 @@ export function partOf(actor: string, upload: Upload): Part | null {
       case "page":
       case "guest_page": {
         const parent = op.op === "PUT" ? op.data["parent_id"] : undefined;
-        if (typeof parent !== "string") break;
+        if (typeof parent !== "string" || !askable(parent)) break;
         pages.add(parent);
         if (op.data["kind"] === "row") databases.add(parent);
         break;

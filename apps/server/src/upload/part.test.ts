@@ -3,7 +3,7 @@ import pg from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { applyUpload, type Applied, type Result } from "./apply.ts";
 import { parseUpload } from "./parse.ts";
-import type { Part } from "./store.ts";
+import { loadPart, type Part } from "./store.ts";
 
 /**
  * An upload decided from the pages it needs gives what one decided from every page does (decision 0187). Two databases
@@ -15,13 +15,17 @@ import type { Part } from "./store.ts";
  */
 
 /** What the planner is made to do: as it does, always read everything, or leave out a page, as a mistake in it would. */
-const plan = vi.hoisted(() => ({ all: false, hidden: null as string | null, uncounted: false }));
+const plan = vi.hoisted(() => ({ all: false, hidden: null as string | null, uncounted: false, broken: null as Error | null }));
 vi.mock("./part.ts", async (original) => {
   const { partOf } = await original<typeof import("./part.ts")>();
   return {
     partOf: (...args: Parameters<typeof partOf>): Part | null => {
       const part = plan.all ? null : partOf(...args);
       if (part === null) return null;
+      if (plan.broken !== null) {
+        const error = plan.broken;
+        return { ...part, get pages(): never { throw error; } };
+      }
       const rows = new Map([...part.rows].map(([table, ids]) => [table, ids.filter((id) => id !== plan.hidden)] as const));
       return { pages: part.pages.filter((id) => id !== plan.hidden), rows, databases: plan.uncounted ? [] : part.databases };
     },
@@ -38,7 +42,7 @@ afterAll(async () => {
 });
 const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
 afterEach(() => {
-  Object.assign(plan, { all: false, hidden: null, uncounted: false });
+  Object.assign(plan, { all: false, hidden: null, uncounted: false, broken: null });
   warned.mockClear();
 });
 
@@ -130,9 +134,9 @@ beforeAll(async () => {
       await db.pool.query(`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES ($1, $1, $1 || '@example.test', true)`, [user]);
       await db.pool.query("INSERT INTO app.workspace_member (workspace_id, user_id, role, name) VALUES ($1, $2, $3, $2)", [WS, user, role]);
     }
-    // The admin was in the other workspace, and left; its owner is someone else.
+    // The member is in both workspaces. The admin was in the other one, and left; its owner is someone else.
     await db.pool.query(`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES ('u_far', 'Far', 'far@example.test', true)`);
-    await db.pool.query("INSERT INTO app.workspace_member (workspace_id, user_id, role, removed_at) VALUES ($1, 'u_far', 'owner', NULL), ($1, 'u_admin', 'member', now())", [OTHER]);
+    await db.pool.query("INSERT INTO app.workspace_member (workspace_id, user_id, role, removed_at) VALUES ($1, 'u_far', 'owner', NULL), ($1, 'u_mem', 'member', NULL), ($1, 'u_admin', 'member', now())", [OTHER]);
   }
   await send("u_far", [page("far", { workspace_id: OTHER }), thread("t_far", "far"), comment("c_far", "t_far"), linkTo("l_900", "far")]);
   // Two trees with pages four deep, a page of its own, and one in the member's Private section.
@@ -247,6 +251,10 @@ describe("positive", () => {
       trash: { whole: true, make: () => ({ op: "PATCH", table: "page", id: pick(["c", "a3", "b2", "x3", "y3"]), data: { trashed_at: next(3) === 0 ? "x" : null } }) },
       share: { whole: true, make: () => share(pick(["u_gina", "u_gus"]), pick(pages), pick(["view", "comment", "edit"])) },
       unshare: { whole: true, make: () => ({ op: "DELETE", table: "page_share", id: `${pick(["u_gina", "u_gus"])}:${pick(pages)}` }) },
+      section: { whole: true, make: () => ({ op: "PATCH", table: "page", id: pick(pages), data: { scope: pick(["workspace", "private"]) } }) },
+      gone: { whole: true, make: () => ({ op: "DELETE", table: "page", id: pick(["x3", "y3", "nowhere"]) }) },
+      property: { whole: true, make: () => property(`p_${++made}`.padEnd(24, "_"), pick(databases), { type: "number", format: "plain" }) },
+      formula: { whole: true, make: () => ({ op: "PATCH", table: "formula_definition", id: NAME, data: { source: "1" } }) },
       role: { whole: true, make: () => ({ op: "PATCH", table: "workspace_member", id: `u_gina:${WS}`, data: { role: pick(["guest", "guest", "member"]) } }) },
     };
     const partly = Object.keys(kinds).filter((k) => kinds[k]!.whole !== true);
@@ -333,7 +341,8 @@ describe("negative", () => {
       comment("c_late", "t_late", says("See", "u_mem")),
       { op: "PATCH", table: "page_link", id: "l_late", data: { revoked_at: "x" } } as Raw,
       star("u_owner", "late1"),
-      rename("l2", "Found late"),
+      // A parent is first asked for when its page is made, which is after all that.
+      page("late2", { parent_id: "l2" }),
     ];
     const { read, results } = await send("u_owner", ops, { hidden: "l2" });
     expect(read).toBe("part, then all");
@@ -352,12 +361,31 @@ describe("negative", () => {
     expect(await stored(little.pool)).toEqual(before);
     expect(warned).not.toHaveBeenCalled();
   });
+
+  it("passes on an error from the first reading too, instead of trying again as if a page were missing", async () => {
+    const before = await stored(little.pool);
+    const upload = parseUpload({ installId: "i_error", ops: [raw(rename("a", "Lost"))] });
+    plan.broken = new Error("the database went away");
+    await expect(applyUpload(little.pool, "u_owner", upload, { now: NOW })).rejects.toBe(plan.broken);
+    expect(await stored(little.pool)).toEqual(before);
+    expect(warned).not.toHaveBeenCalled();
+  });
+
+  it("doesn't read a page of another workspace, named or above one that is", async () => {
+    const client = await little.pool.connect();
+    try {
+      const { world } = await loadPart(client, [WS], { pages: ["far", "a", "nowhere"], rows: new Map([["comment", ["c_far"]]]), databases: [] });
+      expect([world.pages.get("far"), world.pages.get("nowhere"), world.pages.get("a")?.workspaceId]).toEqual([undefined, undefined, WS]);
+    } finally {
+      client.release();
+    }
+  });
 });
 
 describe("edge cases", () => {
   it("still finds a page missing after more changes than the page map keeps apart", async () => {
     await grove("m_");
-    const ops = [...Array.from({ length: 150 }, (_, i) => page(`many${i}`, { parent_id: i === 0 ? "m_2" : `many${i - 1}` })), rename("m_e", "After many")];
+    const ops = [...Array.from({ length: 150 }, (_, i) => page(`many${i}`, { parent_id: i === 0 ? "m_2" : `many${i - 1}` })), page("many_e", { parent_id: "m_e" })];
     expect((await send("u_owner", ops, { hidden: "m_e" })).read).toBe("part, then all");
     await same();
     // And with nothing hidden, that many are decided from what they named.
@@ -381,6 +409,22 @@ describe("edge cases", () => {
 
   it("decides an upload that names no page without reading any", async () => {
     expect(await send("u_owner", [{ op: "PATCH", table: "workspace", id: WS, data: { name: "Named" } }])).toMatchObject({ read: "part", results: [{ status: "applied" }] });
+    await same();
+  });
+
+  it("decides one upload over two workspaces, and doesn't let a page of one go under a page of the other", async () => {
+    const { read, results } = await send("u_mem", [rename("far", "Both"), page("both1"), page("both2", { workspace_id: OTHER, parent_id: "far" }), page("both3", { parent_id: "far" }), page("both4", { workspace_id: OTHER, parent_id: "both1" })]);
+    expect(read).toBe("part");
+    expect(statuses(results).map((s) => s === "applied")).toEqual([true, true, true, false, false]);
+    await same();
+  });
+
+  it("refuses a parent no page could have, and keeps what was sent beside it", async () => {
+    for (const [i, [parent, kind]] of ([["a\u0000b", "page"], ["a\u0000b", "row"], ["a\ud800", "page"], ["", "page"], [" ", "page"], ["x".repeat(500), "row"], ["\u{1f9ea}", "page"]] as const).entries()) {
+      const { results } = await send("u_owner", [page(`beside${i}`), page(`odd${i}`, { parent_id: parent, kind })]);
+      expect(results[0]!.status).toBe("applied");
+      expect(results[1]!.status).toMatch(/^rejected:/);
+    }
     await same();
   });
 

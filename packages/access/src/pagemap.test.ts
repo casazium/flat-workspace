@@ -173,7 +173,7 @@ describe("edge cases: a partial map", () => {
     for (let i = 0; i < 300; i++) at = PageMap.of(at, editsOf([[`n${i}`, `${i}`], ...(i === 0 ? [] : ([[`n${i - 1}`, null]] as Array<[string, null]>))]));
     expect([at.get("n299")?.title, at.get("a")?.title, at.get("none")]).toEqual(["299", "a", undefined]);
     // Those deleted along the way were known when they were deleted; one never seen isn't.
-    expect(at.get("n298")).toBeUndefined();
+    expect(Array.from({ length: 299 }, (_, i) => at.get(`n${i}`)).filter((p) => p !== undefined)).toEqual([]);
     missing(() => at.get("n300"));
     missing(() => at.size);
   });

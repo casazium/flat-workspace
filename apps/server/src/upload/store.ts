@@ -4,8 +4,8 @@ import type pg from "pg";
 import type { CommentTable, DatabaseTable } from "./parse.ts";
 
 /**
- * The upload's reads and writes (M2 PR 8a). Under the workspaces' access locks, `loadWorld` reads everything access is
- * decided from in those workspaces, in a fixed number of queries; `apply.ts` runs every operation against it in memory
+ * The upload's reads and writes (M2 PR 8a). Under the workspaces' access locks, `loadPart` reads what an everyday upload
+ * is decided from, and `loadWorld` everything in those workspaces (decision 0187), each in a fixed number of queries; `apply.ts` runs every operation against it in memory
  * with `packages/access`; and `flush` writes the difference back in a fixed number of statements. So an upload's query
  * count doesn't grow with its operations (the plan's "round trips, not savepoints, are the cost").
  */
