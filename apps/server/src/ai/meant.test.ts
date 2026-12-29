@@ -173,6 +173,6 @@ describe("one of a kind, and blanks", () => {
     for (const text of ["Create a page about cats", "information on forming a company", "", "空のページ"]) expect([text, wantsBlank(text)]).toEqual([text, false]);
   });
   it("edge cases: names are counted in any case, with marks that mean something in a pattern", () => {
-    expect([timesNamed("Buy cake, buy CAKE", "cake "), timesNamed("a (b) c", "(b)"), timesNamed("", "x"), timesNamed("猫、猫", "猫"), timesNamed("the visits", "visit"), timesNamed("x", " ")]).toEqual([2, 1, 0, 2, 0, 0]);
+    expect([timesNamed("Buy cake, buy CAKE", "cake "), timesNamed("a (b) c", "(b)"), timesNamed("", "x"), timesNamed("猫、猫", "猫"), timesNamed("the visits; revisit", "visit"), timesNamed("x", " "), timesNamed("learn C++, c", "c++")]).toEqual([2, 1, 0, 2, 0, 0, 1]);
   });
 });

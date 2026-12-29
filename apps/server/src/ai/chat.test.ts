@@ -2320,8 +2320,9 @@ describe("a row or a database made twice in an answer", () => {
     script = [cake(), cake(), cake(), cake(), use(row(databaseId, "Order chairs")), say("Two.")];
     expect(await titles("add two tasks: buy cake, order chairs")).toEqual(["Buy cake", "Order chairs"]);
     expect(resultsSent().filter((r) => r.content === MADE_ONCE("row", "Buy cake"))).toHaveLength(3);
-    script = [use(table("Plants")), use(table("Plants")), use(table("Plants")), say("One.")];
-    expect(await tables("make a table of my plants")).toEqual(["Plants"]);
+    // A table's name is the model's own, more often than not.
+    script = [use(table("Watering")), use(table("Watering")), use(table("Watering")), say("One.")];
+    expect(await tables("make a table of my plants")).toEqual(["Watering"]);
   });
 
   it("negative: a row the person didn't name, or in words that aren't known, is asked about once", async () => {
@@ -2373,6 +2374,8 @@ describe("a row or a database made twice in an answer", () => {
     const { dbId: databaseId } = await database();
     script = [use(row(databaseId, "")), use(row(databaseId, "")), use(row(databaseId, "")), say("Two empty rows.")];
     expect((await titles("add two empty rows")).map((t) => t ?? "")).toEqual(["", ""]);
+    script = [use(row(databaseId, "")), use(row(databaseId, "")), say("One.")];
+    expect(await titles("add a row")).toHaveLength(1);
   });
 
   it("edge case: once two were wanted, a third isn't asked about, and another answer starts afresh", async () => {
