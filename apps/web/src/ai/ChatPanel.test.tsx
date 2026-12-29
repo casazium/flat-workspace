@@ -299,28 +299,6 @@ describe("positive", () => {
     }
   });
 
-  it("asked for again twice, still puts the first answer back (decision 0182)", async () => {
-    for (const cut of [false, true]) {
-      const t = setup();
-      t.send("add the incomes");
-      t.line({ type: "text", text: "I added a row." });
-      t.line({ type: "restart", claim: "again" });
-      t.line({ type: "text", text: "Trying." });
-      t.line({ type: "step", tool: "create_page" });
-      t.line({ type: "text", text: "I created a page." });
-      t.line({ type: "restart", claim: "again" });
-      if (cut) await t.fail(new Error("cut off"));
-      else {
-        t.line({ type: "restart", claim: "back" });
-        t.line({ type: "text", text: "I added a row." });
-        t.line({ type: "done", stop: "end" });
-        await t.end();
-      }
-      expect(document.querySelector(".chat-answer .chat-text")!.textContent).toBe("I added a row.");
-      cleanup();
-    }
-  });
-
   it("puts the whole first answer back when it is stopped, or cut off, while asked for again, unless a change was proposed", async () => {
     for (const how of ["stop", "cut", "proposed"]) {
       const t = setup();
@@ -1984,5 +1962,29 @@ describe("a database inside a page of the same answer (decision 0182)", () => {
     await waitFor(() => expect(apply().disabled).toBe(false));
     fireEvent.click(apply());
     await waitFor(() => expect(sent(t)).toEqual([["Animals", null], ["Costs", "p_Animals"]]));
+  });
+});
+
+describe("an answer asked for again twice (decision 0182)", () => {
+  it("edge case: still puts the first answer back", async () => {
+    for (const cut of [false, true]) {
+      const t = setup();
+      t.send("add the incomes");
+      t.line({ type: "text", text: "I added a row." });
+      t.line({ type: "restart", claim: "again" });
+      t.line({ type: "text", text: "Trying." });
+      t.line({ type: "step", tool: "create_page" });
+      t.line({ type: "text", text: "I created a page." });
+      t.line({ type: "restart", claim: "again" });
+      if (cut) await t.fail(new Error("cut off"));
+      else {
+        t.line({ type: "restart", claim: "back" });
+        t.line({ type: "text", text: "I added a row." });
+        t.line({ type: "done", stop: "end" });
+        await t.end();
+      }
+      expect(document.querySelector(".chat-answer .chat-text")!.textContent).toBe("I added a row.");
+      cleanup();
+    }
   });
 });
