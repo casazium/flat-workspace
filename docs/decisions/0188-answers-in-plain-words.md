@@ -34,12 +34,12 @@ The same 938 answers, saved while earlier faults were fixed, treated the old way
 
 | What an answer showed | Before | After |
 | --- | --- | --- |
-| Anything of these | 151 | 40 |
+| Anything of these | 151 | 41 |
 | "The page ID is the card below" | 71 | 8 |
-| A tool's name | 40 | 18 |
+| A tool's name | 40 | 19 |
 | An id | 31 | 3 |
 | A tool's raw input | 16 | 16 |
-| Thoughts that the new rule knows | 9 | 0 |
+| Thoughts that the new rule knows | 8 | 0 |
 
 The rule for thoughts took none of the other answers for one. Raw input that comes before a call is taken back now, but these answers were saved without saying where one round ended, so the table can't show it.
 
