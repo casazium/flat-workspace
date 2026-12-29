@@ -800,7 +800,9 @@ describe("negative: a page meant to go inside a Private one isn't offered where 
 
   it("nor a database named for the same place", async () => {
     script = [use(outer(), table({ parentId: "Plans" })), use(table()), say("Done.")];
-    expect(seen(await ask(member, "a private page with a table in it", {}, FAMILY))).toEqual([["Plans", true]]);
+    // It goes inside the Private page (decision 0182); made again with no place, it isn't offered to others.
+    expect(seen(await ask(member, "a private page with a table in it", {}, FAMILY))).toEqual([["Plans", true], ["People", true]]);
+    expect(resultsSent().at(-1)).toMatchObject({ error: true });
   });
 
   it("edge case: it is offered as Private once the one above is there, and pages for others go on as before", async () => {
@@ -1121,5 +1123,56 @@ describe("pages the person named that were left out (decision 0176; seen of gpt-
     // Asked about one, the next of another title is asked about too.
     script = [use(newPage("Cats"), newPage("Dogs")), use(newPage("Cats", other)), use(newPage("Dogs", other)), say("Two.")];
     expect(titles(await ask(member, "Add pages", {}, FAMILY))).toEqual(["Cats", "Dogs"]);
+  });
+});
+
+describe("a database inside a page of the same answer (decision 0182)", () => {
+  const seen = (res: LightMyRequestResponse) => cards(res).map((c) => [c.tool, c.preview.title, c.preview.parent?.title ?? null, c.preview.private]);
+  const makes = (input: Record<string, unknown>) => member.call("POST", "/api/ai/apply", { chatId: chatId(), tool: "create_database", input, idempotencyKey: key() });
+
+  it("positive: goes inside by the page's short id or its title, and is made there once the page is", async () => {
+    for (const parentId of ["pr_1", "Kitchen"]) {
+      script = [use(newPage("Kitchen")), use(table({ parentId })), say("Two.")];
+      const res = await ask(member, "a page Kitchen with a database of people", {}, FAMILY);
+      expect(seen(res)).toEqual([["create_page", "Kitchen", null, false], ["create_database", "People", "Kitchen", false]]);
+      const [outer, inner] = cards(res);
+      expect(inner!.input).toMatchObject({ parentId: null, under: outer!.id });
+      expect(resultsSent().at(-1)!.error).toBe(false);
+      const top = (await applies(member, outer!.input)).json() as { pageId: string };
+      const { under: _under, ...input } = inner!.input;
+      const made = await makes({ ...input, parentId: top.pageId });
+      expect(made.statusCode).toBe(200);
+      expect((await pool.query("SELECT parent_id, scope, kind FROM app.page WHERE id = $1", [(made.json() as { pageId: string }).pageId])).rows).toEqual([{ parent_id: top.pageId, scope: "workspace", kind: "database" }]);
+    }
+  });
+
+  it("positive: is Private inside a Private page, though the model doesn't say so", async () => {
+    script = [use(newPage("Mine", { private: true })), use(table({ parentId: "pr_1" })), say("Two.")];
+    const res = await ask(member, "a private page with a table in it", {}, FAMILY);
+    expect(seen(res)).toEqual([["create_page", "Mine", null, true], ["create_database", "People", "Mine", true]]);
+    expect(cards(res)[1]!.input).toMatchObject({ private: true });
+  });
+
+  it("negative: a Private one isn't put inside a page others see, nor offered to them next", async () => {
+    script = [use(newPage("Ours")), use(table({ parentId: "pr_1", private: true })), use(table({ parentId: "pr_1" })), say("One.")];
+    expect(seen(await ask(member, "a page, and a private table", {}, FAMILY))).toEqual([["create_page", "Ours", null, false]]);
+  });
+
+  it("negative: a page that isn't there is explained, with those that are; not to a tab that can't show it", async () => {
+    script = [use(newPage("Kitchen")), use(table({ parentId: "pr_9" })), say("One.")];
+    expect(cards(await ask(member, "a page and a table", {}, FAMILY))).toHaveLength(1);
+    expect(resultsSent().at(-1)).toMatchObject({ error: true, content: expect.stringContaining(PROPOSE_FIRST) });
+    expect(resultsSent().at(-1)!.content).toContain('"Kitchen" (pr_1)');
+    script = [use(newPage("Kitchen")), use(table({ parentId: "pr_1" })), say("One.")];
+    expect(cards(await ask(member, "a page and a table"))).toHaveLength(1);
+    expect(resultsSent().at(-1)!.content).not.toContain(PROPOSE_FIRST);
+  });
+
+  it("edge cases: nothing goes inside a database's card, and one sent back for its rows keeps its place", async () => {
+    script = [use(table()), inside(0, "Child"), say("One.")];
+    expect(seen(await ask(member, "a table and a page", {}, FAMILY))).toEqual([["create_database", "People", null, false]]);
+    const rows = (n: number) => `Name,City\n${Array.from({ length: n }, (_, i) => `P${i},Oslo`).join("\n")}`;
+    script = [use(newPage("Kitchen")), use(table({ parentId: "pr_1", csv: rows(19) })), use(table({ parentId: "pr_1", csv: rows(18) })), say("Two.")];
+    expect(seen(await ask(member, "a page Kitchen with a database of 20 people", {}, FAMILY)).at(-1)).toEqual(["create_database", "People", "Kitchen", false]);
   });
 });

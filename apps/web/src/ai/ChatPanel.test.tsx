@@ -1946,3 +1946,39 @@ describe("a page chat called Private that others will see", () => {
     expect(screen.queryByText(WITHIN)).toBeNull();
   });
 });
+
+describe("a database inside a page of the same answer (decision 0182)", () => {
+  const COSTS: ChatProposal = { ...PEOPLE, id: "pr_t", input: { parentId: null, under: ANIMALS.id, title: "Costs", csv: "Name,City\nAda,Oslo", hash: "h1" }, preview: { ...PEOPLE.preview, title: "Costs", parent: { id: ANIMALS.id, title: "Animals" } } as ChatProposal["preview"] };
+  const costs = () => within(screen.getByRole("region", { name: "Proposed: New database “Costs” in “Animals”" }));
+
+  it("positive: is made with the page and what else goes inside, by a button that doesn't call it a page", async () => {
+    const t = await family([ANIMALS, CATS, COSTS]);
+    await t.end();
+    expect(page("Animals").queryByRole("button", { name: /pages$/ })).toBeNull();
+    fireEvent.click(page("Animals").getByRole("button", { name: "Apply all 3" }));
+    await waitFor(() => expect(screen.getAllByText(/Applied\./)).toHaveLength(3));
+    expect(t.applied.map((a) => a.tool)).toEqual(["create_page", "create_page", "create_database"]);
+    expect(t.applied[2]!.input).toEqual({ parentId: "p_Animals", title: "Costs", csv: "Name,City\nAda,Oslo", hash: "h1" });
+  });
+
+  it("negative: waits for its page, and isn't made where that couldn't be", async () => {
+    const t = await family([ANIMALS, COSTS]);
+    t.setApply(async () => Promise.reject(new ApiError(500, "no")));
+    await t.end();
+    expect(costs().getByRole<HTMLButtonElement>("button", { name: "Apply" }).disabled).toBe(true);
+    expect(costs().getByText("This goes inside “Animals”: apply that one first.")).toBeTruthy();
+    fireEvent.click(page("Animals").getByRole("button", { name: "Apply all 2" }));
+    await waitFor(() => expect(page("Animals").getByRole("alert")).toBeTruthy());
+    expect(t.applied).toHaveLength(1);
+  });
+
+  it("edge case: once the page is made, it is applied under it alone", async () => {
+    const t = await family([ANIMALS, COSTS]);
+    await t.end();
+    fireEvent.click(applyOf("Animals"));
+    const apply = () => costs().getByRole<HTMLButtonElement>("button", { name: "Apply" });
+    await waitFor(() => expect(apply().disabled).toBe(false));
+    fireEvent.click(apply());
+    await waitFor(() => expect(sent(t)).toEqual([["Animals", null], ["Costs", "p_Animals"]]));
+  });
+});

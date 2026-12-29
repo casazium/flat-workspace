@@ -183,7 +183,7 @@ export function insideIt(family: Family, id: string, under: string | null): { pr
   const { title, short } = family.get(id)!;
   const outer = under === null ? undefined : family.get(under);
   const to = outer ?? { title, short };
-  return { proposed: outer !== undefined && proposedAs(family, title)?.id === id && !/^\s*(?:none|null)?\s*$/i.test(title) ? title : short, note: `Any other new page that belongs inside ${JSON.stringify(to.title)} takes parentId "${to.short}". If one is still missing, call create_page for it now; there is no need to search or list pages first.` };
+  return { proposed: outer !== undefined && proposedAs(family, title)?.id === id && !/^\s*(?:none|null)?\s*$/i.test(title) ? title : short, note: `Any other new page or database that belongs inside ${JSON.stringify(to.title)} takes parentId "${to.short}". If one is still missing, call create_page for it now; there is no need to search or list pages first.` };
 }
 /** What it reads when it proposes the same page again, word for word: what there is, since it has lost count. */
 export const PROPOSED_ALREADY = "Nothing was proposed: this answer already has a card for this page. Don't propose it again. The new pages it has so far:";
@@ -209,8 +209,10 @@ const TEAM_IN_A_NAME = /\b(pages? (?:called|named|titled)) ["“']?team(?= [a-z]
 export const nothingPrivate = (asks: string): boolean => /\b(?:the|and|with|about)\b/i.test(asks) && !/[^\p{Script=Latin}\P{L}]|[à-öø-ÿ]/iu.test(asks) && !KEPT_FROM_OTHERS.test(asks.replace(TEAM_IN_A_NAME, "$1"));
 /** The same of what may be told to go on (decision 0182): English by more words, as a short request may have none of those. */
 export const asksOpenly = (asks: string): boolean => /\b(?:the|and|with|about|this|from|of|make|build|add|set|page)\b/i.test(asks) && !/[^\p{Script=Latin}\P{L}]|[à-öø-ÿ]/iu.test(asks) && !KEPT_FROM_OTHERS.test(asks.replace(TEAM_IN_A_NAME, "$1"));
+/** What it reads when it asks for something Private inside a page that others will see. */
+const NOT_PRIVATE_THERE = "The page it goes inside will be seen by others, so it can't be Private. Leave out parentId to put it in Private, or leave out private.";
 /** What it reads when a page names one above it that isn't there: that one may only be asked for in the same calls. */
-export const PROPOSE_FIRST = "To go inside a new page, propose that page first, then call create_page for this one with the id that page's card gives as its parentId.";
+export const PROPOSE_FIRST = "To go inside a new page, propose that page first, then make this call again with the id that page's card gives as its parentId.";
 /**
  * The proposed page a new one is to go inside, named by its card's id, or by its title where only one has it: calls
  * made together are written before any card has an id.
@@ -223,6 +225,9 @@ function proposedAs(family: Family | null, parentId: unknown): { id: string; tit
   const named = wanted === null ? [] : [...family].filter(([, page]) => textKey(page.title) === wanted);
   return named.length === 1 ? { id: named[0]![0], ...named[0]![1] } : null;
 }
+/** A page to go inside that isn't there, with what the model can do about it, where the tab can put one inside another. */
+const notThere = (error: ToolError, family: Family | null): ToolError =>
+  family === null ? error : new ToolError("not_found", `${error.message}. ${PROPOSE_FIRST}${family.size === 0 ? "" : ` Proposed so far: ${pagesOf(family)}.`}`);
 /** A title or text to compare by; one with no words matches nothing. */
 const textKey = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value.trim().toLowerCase() : null);
 /** Text that is one short line, and not one the person gave. */
@@ -898,7 +903,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           const [round, texts] = [renames.round, textsOf(call)];
           const row = call.name === "create_row" || call.name === "update_row" ? await wholeTitle(caller, call.name, input, asked, round) : null;
           const proposal = await (call.name === "create_database"
-            ? proposeDatabase(caller, input, keep.meant.has(call), texts, line, keep, round, asked)
+            ? proposeDatabase(caller, input, keep.meant.has(call), texts, line, keep, round, asked, family)
             : row !== null
               ? propose(caller, call.name, row.input)
               : proposeText(caller, call.name, input, keep.meant.has(call), texts, line, keep, round, asked, family));
@@ -1087,14 +1092,16 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
    * slip in its CSV, and may come back as text or rows that nothing would know for the same: so from its refusal until
    * it is offered in Private, later rounds propose nothing others see (`run`).
    */
-  async function proposeDatabase(caller: Caller, input: Record<string, unknown>, meant: boolean, texts: readonly string[], line: (event: ChatEvent) => void, keep: KeepPrivate, round: number, asked: Asked): Promise<Proposal> {
+  async function proposeDatabase(caller: Caller, input: Record<string, unknown>, meant: boolean, texts: readonly string[], line: (event: ChatEvent) => void, keep: KeepPrivate, round: number, asked: Asked, family: Family | null): Promise<Proposal> {
     const [title, heading] = [textKey(input["title"]), headingOf(input["csv"])];
     const held = () => {
       // Refused again, it still waits from the first time.
       if (!keep.tables.some((t) => t.title === title && t.heading === heading)) keep.tables.push({ round, title, heading, unknown: false });
     };
     const wanted = input["private"] === true;
-    const applied = { parentId: input["parentId"] ?? null, title: input["title"], csv: input["csv"], ...(input["private"] === undefined ? {} : { private: input["private"] }) };
+    // Inside a page of this answer that isn't made yet, as a page goes (decision 0173): who sees that one sees this.
+    const under = proposedAs(family, input["parentId"]);
+    const applied = { parentId: under === null ? (input["parentId"] ?? null) : null, title: input["title"], csv: input["csv"], ...(under?.private ? { private: true } : input["private"] === undefined ? {} : { private: input["private"] }) };
     let made: Awaited<ReturnType<typeof previewDatabase>>;
     /** Whether this is the table that was sent back for its missing rows, made again: by its title, or its first two lines, as other tables may have the same columns. */
     const again = asked.short !== null && asked.short.round < round && ((title !== null && asked.short.title === title) || asked.short.top === topOf(input["csv"]));
@@ -1106,12 +1113,15 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         line({ type: "private" });
         throw new ToolError("invalid", PRIVATE_OFF_TABLE);
       }
+      if (wanted && under?.private === false) throw new ToolError("invalid", NOT_PRIVATE_THERE);
       made = await previewDatabase(tools, caller, applied);
     } catch (error) {
       if (meant && error instanceof ToolError) held();
+      if (error instanceof ToolError && error.code === "not_found") throw notThere(error, family);
       throw error;
     }
-    const { preview, hash } = made;
+    const { hash } = made;
+    const preview: DatabasePreview = under === null ? made.preview : { ...made.preview, parent: { id: under.id, title: under.title } };
     if (!preview.private && ((keep.refused !== null && keep.refused < round) || texts.some((text) => keep.texts.has(text)) || keep.titles.has(title))) throw new ToolError("invalid", PRIVATE_ONLY);
     // Every one in the first round that has any; made again in a later round, a plain list is what was wanted.
     if (preview.table.columns.length === 0 && (asked.oneColumn ?? round) === round) {
@@ -1120,7 +1130,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
       throw new ToolError("invalid", ONE_COLUMN);
     }
     // As shown: Apply refuses it if the page it goes under is no longer Private by then.
-    const proposal: Proposal = { id: `pr_${randomUUID()}`, tool: "create_database", input: { ...applied, ...(preview.private ? { private: true } : {}), hash }, preview };
+    const proposal: Proposal = { id: `pr_${randomUUID()}`, tool: "create_database", input: { ...applied, ...(under === null ? {} : { under: under.id }), ...(preview.private ? { private: true } : {}), hash }, preview };
     // A small model loses count. Asked once in an answer; the table it makes then is offered, unless it has fewer still.
     const missing = asked.rows === null ? rowsMissing(asked.said, preview.table.count) : 0;
     if (missing > 0) {
@@ -1182,7 +1192,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         const under = proposedAs(family, input["parentId"]);
         if (under !== null) {
           // Inside a page of this answer that isn't made yet: the tab puts it there once that one is applied.
-          if (input["private"] === true && !under.private) throw new ToolError("invalid", "The page it goes inside will be seen by others, so it can't be Private. Leave out parentId to put it in Private, or leave out private.");
+          if (input["private"] === true && !under.private) throw new ToolError("invalid", NOT_PRIVATE_THERE);
           const applied = { parentId: null, under: under.id, title: input["title"], markdown: input["markdown"], ...(under.private ? { private: true } : {}) };
           const { under: _under, ...alone } = applied;
           return { id, tool: "create_page", input: applied, preview: { ...(await previewPage(tools, caller, alone)), parent: { id: under.id, title: under.title } } };
@@ -1192,8 +1202,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         try {
           return { id, tool: "create_page", input: applied, preview: await previewPage(tools, caller, applied) };
         } catch (error) {
-          if (family !== null && error instanceof ToolError && error.code === "not_found") throw new ToolError("not_found", `${error.message}. ${PROPOSE_FIRST}${family.size === 0 ? "" : ` Proposed so far: ${pagesOf(family)}.`}`);
-          throw error;
+          throw error instanceof ToolError && error.code === "not_found" ? notThere(error, family) : error;
         }
       }
       case "create_row": {
