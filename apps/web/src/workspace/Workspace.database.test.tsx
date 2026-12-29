@@ -261,7 +261,7 @@ describe("the + beside a database in the sidebar", () => {
   it("positive: a Private database's row is Private", async () => {
     const { rows, visited, seeded } = setup("/", { seed: { scope: "private" } });
     await seeded;
-    const section = within(sidebar()).getByRole("region", { name: "Private" });
+    const section = await within(sidebar()).findByRole("region", { name: "Private" });
     fireEvent.click(await within(section).findByRole("button", { name: "New row in Tasks" }));
     await waitFor(() => expect(visited).toHaveLength(1));
     expect(madeIn(rows.latest())).toMatchObject({ kind: "row", parentId: "d_1", scope: "private" });
