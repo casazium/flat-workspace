@@ -194,7 +194,7 @@ describe("edge cases: line breaks written out", () => {
     for (const odd of [undefined, null, 5, "", "\\n", "\\n\\n", "\\", "n"]) expect(read(odd)).toBe(odd);
   });
 
-  it("is quick with the longest text, whatever is in it", () => {
+  it("is quick with the longest text, whatever is in it", async () => {
     // By how time grows with the length, which a busy machine doesn't change: eight times the text takes eight times as
     // long, and 64 times where each break reads the whole of it again. The best of three; too short a time tells nothing.
     const best = (text: string) => {
@@ -205,20 +205,31 @@ describe("edge cases: line breaks written out", () => {
       });
       return Math.min(...times);
     };
-    const slow: string[] = [];
-    for (const piece of ["\\", "`", "\\n", "# ", "`a", "\\\\n\\t", "a\\n\\n", ". ", "\\r", "# a ", "' ", '"a.\\nB" ', "C:\\n", "$\\n", "'s/", "s/", "\\n ", ".\\n["]) {
+    for (const piece of ["\\", "`", "\\n", "# ", "`a", "\\\\n\\t", "a\\n\\n", ". ", "\\r", "# a ", "' ", '"a.\\nB" ', "C:\\n", "$\\n", "'s/", "s/", "\\n ", ".\\n[", "a\\nu "]) {
       const texts = (length: number) => {
         const long = piece.repeat(Math.floor(length / piece.length));
-        return [`${long} x.\\n\\nB`, `One.\\n\\n${long}`, `${long}\\n`, `# a${long}\\n\\nB`];
+        return [`${long} x.\\n\\nB`, `One.\\n\\n${long}`, `${long}\\n`, `# a${long}\\n\\nB`, `$${long}`];
       };
       const short = texts(25_000);
       for (const [i, text] of texts(200_000).entries()) {
-        const took = best(text);
-        if (took > 50 && took > 20 * best(short[i]!)) slow.push(`${text.slice(0, 20)}…`);
+        const tooLong = () => {
+          const took = best(text);
+          return took > 50 && took > 20 * best(short[i]!);
+        };
+        // Once is enough for most. A machine that stands still for a moment holds up all three: what is slow is so again
+        // a while later.
+        const at = performance.now();
+        read(text);
+        let still = performance.now() - at > 50 && tooLong();
+        for (let again = 0; still && again < 5; again++) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          still = tooLong();
+        }
+        expect(still, `slow: ${text.slice(0, 20)}…`).toBe(false);
       }
     }
-    expect(slow).toEqual([]);
-  });
+    // It judges how time grows, so a slow machine may take its time.
+  }, 60_000);
 });
 
 describe("negative", () => {

@@ -938,6 +938,31 @@ describe("edge cases: text made a new page instead", () => {
     expect(title("\n\n### 会議メモ")).toBe("会議メモ");
     for (const none of ["Words\n\n# Later", "#LLMs", "# [LLMs](https://x.test)", "# **LLMs**", `# ${"x".repeat(201)}`, "- # LLMs"]) expect(title(none)).toBe("");
     expect(title(`# ${"x".repeat(200)}`)).toHaveLength(200);
+    for (const [markdown, wanted] of [["# What's new!", "What's new!"], ["# Learn C#", "Learn C#"], ["# Room #1 #  ", "Room #1"], ["# ~~Old~~", ""], ["# Half * done", ""], ["#    Wide", "Wide"]] as const) expect(title(markdown)).toBe(wanted);
+  });
+
+  it("takes none from a first line with a # that is text, which the card shows as a heading's", () => {
+    for (const [said, card] of [["# T \\#\n\nWords", "# T #\n\nWords"], ["\\# T\n\nWords", "# T\n\nWords"]] as const) {
+      const added = adds({ markdown: card });
+      expect(asNewPage({ ...added, input: { ...added.input, markdown: said } })).toMatchObject({ input: { title: "", markdown: said }, preview: { title: "", markdown: card } });
+    }
+  });
+
+  it("reads a long first line fast", () => {
+    const at = performance.now();
+    for (const long of [`#${" ".repeat(4_000)}${"\\!".repeat(150)}`, `# ${"a ".repeat(5_000)}`, `# a${" ".repeat(20_000)}b`, `# ${"# ".repeat(5_000)}`, "\n ".repeat(20_000), `${" ".repeat(100_000)}a`]) asNewPage(adds({ markdown: `${long}x` }));
+    expect(performance.now() - at).toBeLessThan(1_000);
+  });
+
+  it("keeps the heading on the card where the text that is applied keeps it", () => {
+    const card = adds({ markdown: "# What's new!\n\nWords" });
+    expect(asNewPage(card)).toMatchObject({ input: { title: "What's new!", markdown: "Words" }, preview: { title: "What's new!", markdown: "Words" } });
+    // What comes after it keeps its place: spaces that mean code, and a first line of its own.
+    expect(asNewPage(adds({ markdown: "# T\n\n    code\nmore" }))).toMatchObject({ input: { markdown: "    code\nmore" }, preview: { markdown: "    code\nmore" } });
+    expect(asNewPage(adds({ markdown: "# T\n \n" }))).toMatchObject({ input: { title: "T", markdown: "# T\n \n" } });
+    // Written with an escape, its heading isn't known for the title, so it stays in both.
+    const escaped = "# What's new\\!\n\nWords";
+    expect(asNewPage({ ...card, input: { ...card.input, markdown: escaped } })).toMatchObject({ input: { title: "What's new!", markdown: escaped }, preview: { markdown: "# What's new!\n\nWords" } });
   });
 
   it("tells the next question what the card became", async () => {
