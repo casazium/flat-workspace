@@ -1,4 +1,4 @@
-import { AiError, chatPrompt, CLAIMED_TURN, dayOf, rowsAreMissing, scriptedProvider, todayLine, type Provider, type Step, type StreamRequest, type ToolCall, type Turn } from "@workspace/ai";
+import { AiError, chatPrompt, CLAIMED_TURN, dayOf, PROMISED_TURN, rowsAreMissing, scriptedProvider, todayLine, type Provider, type Step, type StreamRequest, type ToolCall, type Turn } from "@workspace/ai";
 import { testDatabase } from "@workspace/db/testing";
 import { TERMS_VERSION } from "@workspace/schema/terms";
 import { memberAccess } from "@workspace/sync/access";
@@ -1028,10 +1028,16 @@ describe("pages the person named that were left out (decision 0176; seen of gpt-
     script = [say('create_page({"title":"Cats","private": false}), then Dogs and Birds'), use(...["Cats", "Dogs", "Birds"].map((t) => newPage(t))), say("Three.")];
     expect(titles(await ask(member, PETS, {}, FAMILY))).toHaveLength(3);
     // Words about other things, or most of the names left out, aren't the pages written out.
-    for (const words of ["Use create_page next week.", "Use create_page for Cats first.", "I didn't propose Cats, Dogs and Birds.", "Cats, Dogs and Birds are there already."]) {
+    for (const words of ["I didn't propose Cats, Dogs and Birds.", "Cats, Dogs and Birds are there already."]) {
       script = [say(words), say("Never asked.")];
       await notTold(PETS);
     }
+  });
+
+  it("edge cases: one that names a tool and too few of the pages is only told that it made nothing (decision 0182)", async () => {
+    script = [say("Use create_page for Cats first."), use(newPage("Cats")), say("One.")];
+    expect(titles(await ask(member, PETS, {}, FAMILY)).slice(0, 1)).toEqual(["Cats"]);
+    expect(asked.flatMap((r) => r.turns)).toContainEqual(PROMISED_TURN);
   });
 
   it("positive: also for a page that has the team in its name", async () => {
