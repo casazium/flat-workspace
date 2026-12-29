@@ -28,7 +28,9 @@ It isn't told to go on where the thoughts speak of Private, or where the person'
 
 **The panel leaves out what a person can't use:** a tool named in passing ("(get_rows)", "using get_rows and search"), and the word ID where the id has become "the card below". A tool's name stays where the person has asked about tools in the conversation, as an AI app they connect has the same ones. Code and titles stay as written. Nothing stored or sent changes; this is only how an answer is drawn (0144).
 
-**The model is asked for it too:** the person knows nothing of its tools, so it names none and writes no id outside a link.
+## Tried and dropped
+
+- **Telling the model not to write its tools' names, a call's input or an id.** Asked for a Recipes page with two pages inside, or a simple CRM, the small model then began 7 of 14 answers by saying that it had made them, without calling a tool. Without the line it did so in 1 of 10, which asked a question. It went on writing ids either way.
 
 ## Not done
 

@@ -125,7 +125,7 @@ const CHAT_LINES = [
   "To change part of a page, read it first, then name its blocks by the ids and hashes the read gave. Never ask the person for an id or a hash: find them with the tools. Write page text as Markdown, in the forms get_page uses.",
   "A page's title is not in its text: get_page gives it beside the text, and rename_page changes it. A heading in the text is a block, changed with update_page. A row's title is changed with update_row.",
   "What rename_page returns says in card.to which title the person will be offered. When they gave you the title's words and card.to lacks some of them or has them wrong, call rename_page once more with the whole title: its card replaces the first. When they left the wording to you, keep the first.",
-  "Answer in the person's language, briefly, as plain text: the answer isn't shown as Markdown, so use no Markdown symbols beyond short lists of lines starting with \"- \". The person knows nothing of your tools: never write a tool's name, a call's input or an id in your answer. Only a link holds an id: link to a page you mention as [its title](fw-page:its-id).",
+  "Answer in the person's language, briefly, as plain text: the answer isn't shown as Markdown, so use no Markdown symbols beyond short lists of lines starting with \"- \". Link to a page you mention as [its title](fw-page:its-id).",
 ];
 export const CHAT_SYSTEM_PROMPT = CHAT_LINES.join("\n");
 /** The same for what a tab can show: one opened before chat could make databases, or pages inside each other, has no card for them. */
