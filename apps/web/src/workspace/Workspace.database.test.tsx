@@ -75,7 +75,7 @@ describe("positive", () => {
     expect(within(properties).getByRole("button", { name: "Cost: change" })).toBeTruthy();
     expect((await pathLink("Tasks")).getAttribute("href")).toBe("/p/d_1");
     // The open row's database grants edit to the row alone: the page shared to view stays read-only.
-    expect(screen.getByRole("button", { name: "New page inside Tasks" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "New row in Tasks" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "New page inside Alpha" })).toBeNull();
   });
 
@@ -228,5 +228,96 @@ describe("edge cases", () => {
       rows.put("profile", { id: "u_1", name: "Ada" });
     });
     expect(await pathLink("Untitled")).toBeTruthy();
+  });
+});
+
+/** The + beside a database made a page in it, which the server refuses: only rows go there. */
+describe("the + beside a database in the sidebar", () => {
+  const plus = (name: string) => within(sidebar()).findByRole("button", { name });
+  /** What was made: the row, its values, and nothing else. */
+  const madeIn = (rows: Awaited<ReturnType<typeof setup>["seeded"]>) => {
+    expect(rows.queue.map((q) => [q.op, q.table ?? "page"])).toEqual([
+      ["PUT", "page"],
+      ["PUT", "row_values"],
+    ]);
+    return rows.db.prepare("SELECT id, kind, parent_id AS parentId, scope, title FROM page WHERE id = ?").get(rows.queue[0]!.id);
+  };
+
+  it("positive: adds a row to it and opens the row, ready for its name", async () => {
+    const { rows, visited, seeded, go } = setup();
+    await seeded;
+    fireEvent.click(await plus("New row in Tasks"));
+    await waitFor(() => expect(visited).toHaveLength(1));
+    const { id } = rows.latest().queue[0]!;
+    expect(madeIn(rows.latest())).toEqual({ id, kind: "row", parentId: "d_1", scope: "workspace", title: "" });
+    expect(visited).toEqual([`/p/${id}`]);
+    go(visited[0]!);
+    expect(await screen.findByLabelText("Properties")).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Page title")));
+    // Rows aren't in the sidebar, as before.
+    expect(links()).toEqual(["Tasks", "Alpha"]);
+  });
+
+  it("positive: a Private database's row is Private", async () => {
+    const { rows, visited, seeded } = setup("/", { seed: { scope: "private" } });
+    await seeded;
+    const section = within(sidebar()).getByRole("region", { name: "Private" });
+    fireEvent.click(await within(section).findByRole("button", { name: "New row in Tasks" }));
+    await waitFor(() => expect(visited).toHaveLength(1));
+    expect(madeIn(rows.latest())).toMatchObject({ kind: "row", parentId: "d_1", scope: "private" });
+  });
+
+  it("positive: a guest who can edit a database adds a row to it", async () => {
+    const { rows } = await asGuest("edit");
+    fireEvent.click(await plus("New row in Tasks"));
+    await waitFor(() => expect(rows.queue).toHaveLength(2));
+    expect(madeIn(rows)).toMatchObject({ kind: "row", parentId: "d_1", scope: "workspace" });
+  });
+
+  it("negative: no database offers a page inside it, and a guest who can only view it gets no +", async () => {
+    const { seeded } = setup();
+    await seeded;
+    await plus("New row in Tasks");
+    expect(screen.queryByRole("button", { name: "New page inside Tasks" })).toBeNull();
+    cleanup();
+    await asGuest("view");
+    await screen.findByText("Row 2");
+    expect(within(sidebar()).queryByRole("button", { name: /Tasks$/ })).toBeNull();
+  });
+
+  it("negative: a page's + still makes a page inside it", async () => {
+    const { rows, visited, seeded } = setup();
+    await seeded;
+    fireEvent.click(await plus("New page inside Alpha"));
+    await waitFor(() => expect(visited).toHaveLength(1));
+    const latest = rows.latest();
+    expect(latest.queue.map((q) => q.op)).toEqual(["PUT"]);
+    expect(latest.db.prepare("SELECT kind, parent_id AS parentId FROM page WHERE id = ?").get(latest.queue[0]!.id)).toEqual({ kind: null, parentId: "p_a" });
+  });
+
+  it("edge case: a database inside a page, and without a name, takes a row; pressed again, another", async () => {
+    const { rows, visited, seeded } = setup("/", { seed: { count: 0 } });
+    const latest = await seeded;
+    act(() => {
+      latest.db.prepare("UPDATE page SET title = '', parent_id = 'p_a' WHERE id = 'd_1'").run();
+      latest.put("profile", { id: "u_1", name: "Ada" });
+    });
+    fireEvent.click(await plus("New row in Untitled"));
+    await waitFor(() => expect(visited).toHaveLength(1));
+    fireEvent.click(await plus("New row in Untitled"));
+    await waitFor(() => expect(visited).toHaveLength(2));
+    const made = rows.latest().db.prepare("SELECT sort_key AS key FROM page WHERE parent_id = 'd_1' AND kind = 'row' ORDER BY sort_key").all() as Array<{ key: string }>;
+    expect(new Set(made.map((r) => r.key)).size).toBe(2);
+  });
+
+  it("edge case: a database that has just gone is said to be, and nothing is made or opened", async () => {
+    const { visited, seeded } = setup();
+    const rows = await seeded;
+    const button = await plus("New row in Tasks");
+    // Gone from the device before the list is drawn again.
+    rows.db.prepare("DELETE FROM page WHERE id = 'd_1'").run();
+    fireEvent.click(button);
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect([visited, rows.queue]).toEqual([[], []]);
   });
 });

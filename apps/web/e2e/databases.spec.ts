@@ -60,6 +60,20 @@ test.describe("negative", () => {
 });
 
 test.describe("edge cases", () => {
+  test("the + beside a database in the sidebar makes a row that the server keeps, open and ready for its name", async ({ browser }) => {
+    const { invite } = newWorkspace();
+    const a = await signIn(browser, invite, "Ada");
+    const { databaseId, rowId } = await tableWithStatus(a.page);
+    await (await openSidebar(a.page)).getByRole("button", { name: /^New row in / }).click();
+    await expect.poll(() => a.page.url()).not.toContain(databaseId);
+    await expect(a.page.getByLabel("Page title")).toBeFocused({ timeout: 30_000 });
+    await a.page.keyboard.type("Second");
+    await expect
+      .poll(async () => (await one<{ id: string }>("SELECT id FROM app.page WHERE parent_id = $1 AND kind = 'row' AND title = 'Second' AND id <> $2", [databaseId, rowId]))?.id, { timeout: 30_000 })
+      .toBeTruthy();
+    await expect(a.page.getByRole("region", { name: "Couldn't save" })).toHaveCount(0);
+  });
+
   test("rows and cells made offline reach the server, in order, when the network returns", async ({ browser }) => {
     const { invite } = newWorkspace();
     const a = await signIn(browser, invite, "Ada");
