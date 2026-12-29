@@ -165,6 +165,12 @@ export const MAX_MESSAGE = 20_000;
 /** A page, database or row whose title the person's message says: the words as they wrote them, and its id. */
 export type NamedPage = { id: string; kind: "page" | "database" | "row"; words: string };
 
+/** What the person has open. */
+export type OpenPage = { id: string; kind: NamedPage["kind"] };
+
+/** Said of an open database (decision 0183), after THIS_PAGE where that is: models went looking for a table, and took another. Said as a rule, it kept them from looking anywhere else. `talked` as in chatTurn. */
+export const thisDatabase = (talked: boolean): string =>
+  `${talked ? "" : "."} When I ask about rows or figures, or add or change a row or task, and don't say where${talked ? " or go on about another table" : ""}, try ${talked ? "the open one" : "this one"} first. Where it has nothing of the kind, search for the one that has`;
 /** After the open page's id, in a conversation that has gone on. */
 export const THIS_PAGE = '. "This page" and "here" mean that one, even if we were talking about another.';
 
@@ -173,15 +179,20 @@ export const THIS_PAGE = '. "This page" and "here" mean that one, even if we wer
  * the workspace's, and reaches the model only through the tools. A page named is told by the person's own words, not by
  * its title. The ids are checked by the server before they are sent.
  *
+ * An open database is told as one: without that, models looked for the table elsewhere (decision 0183). Not where the
+ * message names another page or database, as the word alone drew what was meant for that one here; a row it names may be
+ * one of its own. An open row is told as a page: told as a row, models said it had no text to add to.
+ *
  * `talked`: whether anything was said before. Then "this page" is explained: models took it for the page the talk was
  * about (decision 0145).
  */
-export function chatTurn(message: string, openPageId: string | null, named: readonly NamedPage[] = [], talked = false): UserTurn {
+export function chatTurn(message: string, open: OpenPage | null, named: readonly NamedPage[] = [], talked = false): UserTurn {
   const text = message.trim();
   if (text === "") throw new PromptError("write a message first");
   if (text.length > MAX_MESSAGE) throw new PromptError(`write at most ${MAX_MESSAGE.toLocaleString("en-US")} characters`);
+  const database = open?.kind === "database" && named.every((n) => n.kind === "row");
   const notes = [
-    ...(openPageId === null ? [] : [`(The page I have open: ${openPageId}${talked ? THIS_PAGE : ""})`]),
+    ...(open === null ? [] : [`(The ${database ? "database" : "page"} I have open: ${open.id}${talked ? THIS_PAGE : ""}${database ? thisDatabase(talked) : ""})`]),
     ...named.map((n) => `(The ${n.kind} I call "${n.words}": ${n.id})`),
   ];
   return { role: "user", text: notes.length === 0 ? text : `${text}\n\n${notes.join("\n")}` };
