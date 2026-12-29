@@ -19,6 +19,7 @@ describe("positive", () => {
 
   it("knows them by the person's own words, quoted, whatever they asked about", () => {
     expect(thinks("The user asks: \"How do I import my notes?\" Likely a feature.", "How do I import my notes?")).toBe(true);
+    expect(thinks("The user: \"What did I write in my one on one notes?\" So need to locate a page.", "What did I write in my one on one notes?")).toBe(true);
     expect(thinks("We have to respond to user: \u201cSet up a wiki for a  new team: a home\u201d", "Set up a wiki for a new team: a home page and more")).toBe(true);
     expect(thinks("The user asks: \"What\u2019s in the API notes?\" Let me see.", "What's in the API notes?")).toBe(true);
   });

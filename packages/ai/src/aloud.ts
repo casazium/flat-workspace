@@ -5,7 +5,7 @@ const MOST = 20_000;
 /** How a model starts to think: "We need to find…", "The user asks…", "Need to create…", "Okay, let's…". */
 const START = /^[\s*_>-]*(?:(?:okay|ok|so|now|hmm|well|thus|alright)\b[\s,.:]*){0,5}(?:we (?:need|have|should|must|could|might|are asked|already)\b|the user\b|(?:need|have) to\b|should (?:we|i)\b|let's\b|maybe\b|perhaps\b|i (?:need to|have to|should|must)\b)/i;
 /** What the person wrote, given back: 'The user asks: "How do I import my notes?"' */
-const QUOTED = /\b(?:(?:respond|reply|answer) to (?:the )?user|user(?:'s)? (?:is asking|asks?|asked|says?|said|wrote|writes|wants?|wanted|requests?|requested|message|question)\b)[^"“\n]{0,60}["“]([^"”\n]{10,200})/i;
+const QUOTED = /\b(?:(?:respond|reply|answer) to (?:the )?user|user(?:'s)? (?:is asking|asks?|asked|says?|said|wrote|writes|wants?|wanted|requests?|requested|message|question)\b|the user:)[^"“\n]{0,60}["“]([^"”\n]{10,200})/i;
 /** The names of what its tools take, which nobody else writes. */
 const INPUTS = /\b(?:parent|page|database|row)Id\b/;
 /** Where the person speaks of tools: the AI apps they connect have the same ones, by the same names. */
