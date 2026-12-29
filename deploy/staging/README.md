@@ -47,6 +47,8 @@ The figure to watch is `opsPerRow`, which should stay near 1. The server also lo
 docker compose exec powersync-compact /usr/local/bin/powersync.sh compact
 ```
 
+Whether changes still reach devices is another question, which `/api/health/sync` answers ([production.md](../production.md#when-sync-has-stopped)).
+
 After bulk writes to databases (more than 1,000 rows, such as an import), the server defragments five minutes later and writes `/var/lib/compact/requested` on the `compact_requests` volume; `powersync-compact` compacts within a minute of that, besides its nightly run ([decision 0047](../../docs/decisions/0047-database-storage-and-writes.md)).
 
 ## Invite a partner and seed demo pages

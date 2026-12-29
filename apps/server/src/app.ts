@@ -15,6 +15,7 @@ import { MailError, memoryTransport, type Transport } from "./mail.ts";
 import { applyUpload } from "./upload/apply.ts";
 import { BadRequest, MAX_BODY_BYTES, parseUpload } from "./upload/parse.ts";
 import type { StorageSummary } from "./compaction.ts";
+import type { SyncStatus } from "./sync-watch.ts";
 import { LinkLimiter, openLink } from "./links.ts";
 import { ATTACHMENT_ID, AttachmentError, DEFAULT_QUOTA_BYTES, MAX_ATTACHMENT_BYTES, readAttachment, copyAttachment, saveAttachment, type Reader } from "./attachments/attachments.ts";
 import { TooLarge, type FileStore } from "./attachments/files.ts";
@@ -89,6 +90,8 @@ export type AppOptions = {
   google?: GoogleConfig | null;
   /** The latest measure of PowerSync's storage (compaction.ts, M2 PR 9c), or null when it isn't measured. */
   storageHealth?: () => StorageSummary | null;
+  /** Whether row sync moves (sync-watch.ts, decision 0186), or null when nothing watches it. */
+  syncStatus?: () => SyncStatus | null;
   /** Whether removed files are being deleted (decision 0151), for the operator's health check: easily left off after a restore. */
   removedFiles?: boolean;
   /** How many link lookups each client address may make (M2 PR 12b). */
@@ -189,6 +192,7 @@ export function buildApp({
   mailWatch = null,
   google = null,
   storageHealth = () => null,
+  syncStatus = () => null,
   removedFiles = false,
   linkLimiter = new LinkLimiter(),
   onRowsWritten = () => {},
@@ -321,6 +325,19 @@ export function buildApp({
     // The scanner's state as last probed in the background (M7 PR 6c): it never changes the status, which only the
     // database decides, so a scanner reloading its signatures doesn't make the server unhealthy.
     return reply.status(database ? 200 : 503).send({ ...status, powersync: storageHealth(), malwareScanner: scanning.state(), removedFiles: removedFiles ? "on" : "off" });
+  });
+
+  /**
+   * For an uptime service: whether changes to rows reach devices (decision 0186). Apart from /api/health, which the
+   * deployment's own check asks: a stopped sync mustn't take the API down with it. Not watched isn't well, so a monitor
+   * pointed at a server that can't tell says so. The figures are only for a request from inside, as above.
+   */
+  app.get("/api/health/sync", async (request, reply) => {
+    const status = syncStatus();
+    const ok = status !== null && status.state !== "stalled";
+    const answer = { ok, sync: status?.state ?? "unwatched" };
+    const inside = request.headers[ipHeader] === undefined && status !== null;
+    return reply.status(ok ? 200 : 503).send(inside ? { ...answer, waitedS: status.waitedS, passedAt: status.passedAt } : answer);
   });
 
   // The token names only the user (M2 PR 6a), and apps/sync decides each page from their membership and shares, so a

@@ -58,7 +58,7 @@ Providers stop sending, or charge more, past a number of emails. A sign-in code 
 | `MAIL_LIMIT` | This server's limit, such as `100/month` or `100/day`. Empty: no limit |
 | `MAIL_LIMIT_RESETS_ON` | For a monthly limit: the day of the month the provider's count starts again, such as `15`. Set it if you can find it in the provider's billing page |
 | `MAIL_HOLD_NOTIFICATIONS` | `on` when empty: at 80% of the limit, notification emails wait and sign-in codes still go. Set `off` on a plan that charges for extra emails instead of stopping |
-| `MAIL_ALERT_EMAIL` | Who is told. Use an address you sign in with, and they are told in the app too. Empty: `BACKUP_ALERT_EMAIL` |
+| `MAIL_ALERT_EMAIL` | Who is told, and who is emailed when sync stops ([production.md](production.md#when-sync-has-stopped)). Use an address you sign in with, and they are told in the app too. Empty: `BACKUP_ALERT_EMAIL` |
 
 - **Told at 70% of the limit,** when notifications start to wait, and when it is reached: once each in a day or month of the limit, then weekly while it lasts. A refused code is told of within 5 minutes, at most once a day by email.
 - **Share one provider account's limit out.** Postmark counts all its servers together, so give each environment a part: `40/month` for staging and `60/month` for production, say.

@@ -15,6 +15,7 @@ import { clamd } from "./scan/clamd.ts";
 import { startRescan } from "./scan/rescan.ts";
 import { PROBE_TIMEOUT_MS, scanning, SCANNING_OFF } from "./scan/scanning.ts";
 import { requestCompaction, startStorageJobs } from "./compaction.ts";
+import { ANSWER_WITHIN_MS, watchSync } from "./sync-watch.ts";
 import { readConfig } from "./config.ts";
 import { ExportFiles } from "./exports/files.ts";
 import { ExportRunner } from "./exports/runner.ts";
@@ -143,6 +144,20 @@ const mailWatch =
 if (mailWatch === null) console.log("server: nobody is told when email runs out or a sign-in code is refused (no MAIL_ALERT_EMAIL, or sign-in mail is off)");
 if (config.mailLimit === null) console.log("server: emails are counted without a limit (no MAIL_LIMIT)");
 mailWatch?.start();
+// Whether changes to rows still reach devices (decision 0186).
+// Connections of its own: the nightly measure can hold the storage pool's for longer than a stall takes to tell.
+const syncPool = config.powersyncStorageUrl === null ? null : newPool(config.powersyncStorageUrl, 2, ANSWER_WITHIN_MS);
+const syncWatch =
+  syncPool === null
+    ? null
+    : watchSync({
+        pool,
+        storage: syncPool,
+        send: mailAlertTo === null || otherMail === null ? null : (subject, text) => otherMail.send({ to: mailAlertTo, subject: `Sync: ${subject}`, text }),
+      });
+if (syncWatch === null) console.log("server: nothing watches whether row sync moves (no POWERSYNC_STORAGE_URL)");
+else if (mailAlertTo === null || otherMail === null) console.log("server: nobody is emailed when row sync stops (no MAIL_ALERT_EMAIL, or sign-in mail is off)");
+syncWatch?.start();
 // Whether files no page or kept version shows are deleted (decision 0151).
 const removedFilesOn = config.removedFiles && !config.backups.restoreOnly;
 const app = buildApp({
@@ -159,6 +174,7 @@ const app = buildApp({
   google: config.google,
   removedFiles: removedFilesOn,
   storageHealth: () => storageJobs?.latest() ?? null,
+  syncStatus: () => syncWatch?.status() ?? null,
   onRowsWritten: (rows) => storageJobs?.rowsWritten(rows),
   files,
   newWorkspaces: config.newWorkspaces,
@@ -331,12 +347,14 @@ const shutdown = async (signal: string) => {
   malware.stop();
   // A rescan running stops after the file it is checking, and lets its database connection go.
   await stopRescan();
-  await Promise.all([backupWatch?.stop(), mailWatch?.stop()]);
+  await Promise.all([backupWatch?.stop(), mailWatch?.stop(), syncWatch?.stop()]);
   await Promise.all([runner.stop(), exportRunner.stop(), removedFiles?.stop(), looks.stop()]);
   await Promise.all([...notifiers.map((n) => n.stop()), indexer.stop()]);
   await app.close();
   await pool.end();
   await storagePool?.end();
+  // Not waited for: it only reads, and one that hangs would hold the rest up.
+  void syncPool?.end().catch(() => {});
   process.exit(0);
 };
 process.on("SIGINT", () => void shutdown("SIGINT"));
