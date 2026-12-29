@@ -700,7 +700,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           for (const one of garbledCalls(raw_)) {
             const kind = databases ? garbledKind(one) : "page";
             if (kind === null || !(await mayBePrivate(pool, caller, one, nothingCanBePrivate()))) continue;
-            if (asked.short !== null && /private["'\s]*[:=](?!\s*["']?(?:false|no)\b)/i.test(String(one)) && !(asked.short.proposal.preview as DatabasePreview).private && sharesRows(asked.short.proposal.input["csv"], one)) asked.short = null;
+            if (asked.short !== null && /private["'\s]*[:=]/i.test(String(one)) && !(asked.short.proposal.preview as DatabasePreview).private && sharesRows(asked.short.proposal.input["csv"], one)) asked.short = null;
             if (kind !== "page") keep.tables.push({ round: renames.round, title: null, heading: null, unknown: kind === "unknown" });
             if (kind !== "table") {
               if (keep.refused === null) keep.onlyAsked = true;
