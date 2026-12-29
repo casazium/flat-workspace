@@ -274,6 +274,20 @@ describe("the + beside a database in the sidebar", () => {
     expect(madeIn(rows)).toMatchObject({ kind: "row", parentId: "d_1", scope: "workspace" });
   });
 
+  it("positive: the new row's text waits for the server, however late the rest of the workspace is read", async () => {
+    const { rows, visited, made, seeded, go } = setup();
+    await seeded;
+    const button = await plus("New row in Tasks");
+    // The read of the whole workspace, which also says what the server doesn't have yet, doesn't come back.
+    Object.assign(rows.latest(), { pages: () => new Promise(() => {}) });
+    fireEvent.click(button);
+    await waitFor(() => expect(visited).toHaveLength(1));
+    const before = made.length;
+    go(visited[0]!);
+    expect(await screen.findByText(/^Saving the new page\./)).toBeTruthy();
+    expect(made).toHaveLength(before);
+  });
+
   it("negative: no database offers a page inside it, and a guest who can only view it gets no +", async () => {
     const { seeded } = setup();
     await seeded;

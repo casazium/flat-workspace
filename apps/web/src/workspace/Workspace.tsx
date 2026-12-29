@@ -286,6 +286,9 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   // A database's row opened on its own (M3 PR 3): rows aren't in the sidebar's pages, so it is read by id.
   // Undefined while it is being read; null when the device holds no such row.
   const [openRow, setOpenRow] = useState<RowPage | null | undefined>(undefined);
+  // Whether that row was made here and the server doesn't know it yet, read with it: `creating` comes with the whole
+  // workspace, which is later, and a body opened in between is refused.
+  const [rowIsNew, setRowIsNew] = useState(false);
   // The open database, or the open row's: its properties, views and rows.
   const [database, setDatabase] = useState<DatabaseData | null>(null);
   const [subtree, setSubtree] = useState<SubtreeRow[] | null>(null);
@@ -865,9 +868,11 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     if (rows === null || selected === null || inSidebar) return;
     let live = true;
     const read = () =>
-      void rows.rowPage(selected).then(
-        (found) => {
-          if (live) setOpenRow(found);
+      void Promise.all([rows.rowPage(selected), rows.creating()]).then(
+        ([found, made]) => {
+          if (!live) return;
+          setOpenRow(found);
+          setRowIsNew(made.has(selected));
         },
         () => {
           if (live) setError("Can't read this row. Reload the page to try again.");
@@ -1967,7 +1972,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             connect={connect}
             refs={refs}
             writer={canEdit(open.id)}
-            arriving={creating.has(open.id) ? "new" : comingBack(open) ? "restored" : null}
+            arriving={(open === openRow ? rowIsNew : creating.has(open.id)) ? "new" : comingBack(open) ? "restored" : null}
             made={justMade}
             earlyTexts={earlyTexts.current}
             private={open === openPrivate}
