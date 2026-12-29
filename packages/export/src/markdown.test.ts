@@ -1,7 +1,7 @@
 import { schema } from "@workspace/editor";
 import type { Node as PMNode } from "prosemirror-model";
 import { describe, expect, it } from "vitest";
-import { ALERTS, destination, escapeText, LOSSES, writeMarkdown, type Names } from "./markdown.ts";
+import { ALERTS, destination, escapeText, LOSSES, readable, writeMarkdown, type Names } from "./markdown.ts";
 
 type Json = { type: string; attrs?: Record<string, unknown>; content?: Json[]; marks?: { type: string; attrs?: Record<string, unknown> }[]; text?: string };
 
@@ -282,5 +282,84 @@ describe("edge cases", () => {
   it("writes an empty document as nothing, with its one block listed", () => {
     const written = writeMarkdown(doc(p()), names);
     expect(written).toEqual({ markdown: "", blocks: [{ id: null, type: "paragraph", markdown: "" }], lost: [] });
+  });
+});
+
+/** The same Markdown for a person to read (decision 0180). */
+const shown = (...content: Json[]) => readable(doc(...content), names);
+const SIGNS = "Welcome aboard! 5 * 3 = 15, snake_case, #1, a|b, <b>, [x], ~5, R&D, me@x.test, C:\\new, `tick`, https://x.test, www.x.test";
+
+describe("positive: for a person to read", () => {
+  it("writes text as it is, wherever it stands, where the other form escapes it", () => {
+    expect(shown(p(t(SIGNS)))).toBe(SIGNS);
+    expect(md(p(t(SIGNS)))).toContain("aboard\\! 5 \\* 3");
+    expect(shown({ type: "heading", attrs: { level: 1 }, content: [t("What's new!")] }, { type: "quote", content: [p(t("Wow!"))] }, { type: "bulletList", content: [item(p(t("Go!")))] })).toBe("# What's new!\n\n> Wow!\n\n- Go!");
+    for (const start of ["- not a list", "1. nor this", "+ this", "  spaces  "]) expect(shown(p(t(start)))).toBe(start);
+  });
+
+  it("writes marks as stars also beside a sign or another mark, and as code whatever is in it", () => {
+    expect(md(p(t("Note:", "bold"), t(" read it")))).toBe("<strong>Note:</strong> read it");
+    expect(shown(p(t("Note:", "bold"), t(" "), t("(why?)", "italic"), t(" "), t("Both!", "bold", "italic"), t(" "), t("Gone.", "strike"), t(" "), t("Old!", "bold", "strike")))).toBe("**Note:** *(why?)* ***Both!*** ~~Gone.~~ **~~Old!~~**");
+    expect(shown(p(t("a\\nb*", "inlineCode"), t(" "), t("c", "underline")))).toBe("`a\\nb*` <u>c</u>");
+    expect(shown(p(t("Run!", "inlineCode", "bold")))).toBe("**`Run!`**");
+  });
+
+  it("opens and closes a mark once around what else is in it", () => {
+    expect(shown(p(t("Use ", "bold"), t("npm install", "bold", "inlineCode"), t(" first", "bold")))).toBe("**Use `npm install` first**");
+    expect(shown(p(t("Note: ", "bold"), t("really", "bold", "italic"), t(" important", "bold")))).toBe("**Note: *really* important**");
+    expect(shown(p(t("a", "italic"), t("b", "italic", "bold"), t("c", "bold")))).toBe("*a**b*****c**");
+    // The longest goes around.
+    expect(shown(p(t("a", "bold", "italic"), t(" b", "italic")))).toBe("***a** b*");
+    expect(shown(p(t("See ", "bold"), link("the docs", "https://x.test", "bold"), t(" first", "bold")))).toBe("**See [the docs](https://x.test) first**");
+    expect(shown(p(link("a ", "https://x.test"), link("b!", "https://x.test", "bold"), link("c", "https://y.test")))).toBe("[a **b!**](https://x.test)[c](https://y.test)");
+    expect(shown(p(t("By ", "bold"), { type: "mention", attrs: { kind: "user", targetId: "u_1" }, marks: [{ type: "bold" }] } as Json, t("!")))).toMatch(/^\*\*By \[@Ada Lovelace\]\([^)]*\)\*\*!$/);
+  });
+
+  it("writes links, cards, images and names with their addresses as they are", () => {
+    const url = "https://x.test/a_(b)?c=1&d=<e>";
+    expect(shown(p(link("See this!", url)))).toBe(`[See this!](${url})`);
+    expect(shown({ type: "linkCard", attrs: { url: "https://x.test/?a=1&b=2", title: "Sale!" } })).toBe("[Sale!](fw-card:https://x.test/?a=1&b=2)");
+    expect(shown({ type: "image", attrs: { url: "https://x.test/a.png", alt: "Us!" } })).toBe("![Us!](https://x.test/a.png)");
+  });
+});
+
+describe("negative: for a person to read", () => {
+  it("leaves code blocks and the parts of the Markdown itself as they were", () => {
+    const blocks: Json[] = [
+      { type: "code", attrs: { language: "js" }, content: [t('print("a\\nb!");\n**x**')] },
+      { type: "todo", attrs: { checked: true }, content: [p(t("done"))] },
+      { type: "callout", attrs: { icon: null }, content: [p(t("Mind this"))] },
+      { type: "divider" },
+    ];
+    expect(shown(...blocks)).toBe(md(...blocks));
+  });
+
+  it("changes nothing in what is written to be read back", () => {
+    readable(doc(p(t("Wow!"))), names);
+    expect(md(p(t("Wow!"), { type: "hardBreak" }, t("B:", "bold")))).toBe("Wow\\!<br><strong>B:</strong>");
+  });
+});
+
+describe("edge cases: for a person to read", () => {
+  it("puts a line break in text on a new line, in its quote or list, but not in a heading or a cell", () => {
+    const broken: Json[] = [t("One!"), { type: "hardBreak" }, t("Two")];
+    expect(shown(p(...broken))).toBe("One!\nTwo");
+    expect(shown({ type: "quote", content: [p(...broken)] }, { type: "bulletList", content: [item(p(...broken))] })).toBe("> One!\n> Two\n\n- One!\n  Two");
+    expect(shown({ type: "heading", attrs: { level: 1 }, content: broken })).toBe("# One!<br>Two");
+    expect(shown({ type: "table", content: [{ type: "tableRow", content: [cell(true, p(...broken))] }] })).toBe("| One!<br>Two |\n| --- |");
+  });
+
+  it("breaks a line that ends inside text, as the page does, but not in a heading, a cell or a name", () => {
+    expect(shown(p(t("Roses are red\r\nViolets are blue")), { type: "quote", content: [p(t("a\nb"))] })).toBe("Roses are red\nViolets are blue\n\n> a\n> b");
+    expect(shown({ type: "heading", attrs: { level: 2 }, content: [t("a\nb")] }, { type: "table", content: [{ type: "tableRow", content: [cell(true, p(t("c\nd")))] }] })).toBe("## a b\n\n| c d |\n| --- |");
+    expect(shown({ type: "image", attrs: { url: "https://x.test/a.png", alt: "Us\nboth" } })).toBe("![Us both](https://x.test/a.png)");
+  });
+
+  it("keeps a table's columns apart where a cell has a pipe", () => {
+    expect(shown({ type: "table", content: [{ type: "tableRow", content: [cell(true, p(t("a|b!"))), cell(true, p(t("c|d\\", "inlineCode")))] }] })).toBe("| a\\|b! | `c\\|d\\` |\n| --- | --- |");
+  });
+
+  it("writes nothing for nothing", () => {
+    expect(shown(p())).toBe("");
   });
 });
