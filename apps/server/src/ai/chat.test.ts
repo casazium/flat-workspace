@@ -1859,24 +1859,44 @@ describe("rows by name", () => {
 
   const titled = (rowId: string, title: unknown, cells: object | null = { Status: "Done" }) => use(call("update_row", { rowId, title, ...(cells === null ? {} : { cells }) }));
 
-  it("positive: a row's title cut short beside new values is left as it is, and one the person wrote so is theirs", async () => {
-    const { dbId, rowId, status } = await two();
-    for (const title of ["Fir...", "FIR…", "First …", "…"]) {
-      script = [titled(rowId, title), say("Proposed.")];
-      expect(cards(lines(await ask(member, "Mark it done")))[0]!.input, title).toEqual({ rowId, cells: { [status]: "o_done" } });
+  const refusals = () => asked.at(-1)!.turns.flatMap((t) => (t.role === "tool" ? t.results : [])).filter((r) => r.error).map((r) => r.content);
+
+  it("positive: a title cut short beside new values only says which row: it keeps its title, and the model is told", async () => {
+    const { rowId, status } = await two();
+    const titles = ["Fir...", "FIR…", "First …", "…", "...", "Fir..", "Fir....", 'Fir..."', "Fir… "];
+    // Written so by the person too: "mark Fir... as done" names the row, and is no new name for it.
+    for (const words of ["Mark it done...", `Mark ${titles.join(" or ")} as done`]) {
+      script = [use(...titles.map((title) => call("update_row", { rowId, title, cells: { Status: "Done" } }))), say("Proposed.")];
+      expect(cards(lines(await ask(member, words))).map((c) => c.input)).toEqual(titles.map(() => ({ rowId, cells: { [status]: "o_done" } })));
+      expect(resultsSent().map((r) => r.content)).toEqual(titles.map(() => expect.stringContaining("The row keeps its title")));
     }
-    script = [titled(rowId, "Fir…"), use(call("create_row", { databaseId: dbId, title: "Wait..." })), say("Proposed.")];
-    expect(cards(lines(await ask(member, 'Call it "Fir...", mark it done, and add a row "wait…"'))).map((c) => c.input["title"])).toEqual(["Fir…", "Wait..."]);
+    script = [titled(rowId, "Renamed"), say("Proposed.")];
+    expect(cards(lines(await ask(member, "Call it Renamed, and done")))[0]!.input["title"]).toBe("Renamed");
+    expect(resultsSent()[0]!.content).not.toContain("keeps its title");
+  });
+
+  it("positive: a title that the person wrote with dots is theirs", async () => {
+    const { dbId, rowId } = await two();
+    script = [titled(rowId, "Fir…", null), use(call("create_row", { databaseId: dbId, title: "Wait..." })), say("Proposed.")];
+    expect(cards(lines(await ask(member, 'Call it "Fir...", and add a row "wait…"'))).map((c) => c.input["title"])).toEqual(["Fir…", "Wait..."]);
   });
 
   it("negative: a new row's title cut short, or another title for a row, makes no card, and the model may put it right", async () => {
     const { dbId, rowId } = await two();
     const add = (title: string) => use(call("create_row", { databaseId: dbId, title }));
-    script = [add("Bright …"), titled(rowId, "Sec..."), titled(rowId, "Fir...", null), titled(rowId, "Fir...", {}), add("Bright Bakery"), say("Proposed.")];
+    script = [add("Bright …"), titled(rowId, "Sec..."), titled(rowId, "Fir...", null), titled(rowId, "Fi...", {}), add("Bright Bakery"), say("Proposed.")];
     expect(cards(lines(await ask(member, "Add Bright Bakery"))).map((c) => c.input["title"])).toEqual(["Bright Bakery"]);
-    const results = asked.at(-1)!.turns.flatMap((t) => (t.role === "tool" ? t.results : []));
-    expect(results.map((r) => r.error)).toEqual([true, true, true, true, false]);
-    expect(results.slice(0, 4).map((r) => r.content)).toEqual(Array.from({ length: 4 }, () => CUT_SHORT));
+    expect(refusals()).toEqual(Array.from({ length: 4 }, () => CUT_SHORT));
+  });
+
+  it("edge cases: a name with dots that is on a page can be used: asked once, not in the same round, and never one of dots alone", async () => {
+    const { dbId } = await two();
+    const add = (title: string) => call("create_row", { databaseId: dbId, title });
+    script = [use(add("And then..."), add("And then...")), use(add("And then…")), say("Proposed.")];
+    expect(cards(lines(await ask(member, "Add the films on this page"))).map((c) => c.input["title"])).toEqual(["And then…"]);
+    expect(refusals()).toEqual([CUT_SHORT, CUT_SHORT]);
+    script = [use(add("...")), use(add("...")), say("I can't.")];
+    expect(cards(lines(await ask(member, "Add them...")))).toEqual([]);
   });
 
   it("edge cases: a row whose name ends so keeps it, dots inside a title are its own, and a row out of reach is refused as ever", async () => {
@@ -1885,8 +1905,17 @@ describe("rows by name", () => {
     const { rowId: dotted } = await createRow(tools, caller, { databaseId: dbId, title: "To be continued...", cells: {}, idempotencyKey: key() });
     script = [titled(dotted, "To be continued…"), titled(rowId, "First... and last"), titled("p_nowhere", "Fir…"), say("Proposed.")];
     expect(cards(lines(await ask(member, "Mark both done"))).map((c) => c.input["title"])).toEqual(["To be continued…", "First... and last"]);
-    const refused = asked.at(-1)!.turns.flatMap((t) => (t.role === "tool" ? t.results : [])).filter((r) => r.error);
-    expect(refused.map((r) => r.content)).toEqual([expect.stringContaining("doesn't exist or can't be")]);
+    expect(refusals()).toEqual([expect.stringContaining("doesn't exist or can't be")]);
+  });
+
+  it("edge cases: a title far too long is refused at once, whatever is in it", async () => {
+    const { rowId } = await two();
+    script = [titled(rowId, `a${" ".repeat(100_000)}b…`), say("I can't.")];
+    const at = performance.now();
+    expect(cards(lines(await ask(member, "Mark it done")))).toEqual([]);
+    expect(performance.now() - at).toBeLessThan(3000);
+    expect(refusals()).toEqual([expect.stringMatching(/title/)]);
+    expect(refusals()).not.toContain(CUT_SHORT);
   });
 
   it("tells the model the person's day, and the server's where their tab says none or one that can't be", async () => {

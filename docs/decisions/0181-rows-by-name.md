@@ -21,7 +21,7 @@ A cell holds the id of an option or of a person, not its name, and chat was give
 
 **Chat is told the day.** It was never told, and knew it only where the program that runs the model adds it. The person's app sends their own day, as their evening may be the server's tomorrow. A day that can't be anyone's now is not believed, and the server's is used. This week and the next are written out from Monday to Sunday: told only the day, the model gave wrong days for "this week" in both of two tries. This is the last line of the instructions, so the rest stays the same from one day to the next.
 
-**A title cut short names no row.** The model sometimes writes "Renew..." for a row's title to save words, and applying such a card would have renamed the row. Beside new values it is left out where the row's title begins with it. Any other is refused, unless the person wrote it so.
+**A title cut short names no row.** The model sometimes writes "Renew..." for a row's title to save words, and applying such a card would have renamed the row. Beside new values it is left out where the row's title begins with it, though the person wrote it so too: "mark Renew... as done" says which row, and is no new name. The model is told that the row keeps its title. Any other goes back to the model once, unless the person wrote it or the row is already called that: given again, it is taken, as a name on a page may end in dots.
 
 **A guest isn't told of other guests,** here as elsewhere: such a person is "Someone", and a condition with their name is refused as any unknown name is.
 

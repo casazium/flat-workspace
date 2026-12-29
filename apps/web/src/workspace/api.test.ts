@@ -480,14 +480,19 @@ describe("positive, chat (M6 PR 2c)", () => {
     expect(headers(seen[0]!)).not.toHaveProperty(STANDS_HEADER);
     await api.askChat({ ...chat, stands: true }, new AbortController().signal, () => {});
     expect([headers(seen[1]!)[STANDS_HEADER], JSON.parse(seen[1]!.init.body as string)]).toEqual(["yes", chat]);
-    // The person's own day, which late in the evening isn't the server's (decision 0181).
-    vi.useFakeTimers({ now: new Date(2027, 0, 5, 23, 59), toFake: ["Date"] });
-    try {
-      await api.askChat(chat, new AbortController().signal, () => {});
-    } finally {
-      vi.useRealTimers();
+    // The person's own day, which late in the evening or early in the morning isn't the server's (decision 0181).
+    for (const [hour, zone] of [[23, "America/New_York"], [1, "Asia/Tokyo"]] as const) {
+      vi.stubEnv("TZ", zone);
+      vi.useFakeTimers({ now: new Date(2027, 0, 5, hour, 30), toFake: ["Date"] });
+      try {
+        await api.askChat(chat, new AbortController().signal, () => {});
+        expect(new Date().toISOString().slice(0, 10)).not.toBe("2027-01-05");
+      } finally {
+        vi.useRealTimers();
+        vi.unstubAllEnvs();
+      }
+      expect(headers(seen.at(-1)!)[TODAY_HEADER]).toBe("2027-01-05");
     }
-    expect(headers(seen[2]!)[TODAY_HEADER]).toBe("2027-01-05");
     // How this browser writes numbers: the server, told so, writes one as a cell here does (decision 0169).
     const cost = { ...newProperty("p_cost", "Cost", "number"), format: "plain" } as Property;
     expect(styleNamed(headers(seen[0]!)[NUMBERS_HEADER])!.cell(5_628_000.5)).toBe(cellText(cost, 5_628_000.5, []));
