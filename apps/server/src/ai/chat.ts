@@ -1,5 +1,5 @@
 import { may, type Role } from "@workspace/access";
-import { AiError, BLANK_TURN, bytesOf, chatPrompt, chatTurn, CLAIMED_TURN, claimsChange, costOf, dayOf, EARLIER_STATES, EARLIER_TOOLS, earlierCall, managedCharge, MAX_EARLIER, MAX_MESSAGE, missingTurn, pagesAsked, PromptError, rowsAreMissing, rowsMissing, saysNothing, withoutPage, worstCase, type AssistantTurn, type ModelUsage, type EarlierProposal, type NamedPage, type ToolCall, type ToolResult, type ToolSpec, type Turn, GARBLED_CALL_TURN, onlyAsks, PROMISED_TURN, promisesChange, todayLine, WRITTEN_CALL_TURN } from "@workspace/ai";
+import { AiError, BLANK_TURN, bytesOf, chatPrompt, chatTurn, CLAIMED_TURN, claimsChange, costOf, dayOf, EARLIER_STATES, EARLIER_TOOLS, earlierCall, managedCharge, MAX_EARLIER, MAX_MESSAGE, missingTurn, pagesAsked, PromptError, rowsAreMissing, rowsMissing, saysNothing, withoutPage, worstCase, type AssistantTurn, type ModelUsage, type EarlierProposal, type NamedPage, type OpenPage, type ToolCall, type ToolResult, type ToolSpec, type Turn, GARBLED_CALL_TURN, onlyAsks, PROMISED_TURN, promisesChange, todayLine, WRITTEN_CALL_TURN } from "@workspace/ai";
 import { styleNamed, type NumberStyle } from "@workspace/schema/numbers";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -364,7 +364,7 @@ const withoutShortIds = (text: string): string =>
     .replace(/ ?\(`?pr_\d{1,2}`?\)/gi, "")
     .replace(/`?\bpr_\d{1,2}\b`?/gi, "that page");
 
-export function historyOf(messages: readonly Message[], openPageId: string | null, named: readonly NamedPage[] = []): Turn[] {
+export function historyOf(messages: readonly Message[], open: OpenPage | null, named: readonly NamedPage[] = []): Turn[] {
   const turns: Turn[] = [];
   for (const [at, m] of messages.entries()) {
     const calls = m.role === "assistant" ? callsOf(m.proposals ?? [], at) : [];
@@ -380,7 +380,7 @@ export function historyOf(messages: readonly Message[], openPageId: string | nul
   }
   const last = turns.at(-1);
   if (last === undefined || last.role !== "user") throw new PromptError("end with the person's message");
-  turns[turns.length - 1] = chatTurn((last as { text: string }).text, openPageId, named, turns.length > 1);
+  turns[turns.length - 1] = chatTurn((last as { text: string }).text, open, named, turns.length > 1);
   // The provider takes a conversation that starts with the person.
   if (turns[0]!.role !== "user") turns.unshift({ role: "user", text: "(Earlier in this conversation.)" });
   return turns;
@@ -484,10 +484,10 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
       const body = request.body;
       const { caller, settings } = await chatter(request, body.chatId);
       if (body.messages.reduce((n, m) => n + m.text.length + (m.proposals === undefined ? 0 : lengthOf(m.proposals)), 0) > MAX_HISTORY_CHARS) throw new AiRefusal(400, "input", "this conversation is too long: start a new one");
-      let open: string | null = null;
+      let open: OpenPage | null = null;
       if (body.pageId !== null) {
         try {
-          open = (await reachPage(pool, caller, body.pageId, "view")).id;
+          open = await reachPage(pool, caller, body.pageId, "view");
         } catch (error) {
           if (!(error instanceof ToolError)) throw error;
           const page = (await pool.query<{ scope: string; workspace_id: string }>("SELECT scope, workspace_id FROM app.page WHERE id = $1", [body.pageId])).rows[0];
@@ -501,7 +501,10 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
       }
       let turns: Turn[];
       try {
-        const named = await pagesNamed(pool, caller, body.messages.at(-1)!.text, open);
+        const named = await pagesNamed(pool, caller, body.messages.at(-1)!.text, open?.id ?? null);
+        // "Ask again", or "add another there", goes on about what the message before named.
+        const before = open?.kind === "database" ? body.messages.filter((m) => m.role === "user").at(-2) : undefined;
+        if (before !== undefined && (await pagesNamed(pool, caller, before.text, open!.id)).some((n) => n.kind !== "row")) open = { id: open!.id, kind: "page" };
         turns = historyOf(await stillSeen(caller, body.messages), open, named);
       } catch (error) {
         if (error instanceof PromptError) throw new AiRefusal(400, "input", error.message);

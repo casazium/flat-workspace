@@ -3,7 +3,7 @@ import { anthropicProvider, BINDING_BETA, callsOf, FALLBACK_BETA, messageOf, rep
 import { AiError } from "./errors.ts";
 import { fakeFetch, sse } from "./fake-fetch.ts";
 import { finishOf, looksLikeCall, MAX_CALLS, messagesOf, openAiProvider } from "./openai.ts";
-import { bytesOf, CHAT_SYSTEM_PROMPT, chatTurn, MAX_MESSAGE, PromptError } from "./prompts.ts";
+import { bytesOf, CHAT_SYSTEM_PROMPT, chatTurn, MAX_MESSAGE, type OpenPage, PromptError } from "./prompts.ts";
 import { scriptedProvider, standinProvider } from "./standin.ts";
 import type { StreamEvent, StreamRequest, ToolSpec, Turn } from "./types.ts";
 
@@ -156,7 +156,7 @@ describe("positive", () => {
       { type: "tools", calls: [{ id: "c", name: "get_page", input: {} }], turn: { role: "assistant", text: "Let me look.", calls: [{ id: "c", name: "get_page", input: {} }] } },
       { type: "done", stop: "tools", usage: null },
     ]);
-    const asked = chatTurn("[[replace]] please", "p_9");
+    const asked = chatTurn("[[replace]] please", opened("p_9"));
     const first = await collect(standinProvider().stream(request({ turns: [asked] })));
     const call = first.find((e) => e.type === "tools");
     expect(call).toMatchObject({ calls: [{ name: "get_page", input: { pageId: "p_9" } }] });
@@ -169,7 +169,7 @@ describe("positive", () => {
   });
 
   it("tells the model which page is open by id only, and counts tools and every turn in the bytes reserved", () => {
-    expect(chatTurn("  Summarize this  ", "p_1")).toEqual({ role: "user", text: "Summarize this\n\n(The page I have open: p_1)" });
+    expect(chatTurn("  Summarize this  ", opened("p_1"))).toEqual({ role: "user", text: "Summarize this\n\n(The page I have open: p_1)" });
     expect(chatTurn("Hi", null)).toEqual({ role: "user", text: "Hi" });
     const turns: Turn[] = [
       { role: "user", text: "é" },
@@ -458,7 +458,7 @@ describe("edge cases", () => {
   });
 
   it("runs the end-to-end stand-in's other chat markers", async () => {
-    const stream = (message: string, open: string | null = "p_1") => standinProvider().stream(request({ turns: [chatTurn(message, open)] }));
+    const stream = (message: string, open: string | null = "p_1") => standinProvider().stream(request({ turns: [chatTurn(message, opened(open))] }));
     const run = (message: string, open: string | null = "p_1") => collect(stream(message, open));
     expect((await run("hello there")).filter((e) => e.type === "text").map((e) => (e as { text: string }).text).join("")).toBe("HELLO THERE");
     expect(await failure(stream("[[busy]]"))).toMatchObject({ code: "busy", retryAfterS: 7 });
@@ -468,13 +468,13 @@ describe("edge cases", () => {
     expect((await run("[[row]]", "db_1")).find((e) => e.type === "tools")).toMatchObject({ calls: [{ name: "create_row", input: { databaseId: "db_1" } }] });
     // Without an open page there is nothing to read: the words are answered.
     expect((await run("[[read]] it", null)).find((e) => e.type === "tools")).toBeUndefined();
-    const asked = chatTurn("[[read]]", "p_1");
+    const asked = chatTurn("[[read]]", opened("p_1"));
     const first = await collect(standinProvider().stream(request({ turns: [asked] })));
     const turn = (first.find((e) => e.type === "tools") as { turn: Turn }).turn;
     // A result that isn't JSON still gets an answer.
     const second = await collect(standinProvider().stream(request({ turns: [asked, turn, { role: "tool", results: [{ callId: "x", content: "not json", error: true }] }] })));
     expect(second.filter((e) => e.type === "text").map((e) => (e as { text: string }).text).join("")).toBe("I read [the page](fw-page:p_1).");
-    const appended = await collect(standinProvider().stream(request({ turns: [chatTurn("[[append]]", "p_1"), turn, { role: "tool", results: [{ callId: "x", content: "{}", error: false }] }] })));
+    const appended = await collect(standinProvider().stream(request({ turns: [chatTurn("[[append]]", opened("p_1")), turn, { role: "tool", results: [{ callId: "x", content: "{}", error: false }] }] })));
     expect(appended.find((e) => e.type === "tools")).toMatchObject({ calls: [{ name: "append_to_page", input: { pageId: "p_1", markdown: "Added by the stand-in." } }] });
     const later = await collect(standinProvider().stream(request({ turns: [chatTurn("thanks", null), turn, { role: "tool", results: [] }] })));
     expect(later.filter((e) => e.type === "text").map((e) => (e as { text: string }).text).join("")).toContain("I proposed a change");
@@ -483,7 +483,7 @@ describe("edge cases", () => {
 
 describe("positive: pages named", () => {
   it("tells each by the person's words, its kind and id, after the open page", () => {
-    expect(chatTurn("Add it to Tasks", "p_1", [{ id: "p_2", kind: "database", words: "Tasks" }, { id: "p_3", kind: "row", words: "Book venue" }]).text).toBe('Add it to Tasks\n\n(The page I have open: p_1)\n(The database I call "Tasks": p_2)\n(The row I call "Book venue": p_3)');
+    expect(chatTurn("Add it to Tasks", opened("p_1"), [{ id: "p_2", kind: "database", words: "Tasks" }, { id: "p_3", kind: "row", words: "Book venue" }]).text).toBe('Add it to Tasks\n\n(The page I have open: p_1)\n(The database I call "Tasks": p_2)\n(The row I call "Book venue": p_3)');
   });
 });
 
@@ -502,8 +502,8 @@ describe("edge cases: pages named", () => {
 
 describe("positive: the open page in a conversation that has gone on", () => {
   it("is explained as what \"this page\" means, and only then, and only where one is open", () => {
-    expect(chatTurn("Shorten this page", "p_1", [], true).text).toBe('Shorten this page\n\n(The page I have open: p_1. "This page" and "here" mean that one, even if we were talking about another.)');
-    expect(chatTurn("Shorten this page", "p_1", [], false).text).toBe("Shorten this page\n\n(The page I have open: p_1)");
+    expect(chatTurn("Shorten this page", opened("p_1"), [], true).text).toBe('Shorten this page\n\n(The page I have open: p_1. "This page" and "here" mean that one, even if we were talking about another.)');
+    expect(chatTurn("Shorten this page", opened("p_1"), [], false).text).toBe("Shorten this page\n\n(The page I have open: p_1)");
     expect(chatTurn("Shorten it", null, [], true).text).toBe("Shorten it");
   });
 });
@@ -556,5 +556,57 @@ describe("a call that can't be read", () => {
     expect((await stop(8_000, "unexpected end of JSON input")).stop).toBe("limit");
     expect((await stop(1_500, "unexpected end of JSON input")).stop).toBe("garbled");
     expect((await stop(8_000, "invalid character 'q'")).stop).toBe("garbled");
+  });
+});
+
+/** The open page, as chatTurn takes it: a page of text. */
+function opened(id: string | null): OpenPage | null {
+  return id === null ? null : { id, kind: "page" };
+}
+
+/** What is open is told by its kind (decision 0183). */
+describe("what kind of page is open", () => {
+  it("positive: a database is told as one, with what a request that names none is about", () => {
+    expect(chatTurn("Add a task: call the printer", { id: "p_1", kind: "database" }).text).toBe(
+      "Add a task: call the printer\n\n(The database I have open: p_1. When I ask about rows or figures, or add or change a row or task, and don't say where, try this one first. Where it has nothing of the kind, search for the one that has)",
+    );
+  });
+
+  it("negative: a page of text is told as before, and so is a row, which has text too", () => {
+    expect(chatTurn("Hi", { id: "p_1", kind: "page" }).text).toBe("Hi\n\n(The page I have open: p_1)");
+    expect(chatTurn("Add a line here", { id: "p_2", kind: "row" }).text).toBe("Add a line here\n\n(The page I have open: p_2)");
+  });
+
+  it("edge case: in a conversation that has gone on, \"this page\" is explained after it, for every kind", () => {
+    for (const open of [{ id: "p_1", kind: "page" }, { id: "p_1", kind: "database" }, { id: "p_1", kind: "row" }] as const) {
+      // Right after the id: after the rest, "that one" would be the table to search for.
+      expect(chatTurn("Shorten it", open, [], true).text).toContain(' I have open: p_1. "This page" and "here" mean that one, even if we were talking about another.');
+    }
+    // What was talked of is an exception only where something was.
+    expect(chatTurn("And in Austin?", { id: "p_1", kind: "database" }, [], true).text).toBe(
+      'And in Austin?\n\n(The database I have open: p_1. "This page" and "here" mean that one, even if we were talking about another. When I ask about rows or figures, or add or change a row or task, and don\'t say where or go on about another table, try the open one first. Where it has nothing of the kind, search for the one that has)',
+    );
+    expect(chatTurn("And in Austin?", { id: "p_1", kind: "database" }).text).not.toContain("go on about");
+  });
+
+  it("negative: a request that names another page or database is told of an open database as before; one that names a row isn't", () => {
+    const open = { id: "p_1", kind: "database" } as const;
+    const text = (...kinds: Array<"page" | "database" | "row">) => chatTurn("Add a task to it", open, kinds.map((kind, i) => ({ id: `p_${i + 2}`, kind, words: "X" }))).text;
+    expect(text("page")).toBe('Add a task to it\n\n(The page I have open: p_1)\n(The page I call "X": p_2)');
+    expect(text("database")).toContain("(The page I have open: p_1)");
+    expect(text("row", "page")).toContain("(The page I have open: p_1)");
+    expect(chatTurn("Add it", { id: "p_1", kind: "row" }, [{ id: "p_2", kind: "page", words: "X" }]).text).toBe('Add it\n\n(The page I have open: p_1)\n(The page I call "X": p_2)');
+    expect(text("row", "row")).toContain("try this one first");
+  });
+
+  it("edge case: the stand-in finds each kind, and doesn't answer with what is said of it", async () => {
+    for (const open of [{ id: "p_1", kind: "page" }, { id: "p_1", kind: "database" }, { id: "p_1", kind: "row" }] as const) {
+      for (const talked of [false, true]) {
+        const row = await collect(standinProvider().stream(request({ turns: [chatTurn("[[row]]", open, [], talked)] })));
+        expect(row.find((e) => e.type === "tools")).toMatchObject({ calls: [{ input: { databaseId: "p_1" } }] });
+        const said = await collect(standinProvider().stream(request({ turns: [chatTurn("hello", open, [], talked)] })));
+        expect(said.map((e) => (e.type === "text" ? e.text : "")).join("")).toBe("HELLO");
+      }
+    }
   });
 });

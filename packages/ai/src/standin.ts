@@ -118,8 +118,8 @@ function chatScript(request: StreamRequest): Step[] {
   // Told it wrote a call as text, claimed a change or said nothing: the person's message is the one before.
   const told = said.text === WRITTEN_CALL_TURN.text || said.text === CLAIMED_TURN.text || said.text === PROMISED_TURN.text || said.text === BLANK_TURN.text;
   const text = told ? (request.turns.filter((t) => t.role === "user").at(-2)?.text ?? "") : said.text;
-  const open = /\(The page I have open: ([\w-]+)/.exec(text)?.[1] ?? null;
-  const words = text.replace(/\n\n\(The page I have open: [^)]+\)$/, "").replace(/\[\[\w+\]\]/g, "").trim();
+  const open = /\(The (?:page|database) I have open: ([\w-]+)/.exec(text)?.[1] ?? null;
+  const words = text.replace(/\n\n\(The (?:page|database) I have open: [^)]+\)$/, "").replace(/\[\[\w+\]\]/g, "").trim();
   const usage = (answer: string): ModelUsage[] => [{ model: request.model, input: 300 + Math.ceil(text.length / 4) + rounds * 200, output: Math.ceil(answer.length / 4) + 20, cacheRead: 0, cacheWrite: 0 }];
   const call = (name: string, input: unknown): Step => ({ stop: "tools", usage: usage(""), calls: [{ id: `call_${rounds}_${name}`, name, input }] });
   const say = (answer: string, delayMs = 20): Step[] => [...chunks(answer, 4).map((t): Step => ({ text: t, delayMs })), { stop: "end", usage: usage(answer) }];

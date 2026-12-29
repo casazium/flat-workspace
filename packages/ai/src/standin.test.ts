@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AiError } from "./errors.ts";
-import { BLANK_TURN, CLAIMED_TURN, chatTurn, inlineTurn, SYSTEM_PROMPT, WRITTEN_CALL_TURN } from "./prompts.ts";
+import { BLANK_TURN, CLAIMED_TURN, chatTurn, inlineTurn, type OpenPage, SYSTEM_PROMPT, WRITTEN_CALL_TURN } from "./prompts.ts";
 import { chunks, scriptedProvider, standinProvider } from "./standin.ts";
 import type { StreamEvent, StreamRequest } from "./types.ts";
 
@@ -37,7 +37,7 @@ describe("positive", () => {
 
   it("chat's markers for a new title: proposed, written as text until told, or written every time", async () => {
     const chat = (words: string, ...after: StreamRequest["turns"]) =>
-      run(standinProvider().stream({ ...request("x"), tools: [{ name: "rename_page", description: "x", schema: {} }], turns: [chatTurn("Earlier", null), { role: "assistant", text: "EARLIER" }, chatTurn(words, "p_1"), ...after] }));
+      run(standinProvider().stream({ ...request("x"), tools: [{ name: "rename_page", description: "x", schema: {} }], turns: [chatTurn("Earlier", null), { role: "assistant", text: "EARLIER" }, chatTurn(words, opened("p_1")), ...after] }));
     const proposed = { type: "tools", calls: [{ id: "call_0_rename_page", name: "rename_page", input: { pageId: "p_1", title: "Named by the stand-in" } }], turn: expect.anything() };
     const last = (r: { events: StreamEvent[] }) => r.events.at(-1);
     expect((await chat("[[rename]]")).events[0]).toEqual(proposed);
@@ -61,14 +61,14 @@ describe("positive", () => {
   });
 
   it("chat's marker to go slowly gives several lines after a proposal, and one without it", async () => {
-    const after = (marker: string) => run(standinProvider().stream({ ...request("x"), tools: [{ name: "rename_page", description: "x", schema: {} }], turns: [chatTurn(marker, "p_1"), { role: "tool", results: [{ callId: "c", content: "{}", error: false }] }] }));
+    const after = (marker: string) => run(standinProvider().stream({ ...request("x"), tools: [{ name: "rename_page", description: "x", schema: {} }], turns: [chatTurn(marker, opened("p_1")), { role: "tool", results: [{ callId: "c", content: "{}", error: false }] }] }));
     const words = async (marker: string) => (await after(marker)).events.map((e) => (e.type === "text" ? e.text : "")).join("");
     const [once, often] = await Promise.all([words("[[rename]]"), words("[[rename]] [[slow]]")]);
     expect(often).toBe(Array.from({ length: 6 }, () => once).join(" "));
   }, 20_000);
 
   it("chat's marker for a title cut short: the whole one follows only once the card's title is read", async () => {
-    const chat = (...after: StreamRequest["turns"]) => run(standinProvider().stream({ ...request("x"), tools: [{ name: "rename_page", description: "x", schema: {} }], turns: [chatTurn("[[misnamed]]", "p_1"), ...after] }));
+    const chat = (...after: StreamRequest["turns"]) => run(standinProvider().stream({ ...request("x"), tools: [{ name: "rename_page", description: "x", schema: {} }], turns: [chatTurn("[[misnamed]]", opened("p_1")), ...after] }));
     const result = (content: string) => ({ role: "tool" as const, results: [{ callId: "c", content, error: false }] });
     const titled = (title: string) => ({ type: "tools", calls: [{ name: "rename_page", input: { pageId: "p_1", title } }] });
     expect((await chat()).events[0]).toMatchObject(titled("Named"));
@@ -165,7 +165,7 @@ describe("edge cases: the page of an earlier answer", () => {
       { role: "tool", results: [{ callId: "c", content: "{}", error: false }] },
       { role: "assistant", text: "Proposed." },
     ];
-    const target = async (open: string, before: StreamRequest["turns"]) => (await run(standinProvider().stream({ ...request("x"), tools: [{ name: "rename_page", description: "x", schema: {} }], turns: [...before, chatTurn("[[before]]", open)] }))).events[0];
+    const target = async (open: string, before: StreamRequest["turns"]) => (await run(standinProvider().stream({ ...request("x"), tools: [{ name: "rename_page", description: "x", schema: {} }], turns: [...before, chatTurn("[[before]]", opened(open))] }))).events[0];
     expect(await target("p_2", earlier)).toMatchObject({ calls: [{ name: "rename_page", input: { pageId: "p_1" } }] });
     expect(await target("p_1", earlier)).toMatchObject({ calls: [{ input: { pageId: "p_1" } }] });
     expect(await target("p_2", [])).toMatchObject({ calls: [{ input: { pageId: "p_2" } }] });
@@ -174,7 +174,7 @@ describe("edge cases: the page of an earlier answer", () => {
 
 describe("edge cases: the open page, in a conversation that has gone on", () => {
   it("is still found, and what is said of it isn't answered in capitals", async () => {
-    const at = async (words: string, talked: boolean) => (await run(standinProvider().stream({ ...request("x"), tools: [{ name: "rename_page", description: "x", schema: {} }], turns: [chatTurn(words, "p_1", [], talked)] }))).events;
+    const at = async (words: string, talked: boolean) => (await run(standinProvider().stream({ ...request("x"), tools: [{ name: "rename_page", description: "x", schema: {} }], turns: [chatTurn(words, opened("p_1"), [], talked)] }))).events;
     for (const talked of [false, true]) {
       expect((await at("[[rename]]", talked))[0]).toMatchObject({ calls: [{ input: { pageId: "p_1" } }] });
       expect((await at("hello", talked)).map((e) => (e.type === "text" ? e.text : "")).join("")).toBe("HELLO");
@@ -184,7 +184,7 @@ describe("edge cases: the open page, in a conversation that has gone on", () => 
 
 describe("positive: ids in an answer", () => {
   it("names the open page and a proposal by id, for the panel to clean", async () => {
-    const { events } = await run(standinProvider().stream({ ...request("x"), tools: [{ name: "get_page", description: "x", schema: {} }], turns: [chatTurn("[[ids]]", "p_1")] }));
+    const { events } = await run(standinProvider().stream({ ...request("x"), tools: [{ name: "get_page", description: "x", schema: {} }], turns: [chatTurn("[[ids]]", opened("p_1"))] }));
     expect(events.map((e) => (e.type === "text" ? e.text : "")).join("")).toMatch(/^I proposed \*\*"LLMs"\*\* under the page you have open \(p_1\)\.\nReview the proposal \(pr_[0-9a-f-]{36}\) and apply it\.$/);
   });
 });
@@ -223,3 +223,8 @@ describe("positive: a page and those inside it", () => {
     expect((await calls("[[family]] [[private]]", 0))![0]).toMatchObject({ private: true });
   });
 });
+
+/** The open page, as chatTurn takes it: a page of text. */
+function opened(id: string | null): OpenPage | null {
+  return id === null ? null : { id, kind: "page" };
+}
