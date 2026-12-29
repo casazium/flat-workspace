@@ -8,7 +8,7 @@ import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { CHAT_TOOLS, OLDER_CHAT_TOOLS } from "../agent/specs.ts";
-import { callerOf, createPage, createRow, getPage, previewRow, type ToolDeps } from "../agent/tools.ts";
+import { callerOf, createPage, createRow, getPage, MAX_LIST, previewRow, type ToolDeps } from "../agent/tools.ts";
 import { AI_OFF, buildApp } from "../app.ts";
 import { syncBodies } from "../imports/bodies.ts";
 import { createInvite } from "../invites.ts";
@@ -1980,7 +1980,7 @@ describe("finishing what was asked", () => {
     const events = lines(await ask(member, "Mark all the tasks as done"));
     expect(cards(events).map((c) => c.input["rowId"])).toEqual([ids[0], ids[1], ids[3]]);
     expect(notes()).toHaveLength(1);
-    expect((notes()[0] as { text: string }).text).toContain(`for these: "Task 4" (${ids[3]}). Call`);
+    expect((notes()[0] as { text: string }).text).toContain(`in this answer: "Task 4" (${ids[3]}). Do`);
     expect(events.at(-1)).toMatchObject({ type: "done", stop: "end" });
   });
 
@@ -2023,13 +2023,10 @@ describe("finishing what was asked", () => {
     expect(notes()).toEqual([PROMISED_TURN, PROMISED_TURN]);
   });
 
-  it("edge cases: root isn't the top where a page of this answer is called so, or while something Private is held back", async () => {
+  it("edge cases: root isn't the top where a page of this answer is called so", async () => {
     script = [use(call("create_page", { title: "Root", markdown: TEXT }), call("create_page", { title: "Leaf", markdown: TEXT, parentId: "root" })), say("Two.")];
     const both = cards(lines((await member.call("POST", "/api/ai/chat", { chatId: chatId(), pageId: null, messages: [{ role: "user", text: "Make the page Root and a page Leaf inside it" }] }, { [SHOWS_HEADER]: "database, family" }))));
     expect(both[1]!.preview["parent"]).toMatchObject({ title: "Root" });
-    script = [makes({ private: true }), makes({ parentId: "root" }), say("I can't.")];
-    const held = cards(lines(await ask(member, "Mach mir eine Seite nur für mich")));
-    expect(held.map((c) => c.preview["private"])).toEqual([true]);
   });
 
   it("edge cases: told of the rows left, it may say nothing more or break off, and what it proposed stands", async () => {
@@ -2040,5 +2037,51 @@ describe("finishing what was asked", () => {
       expect(cards(events)).toHaveLength(2);
       expect(events.at(-1)).toMatchObject({ type: "done" });
     }
+  });
+
+  it("negative: root isn't the top beside a page meant for Private, in the same round or before, allowed or not", async () => {
+    const week = () => call("create_page", { title: "Week 1", markdown: `${TEXT} Of the week.`, parentId: "root" });
+    const own = () => call("create_page", { title: "Kitchen", markdown: TEXT, private: true });
+    for (const who of [owner, member])
+      for (const rounds of [[use(own(), week())], [use(week(), own())], [use(own()), use(week())]]) {
+        script = [...rounds, say("I can't.")];
+        // None that others see.
+        expect(cards(lines(await ask(who, "Mach mir eine Seite nur für mich"))).filter((c) => c.preview["private"] !== true)).toEqual([]);
+      }
+  });
+
+  it("negative: root isn't the top beside a page put inside a Private one, nor where a page is called Root", async () => {
+    const mine = await page(owner, "Mine", { private: true });
+    const at = (parentId: string, title: string) => call("create_page", { title, markdown: `${TEXT} ${title}`, parentId });
+    script = [use(at(mine, "Inside"), at("root", "Beside")), say("I can't.")];
+    expect(cards(lines(await ask(owner, "Zwei Seiten bitte"))).filter((c) => c.preview["private"] !== true)).toEqual([]);
+    const called = await page(owner, "One", { title: " ROOT ", private: true });
+    script = [use(at("root", "Notes")), say("I can't.")];
+    expect(cards(lines(await ask(member, "Add a page Notes inside the page Root")))).toEqual([]);
+    await pool.query("UPDATE app.page SET title = 'Plan' WHERE id = $1", [called]);
+  });
+
+  it("negative: a promise isn't put right where the person may want it kept from others, or in words this server doesn't know", async () => {
+    for (const message of ["Make a page only I can see with the numbers", "Make a page for my salary history", "Erstelle eine Seite", "Créez une page à part", "ページを作って"]) {
+      script = [say("I'll create the page."), say("Never asked.")];
+      expect(kinds(lines(await ask(member, message))), message).toEqual(["text", "done"]);
+    }
+  });
+
+  it("edge cases: a change to a row and back again makes three cards, the last of which stands", async () => {
+    const { ids } = await table(["Task 1"]);
+    const to = (Status: string | null) => use(call("update_row", { rowId: ids[0], cells: { Status } }));
+    script = [to("Done"), to(null), to("Done"), to("Done"), say("Proposed.")];
+    expect(cards(lines(await ask(member, "Mark it done")))).toHaveLength(3);
+  });
+
+  it("edge cases: of a list too long to be given whole, no rows are asked for", async () => {
+    const { dbId } = await table([]);
+    const caller = await seed();
+    const ids: string[] = [];
+    for (let n = 0; n <= MAX_LIST; n++) ids.push((await createRow(tools, caller, { databaseId: dbId, title: `Task ${n}`, cells: {}, idempotencyKey: key() })).rowId);
+    script = [list(dbId), mark(ids[0]!, ids[1]!), say("Proposed."), say("Never asked.")];
+    await ask(member, "Mark all the tasks as done");
+    expect(notes()).toEqual([]);
   });
 });

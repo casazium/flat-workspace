@@ -5,26 +5,33 @@ import { THING, wordsOf } from "./claims.ts";
  * a row", or the call itself, written out for someone else to make. Read only where nothing was proposed, like a claim
  * (decision 0170), and in English only. Not where the answer asks the person something, or waits for their word.
  */
-const HOW = "(?:(?:also|now|just|then|next|first|go ahead and) )*";
-const DO = "add|create|make|build|set up|insert|append|submit|propose|rename|update|change|edit|write|put|mark|set|move|remove|replace";
-const DOING = "adding|creating|making|building|setting up|inserting|appending|renaming|updating|changing|editing|writing|putting|marking|setting|moving|removing|replacing";
-const WHAT = `(?=.*\\b(?:${THING}|call|space|wiki|tracker|following|it|them|this|these)\\b)`;
+const HOW = "(?:(?:also|now|just|then|next|first|go ahead and|start by) )*";
+/** Not "add up the rows" or "put it simply", which make nothing. */
+const DO = "(?:add|create|make|build|set up|insert|append|submit|propose|rename|update|change|edit|write|mark|move|remove|replace)(?! up\\b)";
+const DOING = "(?:adding|creating|making|building|setting up|inserting|appending|renaming|updating|changing|editing|writing|marking|moving|removing|replacing)(?! up\\b)";
+/** What is changed comes soon after: "make this short" is of no page, whatever follows. */
+const WHAT = `(?:(?: [^\\s,]+){0,7}? (?:${THING}|call|space|wiki|tracker)\\b| (?:it|them|this|these|that)\\s*(?:now|for you|too)?\\s*[.!]?$)`;
 const any = (pattern: string) => new RegExp(pattern, "i");
 const PROMISES = [
-  any(`\\bI(?:'ll| will|'m going to| am going to) ${HOW}(?:${DO})\\b${WHAT}`),
-  any(`\\b(?:I|let me)(?:'m| am)? ${HOW}(?:propose|proposing|suggest|suggesting) ${HOW}(?:to (?:${DO})|${DOING})\\b${WHAT}`),
-  any(`\\bI(?:'m| am)? ${HOW}(?:propose|proposing) (?:the following|these|an?|this) .*\\b(?:${THING})\\b`),
-  any(`\\b(?:I'm|I am) ${HOW}(?:${DOING})\\b${WHAT}`),
+  any(`\\b(?:I(?:'ll| will|'m going to| am going to)|let me) ${HOW}(?:${DO}|${DOING})${WHAT}`),
+  any(`\\b(?:I(?:'m| am)?|let me) ${HOW}(?:propose|proposing) ${HOW}(?:to ${DO}|${DOING})${WHAT}`),
+  any(`\\bI(?:'m| am)? ${HOW}(?:propose|proposing) (?:the following|these|an?|this)${WHAT}`),
+  any(`\\b(?:I'm|I am) ${HOW}${DOING}${WHAT}`),
+  // "Creating the database now."
+  any(`^${DOING}${WHAT}.{0,80}\\bnow\\b`),
 ];
 /** The tools that change something, by the names only a model knows them by. */
 const TOOLS = /\b(?:create_page|create_database|create_row|update_row|update_page|append_to_page|rename_page)\b/;
-/** What waits for the person: "I'll add it if you like", "once you confirm, I'll create it". */
-const WAITS = /\b(?:if|unless|once|when|whenever|until|after|before|as soon as|would|could|can|let me know)\b/i;
+/** What waits for the person or for another day: "I'll add it if you like", "I'll update the page on Friday". */
+const WAITS = /\b(?:if|unless|once|until|as soon as|let me know|when(?:ever)? you|(?:after|before) (?:you|I|we)|would|could|tomorrow|later|(?:on|by|next|this) (?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|week|month))\b/i;
 /** A question to the person, wherever it stands. */
 const ASKING = /\b(?:should|shall|would|could|can|do|does|did|which|what|who|where|when|how|is|are|may)\b[^.!?\n]*\?/i;
+/** A text asked for may promise anything in its writer's name: "I'll update the page" in an email. */
+const TEXT = /\b(?:e-?mails?|letters?|messages?|repl(?:y|ies)|drafts?|posts?|speech|scripts?|stor(?:y|ies)|announcements?|notes? to)\b/i;
 
-export function promisesChange(answer: string): boolean {
+export function promisesChange(answer: string, asked = ""): boolean {
+  if (TOOLS.test(answer.slice(0, 20_000))) return !ASKING.test(wordsOf(answer).join("\n"));
+  if (TEXT.test(asked) || /\?\s*$/.test(answer.slice(-200))) return false;
   const sentences = wordsOf(answer);
-  if (ASKING.test(sentences.join("\n")) || /\?\s*$/.test(answer)) return false;
-  return TOOLS.test(answer.slice(0, 20_000)) || sentences.some((s) => !WAITS.test(s) && PROMISES.some((r) => r.test(s)));
+  return !ASKING.test(sentences.join("\n")) && sentences.some((s) => !WAITS.test(s) && s.split(/[:;]\s/).some((part) => PROMISES.some((r) => r.test(part.trim()))));
 }

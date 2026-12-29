@@ -36,7 +36,7 @@ import {
   MAX_TITLE,
 } from "../agent/tools.ts";
 import { given } from "./given.ts";
-import { idsIn, meantCall, rowsLeft, rowsLeftTurn, type RowChange, type RowList } from "./meant.ts";
+import { atTop, idsIn, namesTop, rowsLeft, rowsLeftTurn, withIds, type RowChange, type RowList } from "./meant.ts";
 import { CHAT_TOOLS, OLDER_CHAT_TOOLS, WRITE_NAMES } from "../agent/specs.ts";
 import type { AiConfig } from "../config.ts";
 import { AiRefusal, chargeReserved, settle } from "./meter.ts";
@@ -168,7 +168,7 @@ type Renames = { round: number; readonly of: Map<string, Renamed> };
 type Held = { /** The first round it was refused in: later ones wait for it. */ readonly round: number; readonly title: string | null; readonly heading: string | null; /** From a call too broken to tell what it was: a Private page may be what comes back, too. */ readonly unknown: boolean };
 type KeepPrivate = { refused: number | null; onlyAsked: boolean; /** Tables meant for Private that were refused or sent back, until each is offered there. */ tables: Held[]; /** This round's calls that ask for Private, or for a place under the person's own Private pages. */ meant: ReadonlySet<ToolCall>; readonly titles: Set<string | null>; readonly texts: Set<string | null> };
 /** The round in which an answer's new pages without text, or with a line of it, were asked about; and the person's message. */
-type Asked = { noText: number | null; /** The rows read by conditions, each list whole, and the changes to rows proposed. */ readonly lists: RowList[]; readonly changes: RowChange[]; /** The same for tables of one column. */ oneColumn: number | null; /** The same for a table a few rows short of what the person asked for, and that table: it is shown if no better one comes (decision 0179). */ rows: number | null; short: { proposal: Proposal; title: string | null; top: string; round: number } | null; readonly said: string; /** All they wrote in this conversation. */ readonly asks: string; /** Rows' titles that looked cut short, and in which round. */ readonly cut: Map<string, number>; /** Pages the model called Private for no reason that others will see: the calls it was left out of, and whether the next one is such a page. */ readonly strays: { calls: Set<ToolCall>; next: boolean }; /** The pages it proposed again with other text, each by title and place: the wordings it was asked about, and in which round. */ readonly twice: Map<string, Array<{ text: string; round: number }>> };
+type Asked = { noText: number | null; /** The rows read by conditions, each list whole, and the changes to rows proposed. */ readonly lists: RowList[]; readonly changes: RowChange[]; /** The change last proposed to each row, as it is stored. */ readonly last: Map<string, string>; /** The same for tables of one column. */ oneColumn: number | null; /** The same for a table a few rows short of what the person asked for, and that table: it is shown if no better one comes (decision 0179). */ rows: number | null; short: { proposal: Proposal; title: string | null; top: string; round: number } | null; readonly said: string; /** All they wrote in this conversation. */ readonly asks: string; /** Rows' titles that looked cut short, and in which round. */ readonly cut: Map<string, number>; /** Pages the model called Private for no reason that others will see: the calls it was left out of, and whether the next one is such a page. */ readonly strays: { calls: Set<ToolCall>; next: boolean }; /** The pages it proposed again with other text, each by title and place: the wordings it was asked about, and in which round. */ readonly twice: Map<string, Array<{ text: string; round: number }>> };
 /** The new pages this answer has proposed, by their cards' ids: another may be put inside one (decision 0173). */
 type Family = Map<string, { title: string; /** Its id for the model: "pr_1" for the first. */ short: string; private: boolean; /** What it goes inside: a proposed page's card, a page, or nothing. */ place: string | null; text: string; round: number }>;
 /** A page's letters and digits: written again, a model changes a mark or a space. */
@@ -207,6 +207,8 @@ const KEPT_FROM_OTHERS = /priva|person(?:al|n)|secre|confid|sensitiv|diary|journ
 const TEAM_IN_A_NAME = /\b(pages? (?:called|named|titled)) ["“']?team(?= [a-z])/gi;
 /** Whether what the person wrote surely asks for nothing Private: only told of English, and not where a word leaves a doubt. */
 export const nothingPrivate = (asks: string): boolean => /\b(?:the|and|with|about)\b/i.test(asks) && !/[^\p{Script=Latin}\P{L}]|[à-öø-ÿ]/iu.test(asks) && !KEPT_FROM_OTHERS.test(asks.replace(TEAM_IN_A_NAME, "$1"));
+/** The same of what may be told to go on (decision 0182): English by more words, as a short request may have none of those. */
+export const asksOpenly = (asks: string): boolean => /\b(?:the|and|with|about|this|from|of|make|build|add|set|page)\b/i.test(asks) && !/[^\p{Script=Latin}\P{L}]|[à-öø-ÿ]/iu.test(asks) && !KEPT_FROM_OTHERS.test(asks.replace(TEAM_IN_A_NAME, "$1"));
 /** What it reads when a page names one above it that isn't there: that one may only be asked for in the same calls. */
 export const PROPOSE_FIRST = "To go inside a new page, propose that page first, then call create_page for this one with the id that page's card gives as its parentId.";
 /**
@@ -590,7 +592,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     const renames: Renames = { round: 0, of: new Map() };
     const family: Family | null = families ? new Map() : null;
     const keep: KeepPrivate = { refused: null, onlyAsked: false, tables: [], meant: new Set(), titles: new Set(), texts: new Set() };
-    const asked: Asked = { noText: null, lists: [], changes: [], oneColumn: null, rows: null, short: null, said: said.toLowerCase(), asks, cut: new Map(), strays: { calls: new Set(), next: false }, twice: new Map() };
+    const asked: Asked = { noText: null, lists: [], changes: [], last: new Map(), oneColumn: null, rows: null, short: null, said: said.toLowerCase(), asks, cut: new Map(), strays: { calls: new Set(), next: false }, twice: new Map() };
     /** The calls that came to a card, as they were made. */
     const carded = new Set<string>();
     let calls = 0;
@@ -727,10 +729,11 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           }
           // It says it changed something and proposed nothing: told once, it proposes it or says so no more (decision 0170).
           // Not where Private was refused: the tab says why nothing was proposed, and the page isn't to come back elsewhere.
-          const claimed = claimsChange(words);
-          // Not where Private is spoken of: told to go on, it may make that where others see it.
-          const promised = !claimed && !onlyAsks(said) && !SPEAKS_OF_PRIVATE.test(words) && !SPEAKS_OF_PRIVATE.test(asks) && promisesChange(words);
-          if (stop === "end" && (claims === 0 || (claims === 1 && refusedSince)) && !offers() && keep.refused === null && keep.tables.length === 0 && calls < MAX_CALLS && ((claimed && !stands) || promised)) {
+          const mayTell = stop === "end" && (claims === 0 || (claims === 1 && refusedSince)) && !offers() && keep.refused === null && keep.tables.length === 0 && calls < MAX_CALLS;
+          const claimed = mayTell && claimsChange(words);
+          // Not where anything may be meant to be kept from others: told to go on, it may make that where they see it.
+          const promised = mayTell && !claimed && !onlyAsks(said) && !SPEAKS_OF_PRIVATE.test(words) && asksOpenly(asks) && promisesChange(words, said);
+          if ((claimed && !stands) || promised) {
             claim ??= words;
             claims++;
             refusedSince = false;
@@ -765,8 +768,8 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         mayKnowPrivate ||= caller.privateAllowed || actor.privateAllowed;
         // As they were meant, before anything is read of them (decision 0182).
         const known = idsIn(turns);
-        const named = new Set([...(family?.values() ?? [])].map((p) => textKey(p.title)).concat(called.calls.map((c) => textKey(inputOf(c)["title"]))));
-        const asMeant = called.calls.map((c) => meantCall(c, known, !holds(keep) && !named.has(textKey(inputOf(c)["parentId"]))));
+        let asMeant = called.calls.map((c) => withIds(c, known));
+        if (asMeant.some((c) => namesTop(inputOf(c)["parentId"])) && (await rootIsTop(caller, asMeant, family, keep))) asMeant = asMeant.map(atTop);
         const kinds = asMeant.map((call) => (mayKnowPrivate || !nothingPrivate(asks) || holds(keep) ? null : strayPrivate(call, family)));
         // One that is meant beside them, a database too, may have the same words.
         const sure = asMeant.every((call, i) => kinds[i] !== null || !MAKES.has(call.name) || [undefined, false].includes(inputOf(call)["private"] as undefined));
@@ -908,9 +911,11 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           }
           if (proposal.tool === "update_row") {
             const { row: changed, title, cells } = proposal.preview as RowPreview;
-            const change = { rowId: changed!.id, title, cells: cells.map(({ name, shown }) => ({ name, shown })).sort((a, b) => (a.name < b.name ? -1 : 1)) };
-            if (asked.changes.some((c) => JSON.stringify(c) === JSON.stringify(change))) throw new ToolError("invalid", CARD_ALREADY);
-            asked.changes.push(change);
+            const inOrder = [...cells].sort((a, b) => (a.propertyId < b.propertyId ? -1 : 1));
+            const change = JSON.stringify([title, inOrder.map((c) => [c.propertyId, c.value])]);
+            if (asked.last.get(changed!.id) === change) throw new ToolError("invalid", CARD_ALREADY);
+            asked.last.set(changed!.id, change);
+            asked.changes.push({ rowId: changed!.id, cells: inOrder.map(({ propertyId, name, shown }) => ({ propertyId, name, shown })) });
           }
           line({ type: "proposal", proposal });
           const inside = family !== null && proposal.tool === "create_page";
@@ -1049,6 +1054,21 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     const { rows } = await pool.query<{ mine: boolean }>("SELECT scope = 'private' AND owner_id = $3 AS mine FROM app.page WHERE id = $1 AND workspace_id = $2", [input["parentId"].replaceAll("\0", ""), caller.workspaceId, caller.userId]);
     if (rows[0] !== undefined) return rows[0].mine === true;
     return inside === null && (beside || keep.titles.size > 0 || keep.refused !== null);
+  }
+
+  /**
+   * Whether "root" as a place can only be the top of the workspace (decision 0182). Not where a page is called that, nor
+   * beside anything meant for Private, in this round or before: what goes inside that must not come out where others
+   * see it.
+   */
+  async function rootIsTop(caller: Caller, calls: readonly ToolCall[], family: Family | null, keep: KeepPrivate): Promise<boolean> {
+    if (holds(keep)) return false;
+    const inputs = calls.filter((c) => MAKES.has(c.name)).map(inputOf);
+    const titles = [...(family?.values() ?? [])].map((p) => p.title).concat(inputs.map((i) => String(i["title"] ?? "")));
+    if (titles.some(namesTop)) return false;
+    for (const input of inputs) if (await meansPrivate(caller, namesTop(input["parentId"]) ? { ...input, parentId: undefined } : input, family, keep, false)) return false;
+    const { rowCount } = await pool.query("SELECT 1 FROM app.page WHERE workspace_id = $1 AND lower(btrim(title)) = ANY($2) LIMIT 1", [caller.workspaceId, ["root", "/", "0"]]);
+    return (rowCount ?? 0) === 0;
   }
 
   /** Whether a table meant for Private was refused in an earlier round, and hasn't been offered there since. */

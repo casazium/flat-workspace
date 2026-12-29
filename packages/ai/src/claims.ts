@@ -52,11 +52,12 @@ function plainOf(answer: string): string {
     .replace(/\[[^\]\n]{1,500}\]\([^)\s]{1,200}\)|[“"][^”"\n]{1,500}[”"]|`[^`\n]{1,500}`/g, "X");
 }
 /** An answer's sentences and lines, each with the mark it ends on. */
-export const wordsOf = (answer: string): string[] =>
-  plainOf(answer)
-    .split(/([.!?](?=\s|$))|\n+/)
-    .reduce<string[]>((all, part, i) => (i % 2 === 0 ? [...all, (part ?? "").trim().slice(0, 500)] : [...all.slice(0, -1), `${all.at(-1)!}${part ?? ""}`]), [])
-    .filter((s) => /\p{L}/u.test(s));
+export function wordsOf(answer: string): string[] {
+  const parts = plainOf(answer).split(/([.!?](?=\s|$))|\n+/);
+  const sentences: string[] = [];
+  for (let i = 0; i < parts.length; i += 2) sentences.push(`${(parts[i] ?? "").trim().slice(0, 500)}${parts[i + 1] ?? ""}`);
+  return sentences.filter((s) => /\p{L}/u.test(s));
+}
 
 export function claimsChange(answer: string): boolean {
   return plainOf(answer)

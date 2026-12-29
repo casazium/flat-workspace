@@ -387,7 +387,8 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
           update((a) => ({ ...a, text, step: null }));
         } else if (line.type === "restart") {
           // The round's words start again, a paragraph of their own as before.
-          if (line.claim === "again") first = { whole: text_, before: text_.slice(0, round) };
+          // Asked for again twice (decision 0182), it is still the first that comes back.
+          if (line.claim === "again") first ??= { whole: text_, before: text_.slice(0, round) };
           text_ = line.claim === "back" && first !== null ? first.before : text_.slice(0, round);
           round = text_.length;
           between = true;

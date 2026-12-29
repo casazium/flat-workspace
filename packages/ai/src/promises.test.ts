@@ -13,6 +13,13 @@ describe("positive", () => {
       "I will now update the title.",
       "I'm adding three rows to Tasks.",
       "Let me propose to rename the page.",
+      "Let me create the page.",
+      "Let me add the rows now.",
+      "Creating the database now.",
+      "I'll start by creating the page.",
+      "I'll create a database so you can track bugs.",
+      "I'll add it now.",
+      "Here is the plan: I'll create the page.",
     ])
       expect(promisesChange(answer), answer).toBe(true);
   });
@@ -47,6 +54,12 @@ describe("negative", () => {
       "The page says \"I'll create the database\".",
       "Priya will add the rows on Friday.",
       "The plan proposes to add a page.",
+      "I'm adding up the rows: the total is 10.",
+      "I'll put it simply: the page covers three risks.",
+      "I'll make this short: the launch slipped.",
+      "I suggest changing the title to Plan.",
+      "I'll update the page on Friday.",
+      "I'll add the rows tomorrow.",
     ])
       expect(promisesChange(answer), answer).toBe(false);
   });
@@ -67,14 +80,21 @@ describe("edge cases", () => {
     expect(promisesChange('I\'ll create a page called "What do we do?" now, with the page text.')).toBe(true);
   });
 
-  it("time grows with the length only, whatever is repeated", () => {
-    for (const piece of ["I'll create ", "I propose ", "is ", "page ", "\n", "I'll also now ", "`", "[a](b) "]) {
+  it("a text that was asked for may promise anything, but names no tool", () => {
+    for (const asked of ["Write an email to Jim", "Draft a reply", "Write a short message to the team"]) expect(promisesChange("Hi Jim,\n\nI'll update the page today.", asked), asked).toBe(false);
+    expect(promisesChange("I'll update the page today.", "Update the page")).toBe(true);
+    expect(promisesChange("Use create_page for it.", "Write an email to Jim")).toBe(true);
+  });
+
+  it("time grows no faster than the length, whatever is repeated", () => {
+    // Up to what is read of an answer: longer ones are cut there.
+    for (const piece of ["I'll create ", "I propose ", "is ", "page ", "\na", "? \n", ". a", "I'll also now ", "`", "[a](b) ", "I'll create a a a a a a "]) {
       const at = (n: number) => {
         const text = piece.repeat(Math.floor(n / piece.length));
-        return Math.min(...[0, 1, 2].map(() => { const t = performance.now(); promisesChange(text); return performance.now() - t; }));
+        return Math.min(...[0, 1, 2, 3, 4].map(() => { const t = performance.now(); promisesChange(text); return performance.now() - t; }));
       };
-      const long = at(200_000);
-      if (long > 100) expect(long, piece).toBeLessThan(25 * Math.max(at(25_000), 1));
+      const long = at(20_000);
+      if (long > 20) expect(long, piece).toBeLessThan(10 * Math.max(at(5_000), 0.5));
     }
   });
 });
