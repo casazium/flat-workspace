@@ -1,5 +1,6 @@
 import type { ToolSpec } from "@workspace/ai";
 import { MAX_WHERE, OPERATORS, WHERE_EXAMPLE } from "./cells.ts";
+import { HELP_TOOL } from "./help.ts";
 import { MAX_CSV, MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from "./table.ts";
 
 /**
@@ -143,7 +144,7 @@ export const WRITE_TOOLS: readonly ToolSpec[] = [
 /** Chat reads rows by names; a connected app, which writes cells by id, by the ids (decision 0181). */
 const NAMED: readonly ToolSpec[] = READ_TOOLS.map((t) => (t.name === "get_rows" ? { ...t, description: t.description.replace("their stored values by property id", "their values by property name") } : t));
 /** Chat's tools, readers first, in a fixed order. */
-export const CHAT_TOOLS: readonly ToolSpec[] = [...NAMED, ...WRITE_TOOLS];
+export const CHAT_TOOLS: readonly ToolSpec[] = [...NAMED, HELP_TOOL, ...WRITE_TOOLS];
 /** The same for a tab opened before chat could make databases, which can't show one's card. */
 export const OLDER_CHAT_TOOLS: readonly ToolSpec[] = CHAT_TOOLS.filter((t) => t.name !== "create_database");
 

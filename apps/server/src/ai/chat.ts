@@ -35,6 +35,7 @@ import {
   type ToolDeps,
   MAX_TITLE,
 } from "../agent/tools.ts";
+import { appHelp } from "../agent/help.ts";
 import { given } from "./given.ts";
 import { atTop, idsIn, namesTop, rowsLeft, rowsLeftTurn, withIds, type RowChange, type RowList } from "./meant.ts";
 import { CHAT_TOOLS, OLDER_CHAT_TOOLS, WRITE_NAMES } from "../agent/specs.ts";
@@ -86,8 +87,17 @@ export const SHORT_LINE = 150;
 export const BLANK_AGAIN = "the AI model stopped without finishing its answer. Ask again, perhaps in other words";
 /** What it reads when, told to go on, it makes a call again that is a card already. */
 export const CARD_ALREADY = "Nothing was proposed: this answer already has a card for exactly this. Go on with what is still missing, or answer.";
+/**
+ * What it reads when a picture was in what it wrote. A page doesn't load an address a model chose (decision 0080), so
+ * the card would show a link, often to an address the model made up, beside an answer that says it added a picture.
+ */
+export const NO_PICTURES = "Nothing was proposed: you can't add pictures to a page, and you can't find any. Leave them out, with no link in their place. Make the call again only if there is text to add besides. Tell the person that you can't add pictures, and that on the page they can type / and choose Upload for one of their own, or Image for a web address. Don't suggest a web address: any you think of is made up.";
+const withoutPictures = <P extends { changed: readonly { code?: string }[] }>(preview: P): P => {
+  if (preview.changed.some((c) => c.code === "image-not-kept")) throw new ToolError("invalid", NO_PICTURES);
+  return preview;
+};
 /** The tools that only read. */
-const READS = new Set(["search", "list_pages", "get_page", "get_database", "get_rows", "summarize_rows"]);
+const READS = new Set(["search", "list_pages", "get_page", "get_database", "get_rows", "summarize_rows", "app_help"]);
 /** Shown when the model's calls couldn't be read, asked once to make the call again. */
 export const GARBLED_AGAIN = "this model prepared a change that couldn't be read, so nothing was changed. Ask again, perhaps for less at once";
 export const GARBLED_AFTER = "this model prepared a change that couldn't be read, so the rest of the answer couldn't be finished. What it proposed can still be applied";
@@ -913,6 +923,9 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           value = read;
           break;
         }
+        case "app_help":
+          value = appHelp(input["topic"]);
+          break;
         case "rename_page":
           if (waiting(keep, renames.round) && (await reachPage(pool, caller, input["pageId"], "view")).scope !== "private") throw tableFirst(caller);
           value = await proposeTitle(caller, input, line, renames);
@@ -1208,7 +1221,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
               ? "end"
               : { after: input["after"], hashes: [input["hash"]] };
         const applied = { pageId: input["pageId"], place, markdown: input["markdown"] };
-        return { id, tool: "edit_page", input: applied, preview: await previewEdit(tools, caller, applied) };
+        return { id, tool: "edit_page", input: applied, preview: withoutPictures(await previewEdit(tools, caller, applied)) };
       }
       case "create_page": {
         const under = proposedAs(family, input["parentId"]);
@@ -1217,12 +1230,12 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           if (input["private"] === true && !under.private) throw new ToolError("invalid", NOT_PRIVATE_THERE);
           const applied = { parentId: null, under: under.id, title: input["title"], markdown: input["markdown"], ...(under.private ? { private: true } : {}) };
           const { under: _under, ...alone } = applied;
-          return { id, tool: "create_page", input: applied, preview: { ...(await previewPage(tools, caller, alone)), parent: { id: under.id, title: under.title } } };
+          return { id, tool: "create_page", input: applied, preview: { ...withoutPictures(await previewPage(tools, caller, alone)), parent: { id: under.id, title: under.title } } };
         }
         // `private` goes with it, so a page the model meant for the person alone is never made in the workspace.
         const applied = { parentId: input["parentId"] ?? null, title: input["title"], markdown: input["markdown"], ...(input["private"] === undefined ? {} : { private: input["private"] }) };
         try {
-          return { id, tool: "create_page", input: applied, preview: await previewPage(tools, caller, applied) };
+          return { id, tool: "create_page", input: applied, preview: withoutPictures(await previewPage(tools, caller, applied)) };
         } catch (error) {
           throw error instanceof ToolError && error.code === "not_found" ? notThere(error, family) : error;
         }
