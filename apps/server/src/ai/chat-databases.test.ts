@@ -1,4 +1,4 @@
-import { AiError, chatPrompt, CLAIMED_TURN, rowsAreMissing, scriptedProvider, type Provider, type Step, type StreamRequest, type ToolCall, type Turn } from "@workspace/ai";
+import { AiError, chatPrompt, CLAIMED_TURN, dayOf, rowsAreMissing, scriptedProvider, todayLine, type Provider, type Step, type StreamRequest, type ToolCall, type Turn } from "@workspace/ai";
 import { testDatabase } from "@workspace/db/testing";
 import { TERMS_VERSION } from "@workspace/schema/terms";
 import { memberAccess } from "@workspace/sync/access";
@@ -346,12 +346,12 @@ describe("negative", () => {
       const events = lines(await ask(member, "a table", {}, headers));
       expect(of(events, "proposal")).toEqual([]);
       expect(said()).toEqual(['There is no tool called "create_database".']);
-      expect([asked.at(-1)!.system, asked.at(-1)!.tools]).toEqual([chatPrompt({ databases: false, families: false }), OLDER_CHAT_TOOLS]);
+      expect([asked.at(-1)!.system, asked.at(-1)!.tools]).toEqual([`${chatPrompt({ databases: false, families: false })}\n${todayLine(dayOf(undefined, new Date()))}`, OLDER_CHAT_TOOLS]);
       expect(`${asked.at(-1)!.system}${JSON.stringify(asked.at(-1)!.tools)}`).not.toContain("create_database");
     }
     script = [say("Hello.")];
     await ask(member, "hi", {}, { "x-chat-shows": "maps, database" });
-    expect([asked.at(-1)!.system, asked.at(-1)!.tools]).toEqual([chatPrompt({ databases: true, families: false }), CHAT_TOOLS]);
+    expect([asked.at(-1)!.system, asked.at(-1)!.tools]).toEqual([`${chatPrompt({ databases: true, families: false })}\n${todayLine(dayOf(undefined, new Date()))}`, CHAT_TOOLS]);
   });
 
   it("Apply refuses one without its hash, changed since it was shown, or damaged, and makes nothing", async () => {

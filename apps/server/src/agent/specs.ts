@@ -1,4 +1,5 @@
 import type { ToolSpec } from "@workspace/ai";
+import { MAX_WHERE, OPERATORS, WHERE_EXAMPLE } from "./cells.ts";
 import { MAX_CSV, MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from "./table.ts";
 
 /**
@@ -14,8 +15,25 @@ const markdown = (what: string) => ({ type: "string", maxLength: 200_000, descri
 const title = { type: "string", maxLength: 1_000, description: "The title, one line." };
 const cells = {
   type: "object",
-  description: "Stored values by property id, as get_database names them: text as a string, a number, true or false, a select's option id, a date as YYYY-MM-DD.",
+  description: "Values by property name, such as {\"Status\": \"Done\"}: text as a string, a number, true or false, a select's option by its name, a person by theirs, a date as YYYY-MM-DD.",
   additionalProperties: true,
+};
+/** Which rows are meant, as the server finds them: a model that picks them out of a list misses some (decision 0181). */
+const where = {
+  type: "array",
+  maxItems: MAX_WHERE,
+  // Written out here: some models are shown nothing of what `items` says.
+  description: `Only the rows that meet all of these conditions, such as ${WHERE_EXAMPLE}. Each has a property by its name (or "title" for the row's title), an operator (${OPERATORS.join(", ")}) and a value: an option or a person by name, a date as YYYY-MM-DD, a plain number, true or false. Leave out for every row.`,
+  items: {
+    type: "object",
+    properties: {
+      property: { type: "string", minLength: 1, maxLength: 200 },
+      operator: { type: "string", enum: [...OPERATORS] },
+      value: { type: ["string", "number", "boolean"], description: "What to compare with. Leave out for empty and not empty." },
+    },
+    required: ["property", "operator"],
+    additionalProperties: false,
+  },
 };
 const hash = { type: "string", pattern: "^[0-9a-f]{16}$" };
 const object = (properties: Record<string, unknown>, required: string[]) => ({ type: "object", properties, required, additionalProperties: false });
@@ -45,18 +63,19 @@ export const READ_TOOLS: readonly ToolSpec[] = [
   {
     name: "get_rows",
     description:
-      "Reads a database's rows with their stored values by property id, up to a hundred at a time; `total` is how many there are. For a sum, an average, the lowest, the highest or a count use summarize_rows instead. Formulas, rollups and relations are worked out on people's devices and aren't here.",
-    schema: object({ databaseId: id("The database."), cursor }, ["databaseId"]),
+      "Reads a database's rows with their stored values by property id, up to a hundred at a time; `total` is how many there are. With `where`, only the rows that fit, such as those of one person or due before a day. For a sum, an average, the lowest, the highest or a count use summarize_rows instead. Formulas, rollups and relations are worked out on people's devices and aren't here.",
+    schema: object({ databaseId: id("The database."), where, cursor }, ["databaseId"]),
   },
   {
     name: "summarize_rows",
     description:
-      "Works out figures over every row of a database, however many: how many rows there are, and with `property` its sum, average, lowest and highest (numbers), earliest and latest (dates), how many are checked (checkboxes), or how many have a value (the others). With `groupBy`, the same for the rows of each value of another property, such as each status.",
+      "Works out figures over every row of a database, however many: how many rows there are, and with `property` its sum, average, lowest and highest (numbers), earliest and latest (dates), how many are checked (checkboxes), or how many have a value (the others). With `groupBy`, the same for the rows of each value of another property, such as each status. With `where`, only of the rows that fit.",
     schema: object(
       {
         databaseId: id("The database."),
         property: id("The property to work out, by its name or id. Leave out to count rows only."),
         groupBy: id("The property whose values to group the rows by, by its name or id. Leave out for the whole database."),
+        where,
       },
       ["databaseId"],
     ),
@@ -121,8 +140,10 @@ export const WRITE_TOOLS: readonly ToolSpec[] = [
   },
 ];
 
+/** Chat reads rows by names; a connected app, which writes cells by id, by the ids (decision 0181). */
+const NAMED: readonly ToolSpec[] = READ_TOOLS.map((t) => (t.name === "get_rows" ? { ...t, description: t.description.replace("their stored values by property id", "their values by property name") } : t));
 /** Chat's tools, readers first, in a fixed order. */
-export const CHAT_TOOLS: readonly ToolSpec[] = [...READ_TOOLS, ...WRITE_TOOLS];
+export const CHAT_TOOLS: readonly ToolSpec[] = [...NAMED, ...WRITE_TOOLS];
 /** The same for a tab opened before chat could make databases, which can't show one's card. */
 export const OLDER_CHAT_TOOLS: readonly ToolSpec[] = CHAT_TOOLS.filter((t) => t.name !== "create_database");
 

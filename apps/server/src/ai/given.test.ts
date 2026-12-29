@@ -321,3 +321,30 @@ describe("edge cases: ids written as links", () => {
     expect(given("get_page", { pageId: 5 })).toEqual({ pageId: 5 });
   });
 });
+
+/** Which rows are meant (decision 0181). */
+describe("conditions on rows", () => {
+  const one = { property: "Owner", operator: "=", value: "Dana" };
+  const where = (value: unknown, tool = "get_rows") => given(tool, { databaseId: "p_1", where: value })["where"];
+
+  it("positive: a list stays, and one alone or written as text becomes one", () => {
+    for (const tool of ["get_rows", "summarize_rows"]) for (const said of [[one], one, JSON.stringify(one), JSON.stringify([one])]) expect(where(said, tool)).toEqual([one]);
+  });
+
+  it("positive: takes other words for an operator", () => {
+    const said = (operator: unknown) => (where([{ ...one, operator }]) as Array<{ operator: unknown }>)[0]!.operator;
+    expect(["==", " Equals ", "is", "IS_NOT", "not", "<>", "before", "after", "gte", "is_empty", "is not empty"].map(said)).toEqual(["=", "=", "=", "!=", "!=", "!=", "<", ">", ">=", "empty", "not empty"]);
+    expect(["=", "!=", "contains", "Contains", "like", "constructor", 7, null].map(said)).toEqual(["=", "!=", "contains", "contains", "like", "constructor", 7, null]);
+    expect(where([7, null, { property: "Owner" }])).toEqual([7, null, { property: "Owner" }]);
+  });
+
+  it("negative: what is no condition is left, to be refused rather than read as every row", () => {
+    for (const said of ["Owner = Dana", "{", "7", 7, { owner: "Dana" }]) expect(where(said)).toEqual(said);
+  });
+
+  it("edge cases: a blank is one left out, an empty list stays, and other tools' are untouched", () => {
+    for (const said of ["", "None", null, undefined]) expect(given("get_rows", { databaseId: "p_1", where: said })["where"]).toBeUndefined();
+    expect(where([])).toEqual([]);
+    expect(where(one, "search")).toEqual(one);
+  });
+});

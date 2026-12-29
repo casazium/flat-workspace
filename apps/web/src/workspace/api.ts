@@ -1,5 +1,6 @@
 import type { EarlierProposal } from "@workspace/ai/earlier";
 import { ownLocale } from "@workspace/schema/numbers";
+import { localDay } from "./day.ts";
 import { mayBeFor } from "../rows/token.ts";
 import { CHANGES_BY } from "../rows/upload.ts";
 
@@ -241,6 +242,8 @@ export const WORKSPACE_HEADER = "x-workspace-id";
 export const CHAT_SHOWS = { "x-chat-shows": "database, family" } as const;
 /** How this browser writes numbers, so that chat gives a total as the table would (decision 0169). */
 export const NUMBERS_HEADER = "x-number-locale";
+/** The day it is for this person, so that chat knows what is overdue and which week is this one (decision 0181). */
+export const TODAY_HEADER = "x-today";
 export const STANDS_HEADER = "x-chat-stands";
 /** Digits in an emailed sign-in code (apps/server's CODE_DIGITS). */
 export const CODE_DIGITS = 8;
@@ -582,7 +585,7 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
       readLines(await send("POST", "/api/ai/inline", request, true, signal), signal, onLine),
     /** Asks chat (M6 PR 2c), as `askInline` asks: its lines are text, the tools it uses, pages it read and proposals. */
     askChat: async ({ stands = false, ...request }: ChatRequest, signal: AbortSignal, onLine: (line: ChatLine) => void): Promise<void> =>
-      readLines(await send("POST", "/api/ai/chat", request, true, signal, { ...CHAT_SHOWS, [NUMBERS_HEADER]: ownLocale(), ...(stands ? { [STANDS_HEADER]: "yes" } : {}) }), signal, onLine),
+      readLines(await send("POST", "/api/ai/chat", request, true, signal, { ...CHAT_SHOWS, [NUMBERS_HEADER]: ownLocale(), [TODAY_HEADER]: localDay(), ...(stands ? { [STANDS_HEADER]: "yes" } : {}) }), signal, onLine),
     /** Makes a change chat proposed, as the person, now; a 409 says the page changed since. */
     applyChat: (request: ApplyRequest) => scoped<Record<string, string>>("POST", "/api/ai/apply", request),
     /** A token for PowerSync (M2 PR 9a). It names only the account, so it needs no workspace. */

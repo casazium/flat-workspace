@@ -135,6 +135,7 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
 - [x] **Line breaks written out in chat's pages** ([decision 0178](decisions/0178-line-breaks-written-out.md)): a model's `\n` in words is a real line break.
 - [x] **As many rows as were asked for** ([decision 0179](decisions/0179-as-many-rows-as-asked.md)): a new table from chat that is a few rows short goes back to the model once.
 - [x] **A card shows text as it will read** ([decision 0180](decisions/0180-cards-show-text-as-it-reads.md)): no backslashes before signs on chat's cards.
+- [x] **Rows by name in chat** ([decision 0181](decisions/0181-rows-by-name.md)): chat reads and writes a table's values by name, and the server finds the rows that fit.
 - [x] **A page on moving from Obsidian** at `/from-obsidian` ([decision 0166](decisions/0166-a-page-on-moving-from-obsidian.md)). Read what it says of Obsidian against Obsidian's own pages at least twice a year; last read December 2026
 - [x] **A click on New isn't lost as a workspace opens** ([decision 0165](decisions/0165-a-list-that-holds-still.md)): the page list moved down under the press. Nor does an item that arrives in a menu move the others from under a pointer
 - [x] **Importing again undid a rename.** A page renamed here, with its text unchanged, got the export's title back when its file changed. Now it keeps its name ([0153](decisions/0153-names-kept-on-reimport.md)).

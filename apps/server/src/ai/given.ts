@@ -12,8 +12,8 @@ import { MAX_TITLE } from "../agent/tools.ts";
 /** The ids and cursors each tool lets a caller leave out. */
 const MAY_LEAVE_OUT: Readonly<Record<string, readonly string[]>> = {
   list_pages: ["parentId", "cursor"],
-  get_rows: ["cursor"],
-  summarize_rows: ["property", "groupBy"],
+  get_rows: ["cursor", "where"],
+  summarize_rows: ["property", "groupBy", "where"],
   create_page: ["parentId"],
   create_database: ["parentId"],
   append_to_page: ["after"],
@@ -28,6 +28,7 @@ export function given(tool: string, input: Readonly<Record<string, unknown>>): R
   // An id as it is written in a link, which is how answers name pages.
   for (const field of IDS) if (typeof meant[field] === "string") meant[field] = (/^(?:\[[^\]]*\]\()?fw-page:([\w-]+)\)?$/.exec(meant[field].trim())?.[1] ?? meant[field]).trim();
   for (const field of Object.hasOwn(MAY_LEAVE_OUT, tool) ? MAY_LEAVE_OUT[tool]! : []) if (saysNothing(meant[field])) delete meant[field];
+  if (tool === "get_rows" || tool === "summarize_rows") meant["where"] = conditions(meant["where"]);
   // Any other text stays, a blank too, and is refused: a page or a database is never made in the workspace on a guess.
   if ((tool === "create_page" || tool === "create_database") && typeof meant["private"] === "string") {
     const said = meant["private"].trim().toLowerCase();
@@ -47,6 +48,29 @@ export function given(tool: string, input: Readonly<Record<string, unknown>>): R
     } else if (saysNothing(meant["cells"])) delete meant["cells"];
   }
   return meant;
+}
+
+/** Conditions as a list: a small model writes one alone, or all of them as text. Anything else is refused as it came. */
+function conditions(where: unknown): unknown {
+  let read = where;
+  if (typeof read === "string") {
+    try {
+      read = JSON.parse(read);
+    } catch {
+      return where;
+    }
+  }
+  if (typeof read === "object" && read !== null && !Array.isArray(read) && Object.hasOwn(read, "property")) read = [read];
+  return Array.isArray(read) ? read.map(condition) : where;
+}
+
+/** Other words for the operators, as models write them. */
+const OPERATOR: Readonly<Record<string, string>> = { "==": "=", equals: "=", equal: "=", is: "=", eq: "=", "<>": "!=", not: "!=", "is not": "!=", "not equals": "!=", ne: "!=", neq: "!=", before: "<", lt: "<", lte: "<=", after: ">", gt: ">", gte: ">=", "is empty": "empty", "is not empty": "not empty" };
+
+function condition(one: unknown): unknown {
+  if (typeof one !== "object" || one === null || !("operator" in one) || typeof one.operator !== "string") return one;
+  const said = one.operator.trim().toLowerCase().replaceAll("_", " ");
+  return { ...one, operator: Object.hasOwn(OPERATOR, said) ? OPERATOR[said] : said };
 }
 
 /**

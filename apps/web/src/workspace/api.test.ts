@@ -3,7 +3,7 @@ import { styleNamed } from "@workspace/schema/numbers";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { cellText } from "../database/cells.ts";
 import { newProperty } from "../rows/databases.ts";
-import { ApiError, SERVER_AWAY, createApi, gatedFetch, NUMBERS_HEADER, STANDS_HEADER, SIGN_OUT_PENDING_CODE, SIGN_OUT_PENDING_KEY, NEWER_SESSION_MARGIN_MS, unreachable, WORKSPACE_HEADER, type ChatLine, type InlineLine } from "./api.ts";
+import { ApiError, SERVER_AWAY, createApi, gatedFetch, NUMBERS_HEADER, STANDS_HEADER, TODAY_HEADER, SIGN_OUT_PENDING_CODE, SIGN_OUT_PENDING_KEY, NEWER_SESSION_MARGIN_MS, unreachable, WORKSPACE_HEADER, type ChatLine, type InlineLine } from "./api.ts";
 
 type Seen = { url: string; init: RequestInit };
 function server(status: number, body: unknown, seen: Seen[] = []) {
@@ -480,6 +480,19 @@ describe("positive, chat (M6 PR 2c)", () => {
     expect(headers(seen[0]!)).not.toHaveProperty(STANDS_HEADER);
     await api.askChat({ ...chat, stands: true }, new AbortController().signal, () => {});
     expect([headers(seen[1]!)[STANDS_HEADER], JSON.parse(seen[1]!.init.body as string)]).toEqual(["yes", chat]);
+    // The person's own day, which late in the evening or early in the morning isn't the server's (decision 0181).
+    for (const [hour, zone] of [[23, "America/New_York"], [1, "Asia/Tokyo"]] as const) {
+      vi.stubEnv("TZ", zone);
+      vi.useFakeTimers({ now: new Date(2027, 0, 5, hour, 30), toFake: ["Date"] });
+      try {
+        await api.askChat(chat, new AbortController().signal, () => {});
+        expect(new Date().toISOString().slice(0, 10)).not.toBe("2027-01-05");
+      } finally {
+        vi.useRealTimers();
+        vi.unstubAllEnvs();
+      }
+      expect(headers(seen.at(-1)!)[TODAY_HEADER]).toBe("2027-01-05");
+    }
     // How this browser writes numbers: the server, told so, writes one as a cell here does (decision 0169).
     const cost = { ...newProperty("p_cost", "Cost", "number"), format: "plain" } as Property;
     expect(styleNamed(headers(seen[0]!)[NUMBERS_HEADER])!.cell(5_628_000.5)).toBe(cellText(cost, 5_628_000.5, []));
