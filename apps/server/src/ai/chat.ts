@@ -37,7 +37,7 @@ import {
 } from "../agent/tools.ts";
 import { appHelp } from "../agent/help.ts";
 import { given } from "./given.ts";
-import { atTop, idsIn, namesTop, rowsLeft, rowsLeftTurn, withIds, type RowChange, type RowList } from "./meant.ts";
+import { atTop, idsIn, namesTop, onlyOutline, timesNamed, wantsBlank, wantsOnce, rowsLeft, rowsLeftTurn, withIds, type RowChange, type RowList } from "./meant.ts";
 import { CHAT_TOOLS, OLDER_CHAT_TOOLS, WRITE_NAMES } from "../agent/specs.ts";
 import type { AiConfig } from "../config.ts";
 import { AiRefusal, chargeReserved, settle } from "./meter.ts";
@@ -80,7 +80,21 @@ export const ONE_COLUMN = "Nothing was proposed yet: this table has only one col
 /** What the model reads the first time it makes a page with no text, which small models leave out (decision 0142). */
 export const NO_TEXT_YET = "Nothing was proposed yet: this page would have no text. Make the call again with the page's whole text in markdown, written out. If the person asked for an empty page, make the same call again.";
 /** The same for one whose text is a single short line, often only a note of what the page will hold (decision 0149). */
-export const ONE_LINE = "Nothing was proposed yet: this page would have only one short line. Make the call again with the whole page written out, telling its readers about its subject. If the person gave you that line or wants no more, make the same call again.";
+export const ONE_LINE = "Nothing was proposed yet: this page would have only one short line. Make the call again with the whole page written out: three paragraphs or more, or headings with lists of what its readers need. Don't write what the page is for or will contain. If the person gave you that line or wants no more, make the same call again.";
+/** The same for text that is only headings and places to fill in, for a new page or one that is there (decision 0185). */
+export const ONLY_OUTLINE = "Nothing was proposed yet: this text is only headings, labels and empty places to fill in. Make the call again with them filled in, from what the person wrote, or with suggestions that fit the subject. If the person asked for an empty outline or a form, make the same call again.";
+/** For this many pages of an answer it is asked about their text. */
+const MOST_ASKED = 6;
+/** The same for a row with no name. */
+export const NO_NAME = "Nothing was proposed yet: this row would have no name. Make the call again with its name in title. If the person asked for a row without one, make the same call again.";
+/** What it reads when it makes a row or a database again that this answer has a card for. */
+export const MADE_ALREADY = (what: "row" | "database", title: string) =>
+  `Nothing was proposed yet: this answer already has a card for a new ${what} called ${JSON.stringify(title)} in this place. If you only lost count, don't make it again: go on with what is still missing, or answer. If the person asked for two of them, make the same call again.`;
+/** The same where the person's words leave no doubt that there is to be one: a small model does make "the same call again". */
+export const MADE_ONCE = (what: "row" | "database", title: string) =>
+  `Nothing was proposed: this answer already has a card for a new ${what} called ${JSON.stringify(title)} in this place. Don't make it again: go on with the next one that is still missing, or answer.`;
+/** What it reads of a row with no name beside others that have one, once it was asked for the name. */
+export const NAME_OR_NONE = "Nothing was proposed: this row has no name, and the others of this answer have one. Make the call again with its name in title, or leave this row out.";
 /** A line shorter than this is short. */
 export const SHORT_LINE = 150;
 /** Shown when the model said nothing, and nothing again once told so (decision 0175). */
@@ -177,8 +191,8 @@ type Renames = { round: number; readonly of: Map<string, Renamed> };
  */
 type Held = { /** The first round it was refused in: later ones wait for it. */ readonly round: number; readonly title: string | null; readonly heading: string | null; /** From a call too broken to tell what it was: a Private page may be what comes back, too. */ readonly unknown: boolean };
 type KeepPrivate = { refused: number | null; onlyAsked: boolean; /** Tables meant for Private that were refused or sent back, until each is offered there. */ tables: Held[]; /** This round's calls that ask for Private, or for a place under the person's own Private pages. */ meant: ReadonlySet<ToolCall>; readonly titles: Set<string | null>; readonly texts: Set<string | null> };
-/** The round in which an answer's new pages without text, or with a line of it, were asked about; and the person's message. */
-type Asked = { noText: number | null; /** The rows read by conditions, each list whole, and the changes to rows proposed. */ readonly lists: RowList[]; readonly changes: RowChange[]; /** The change last proposed to each row, as it is stored. */ readonly last: Map<string, string>; /** The same for tables of one column. */ oneColumn: number | null; /** The same for a table a few rows short of what the person asked for, and that table: it is shown if no better one comes (decision 0179). */ rows: number | null; short: { proposal: Proposal; title: string | null; top: string; round: number } | null; readonly said: string; /** All they wrote in this conversation. */ readonly asks: string; /** Rows' titles that looked cut short, and in which round. */ readonly cut: Map<string, number>; /** Pages the model called Private for no reason that others will see: the calls it was left out of, and whether the next one is such a page. */ readonly strays: { calls: Set<ToolCall>; next: boolean }; /** The pages it proposed again with other text, each by title and place: the wordings it was asked about, and in which round. */ readonly twice: Map<string, Array<{ text: string; round: number }>> };
+/** Which pages without text, or with little of it, an answer was asked about, and in which round; and the person's message. */
+type Asked = { readonly thin: Map<string, number>; /** The same for rows without a name. */ noName: number | null; /** The new rows and databases offered, by place and name: in which round, with which cells, and the round another was asked about in. */ readonly made: Map<string, { readonly offered: Array<{ round: number; cells: Map<string, string> }>; again: number | null }>; /** The rows read by conditions, each list whole, and the changes to rows proposed. */ readonly lists: RowList[]; readonly changes: RowChange[]; /** The change last proposed to each row, as it is stored. */ readonly last: Map<string, string>; /** The same for tables of one column. */ oneColumn: number | null; /** The same for a table a few rows short of what the person asked for, and that table: it is shown if no better one comes (decision 0179). */ rows: number | null; short: { proposal: Proposal; title: string | null; top: string; round: number } | null; readonly said: string; /** All they wrote in this conversation. */ readonly asks: string; /** Rows' titles that looked cut short, and in which round. */ readonly cut: Map<string, number>; /** Pages the model called Private for no reason that others will see: the calls it was left out of, and whether the next one is such a page. */ readonly strays: { calls: Set<ToolCall>; next: boolean }; /** The pages it proposed again with other text, each by title and place: the wordings it was asked about, and in which round. */ readonly twice: Map<string, Array<{ text: string; round: number }>> };
 /** The new pages this answer has proposed, by their cards' ids: another may be put inside one (decision 0173). */
 type Family = Map<string, { title: string; /** Its id for the model: "pr_1" for the first. */ short: string; private: boolean; /** What it goes inside: a proposed page's card, a page, or nothing. */ place: string | null; text: string; round: number }>;
 /** A page's letters and digits: written again, a model changes a mark or a space. */
@@ -215,12 +229,14 @@ export const NOT_ASKED_PRIVATE = "Nothing was proposed yet: the person didn't as
 const KEPT_FROM_OTHERS = /priva|person(?:al|n)|secre|confid|sensitiv|diary|journal|salar|medic|health|password|invisib|restrict|unshar|unlist|\b(?:me|myself|mine|my|i|i'm|us|our|ours|we|team|teammates?|colleagues?|coworkers?|everyone|everybody|anyone|anybody|someone|others?|people|boss|manager|staff|only|alone|between|except|keep|hide|hidden|hiding|visible|visibility|see|seen|shar(?:e|ed|ing)|public|nobody|no[ -]one|not|(?:do|ca|wo|should|must)n['’]?t|cannot|just for|lock(?:ed)?|access|never|without|nur|mich|mir)\b/i;
 /** "A page called Team handbook": there it is part of a name, and says nothing of who may see it. */
 const TEAM_IN_A_NAME = /\b(pages? (?:called|named|titled)) ["“']?team(?= [a-z])/gi;
+/** "A wiki for a new software team": whom it is about. */
+const FOR_A_NEW_TEAM = /\b(for a new (?:[a-z]+ )?)team\b/gi;
 /** "Make me a page": who asks, not who may see it. */
 const MAKE_ME = /\b(make|build|create|give|write) me(?= an? )/gi;
 /** Whether what the person wrote surely asks for nothing Private: only told of English, and not where a word leaves a doubt. */
-export const nothingPrivate = (asks: string): boolean => /\b(?:the|and|with|about)\b/i.test(asks) && !/[^\p{Script=Latin}\P{L}]|[à-öø-ÿ]/iu.test(asks) && !KEPT_FROM_OTHERS.test(asks.replace(TEAM_IN_A_NAME, "$1"));
+export const nothingPrivate = (asks: string): boolean => /\b(?:the|and|with|about)\b/i.test(asks) && !/[^\p{Script=Latin}\P{L}]|[à-öø-ÿ]/iu.test(asks) && !KEPT_FROM_OTHERS.test(asks.replace(TEAM_IN_A_NAME, "$1").replace(FOR_A_NEW_TEAM, "$1"));
 /** The same of what may be told to go on (decision 0182): English by more words, though none that another language has too. */
-export const asksOpenly = (asks: string): boolean => /\b(?:the|and|with|about|this|from|make|build|add|create an?|set up)\b/i.test(asks) && !/[^\p{Script=Latin}\P{L}]|[à-öø-ÿ]/iu.test(asks) && !KEPT_FROM_OTHERS.test(asks.replace(TEAM_IN_A_NAME, "$1").replace(MAKE_ME, "$1"));
+export const asksOpenly = (asks: string): boolean => /\b(?:the|and|with|about|this|from|make|build|add|create an?|set up)\b/i.test(asks) && !/[^\p{Script=Latin}\P{L}]|[à-öø-ÿ]/iu.test(asks) && !KEPT_FROM_OTHERS.test(asks.replace(TEAM_IN_A_NAME, "$1").replace(FOR_A_NEW_TEAM, "$1").replace(MAKE_ME, "$1"));
 /** What it reads when it asks for something Private inside a page that others will see. */
 const NOT_PRIVATE_THERE = "The page it goes inside will be seen by others, so it can't be Private. Leave out parentId to put it in Private, or leave out private.";
 /** What it reads when a page names one above it that isn't there: that one may only be asked for in the same calls. */
@@ -259,7 +275,8 @@ async function mayBePrivate(pool: pg.Pool, caller: Caller, raw: string, nothing:
   const plain = raw.replace(/\\+"/g, '"');
   if (!nothing && !plain.includes("{")) return true;
   const answers = [...plain.matchAll(/\bprivate["']?\s*[:=]\s*/gi)].map((m) => plain.slice(m.index + m[0].length, m.index + m[0].length + 10));
-  if (answers.some((a) => !/^(?:""|''|["']?(?:false|no|none|null|0)\b)/i.test(a))) return true;
+  // Broken off within "false" it is still a no; and where nothing can be Private, what can't be read isn't a yes.
+  if (answers.some((a) => !/^(?:""|''|["']?(?:(?:no|none|null|0)\b|f(?:a|[^\p{L}]|$)))/iu.test(a) && !(nothing && /^["']?[^\p{L}\d"']/u.test(a)))) return true;
   const parents = [...plain.matchAll(/["']?parentId["']?\s*[:=]\s*["']?([\w-]{1,64})/gi)].map((m) => m[1]!);
   if (parents.length === 0) return false;
   const { rowCount } = await pool.query("SELECT 1 FROM app.page WHERE id = ANY($1) AND workspace_id = $2 AND scope = 'private'", [parents, caller.workspaceId]);
@@ -620,7 +637,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     const renames: Renames = { round: 0, of: new Map() };
     const family: Family | null = families ? new Map() : null;
     const keep: KeepPrivate = { refused: null, onlyAsked: false, tables: [], meant: new Set(), titles: new Set(), texts: new Set() };
-    const asked: Asked = { noText: null, lists: [], changes: [], last: new Map(), oneColumn: null, rows: null, short: null, said: said.toLowerCase(), asks, cut: new Map(), strays: { calls: new Set(), next: false }, twice: new Map() };
+    const asked: Asked = { thin: new Map(), noName: null, made: new Map(), lists: [], changes: [], last: new Map(), oneColumn: null, rows: null, short: null, said: said.toLowerCase(), asks, cut: new Map(), strays: { calls: new Set(), next: false }, twice: new Map() };
     /** The calls that came to a card, as they were made. */
     const carded = new Set<string>();
     let calls = 0;
@@ -954,6 +971,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
             asked.last.set(changed!.id, change);
             asked.changes.push({ rowId: changed!.id, cells: inOrder.map(({ propertyId, name, shown }) => ({ propertyId, name, shown })) });
           }
+          if (proposal.tool === "create_row" || proposal.tool === "create_database") onlyOnce(proposal, asked, round);
           line({ type: "proposal", proposal });
           const inside = family !== null && proposal.tool === "create_page";
           if (inside) family.set(proposal.id, { title: (proposal.preview as PagePreview).title, short: `pr_${family.size + 1}`, private: (proposal.preview as PagePreview).private, place: placeOf(proposal), text: wordsOf(proposal.input["markdown"]), round });
@@ -967,6 +985,52 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
       if (error instanceof ToolError) return { callId: call.id, content: error.message, error: true };
       throw error;
     }
+  }
+
+  /**
+   * A new row or database that an earlier round offered too: a small model loses count, and makes the first again after
+   * the last (decision 0185). Asked about once for each name; made once more after that, it is what was wanted. Two in
+   * one round were meant, and so are two rows with one name and another value: three lunches at three prices.
+   */
+  function onlyOnce(proposal: Proposal, asked: Asked, round: number): void {
+    const what = proposal.tool === "create_row" ? "row" : "database";
+    const { title } = proposal.preview as RowPreview | DatabasePreview;
+    const name = textKey(title);
+    if (name === null) {
+      if (what === "database") return;
+      if ((asked.noName ?? round) === round) {
+        asked.noName = round;
+        throw new ToolError("invalid", NO_NAME);
+      }
+      if (!wantsBlank(asked.said) && [...asked.made.keys()].some((key) => key.startsWith('["create_row"'))) throw new ToolError("invalid", NAME_OR_NONE);
+      return;
+    }
+    const before = asked.made.get(madeKey(proposal)) ?? { offered: [], again: null };
+    const cells = new Map(what === "row" ? (proposal.preview as RowPreview).cells.map((c) => [c.propertyId, c.shown]) : []);
+    // One made again may leave values out, or have some more; a value that differs makes it another row.
+    const same = before.offered.some((one) => one.round < round && [...cells].every(([id, shown]) => (one.cells.get(id) ?? shown) === shown));
+    // A row the person didn't name may be one of many alike.
+    if (same && wantsOnce(asked.said) && (what === "database" || timesNamed(asked.said, name) === 1)) throw new ToolError("invalid", MADE_ONCE(what, title!));
+    if (same && (before.again ?? round) === round) {
+      before.again = round;
+      throw new ToolError("invalid", MADE_ALREADY(what, title!));
+    }
+    before.offered.push({ round, cells });
+    asked.made.set(madeKey(proposal), before);
+  }
+
+  /** What a new row or database is known by in an answer: where it goes, and its name. */
+  function madeKey(proposal: Proposal): string {
+    const { title, private: hidden } = proposal.preview as { title: string | null; private?: boolean };
+    return JSON.stringify([proposal.tool, proposal.tool === "create_row" ? proposal.input["databaseId"] : placeOf(proposal), hidden === true, textKey(title)]);
+  }
+
+  /** Whether to ask about a page's text: once for each page, and every time within that round. */
+  function askAbout(asked: Asked, page: string, round: number): boolean {
+    const before = asked.thin.get(page);
+    if (before !== undefined ? before !== round : asked.thin.size >= MOST_ASKED) return false;
+    asked.thin.set(page, round);
+    return true;
   }
 
   /**
@@ -1016,8 +1080,8 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     const made = tool === "create_page" ? (proposal.preview as PagePreview) : null;
     // Every one in the first round that has any; made again in a later round, an empty page is what was wanted.
     const text = textKey(input["markdown"]);
-    if (made !== null && text === null && (asked.noText ?? round) === round) {
-      asked.noText = round;
+    const page = made === null ? JSON.stringify([input["pageId"]]) : JSON.stringify([textKey(input["title"]), placeOf(proposal), made.private]);
+    if (made !== null && text === null && !(wantsBlank(asked.said) && !made.private) && askAbout(asked, page, round)) {
       if (made.private) {
         // It may come back without its parent, or without saying Private: not where others see it.
         const title = textKey(input["title"]);
@@ -1031,8 +1095,10 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     const [name, place] = [textKey(input["title"]), placeOf(proposal)];
     const before = made === null || name === null ? [] : [...(family ?? new Map()).values()].filter((p) => p.round < round && p.place === place && p.private === made.private && textKey(p.title) === name);
     if (before.some((p) => p.text === wordsOf(input["markdown"]))) throw new ToolError("invalid", proposedSoFar(family!));
-    // Not for ever: a page it keeps putting right is a second card in the end.
+    // Not for ever: a page it keeps putting right is a second card in the end, where the person may want two, or where
+    // it is now far longer than the first.
     const [again, wording] = [JSON.stringify([name, place, made?.private]), wordsOf(input["markdown"])];
+    if (before.length > 0 && made?.private === false && wantsOnce(asked.said) && before.some((p) => wording.length < p.text.length * 2)) throw new ToolError("invalid", proposedSoFar(family!));
     const wordings = asked.twice.get(again) ?? [];
     const earlier = wordings.filter((w) => w.round < round);
     if (before.length > 0 && earlier.length < MOST_WORDINGS && !earlier.some((w) => w.text === wording)) {
@@ -1050,9 +1116,11 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     // After the check above, so what belongs in Private is refused rather than asked for in full. A Private page is
     // offered as it is: asked about, it might come back where others see it. Nor beside one refused or asked about, or
     // this one would be refused with it when it comes back.
-    if (made !== null && text !== null && keep.refused === null && oneLine(text, asked.said) && (asked.noText ?? round) === round) {
-      asked.noText = round;
-      throw new ToolError("invalid", ONE_LINE);
+    if (text !== null && keep.refused === null) {
+      if (made !== null && oneLine(text, asked.said) && !(onlyOutline(text) && wantsBlank(asked.said)) && askAbout(asked, page, round)) throw new ToolError("invalid", onlyOutline(text) ? ONLY_OUTLINE : ONE_LINE);
+      const shown = made ?? (proposal.preview as EditPreview);
+      // A heading, or a line across, put in a page that is there is a change of its own; an empty bullet under it isn't.
+      if (!shown.private && onlyOutline(text, made === null) && !asked.said.includes(text) && !wantsBlank(asked.said) && askAbout(asked, page, round)) throw new ToolError("invalid", ONLY_OUTLINE);
     }
     return proposal;
   }
@@ -1164,7 +1232,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     // As shown: Apply refuses it if the page it goes under is no longer Private by then.
     const proposal: Proposal = { id: `pr_${randomUUID()}`, tool: "create_database", input: { ...applied, ...(under === null ? {} : { under: under.id }), ...(preview.private ? { private: true } : {}), hash }, preview };
     // A small model loses count. Asked once in an answer; the table it makes then is offered, unless it has fewer still.
-    const missing = asked.rows === null ? rowsMissing(asked.said, preview.table.count) : 0;
+    const missing = asked.rows === null && !asked.made.has(madeKey(proposal)) ? rowsMissing(asked.said, preview.table.count) : 0;
     if (missing > 0) {
       asked.rows = round;
       asked.short = { proposal, title, top: topOf(input["csv"]), round };

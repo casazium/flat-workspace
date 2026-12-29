@@ -83,3 +83,43 @@ export const rowsLeftTurn = (left: RowList, most: number): UserTurn => ({
   role: "user",
   text: `(From the app, not the person: these rows were in the list you read, and have no card in this answer: ${left.slice(0, most).map((r) => `${JSON.stringify(r.title)} (${r.id})`).join(", ")}. Do the person's words ask for this change to them too? For each one that they do, call update_row now. Leave out any that doesn't fit what they asked for, and don't propose again what has a card.${left.length > most ? ` There are ${left.length - most} more, which don't fit in this answer: say so, and that they can ask for the rest next.` : ""} Then say in a sentence what you proposed. Write nothing about this note.)`,
 });
+
+/** Words that surely make a message English, in which the ones below are looked for. */
+const ENGLISH = /\b(?:the|and|with|about|this|make|build|add|create|give|set up|an? (?:table|database|list|page|row|task))\b/i;
+/** Ways of asking for more than one of the same: "both called Follow up", "three rows called Test". */
+const DOUBLED = /\b(?:both|twice|again|another|same|identical|duplicates?|copy|copies|times|each|more|every|all (?:called|named|titled))\b|\b(?:two|three|four|five|six|seven|eight|nine|ten|\d+) (?:[\w-]+ ){0,3}(?:called|named|titled)\b/i;
+/** Whether a message surely doesn't ask for two of the same (decision 0185). */
+export const wantsOnce = (said: string): boolean => ENGLISH.test(said) && !DOUBLED.test(said);
+/** Whether it may ask for something to fill in: a small model asked about that makes it again and again. */
+export const wantsBlank = (said: string): boolean => /\b(?:blank|empty|nothing|templates?|outlines?|skeleton|placeholders?|form|(?:just|only)(?: the)? headings?|no (?:text|names?)|without (?:text|names?|a name)|unnamed|untitled)\b/i.test(said);
+/** How often a message has a name, as words of its own: "visits" doesn't name "Visit". */
+export const timesNamed = (said: string, name: string): number => {
+  const word = name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return word === "" ? 0 : [...said.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])${word}(?![\\p{L}\\p{N}])`, "giu"))].length;
+};
+
+/** What stands where words are still to come. */
+const TO_COME = /^(?:tbd|tba|todo|to do|to be (?:added|decided|defined|written)|n\/a|(?:item|task|point|step|topic|entry|note|action item) ?\d{0,2}|add (?:\w+ ){0,3}here|x{3,10}|[^\p{L}\p{N}]*)$/iu;
+/** A label in front of what isn't there yet, "Guests:". */
+const LABEL = /^[^:：]{1,40}[:：]$/;
+
+/**
+ * Whether a text is only headings, labels and empty places: a page to fill in, where a page was asked for (decision
+ * 0185). A table counts as words, and so does code. `places`: only where it has an empty place, not headings alone.
+ */
+export function onlyOutline(markdown: string, places = false): boolean {
+  if (markdown.trim() === "") return false;
+  let empty = 0;
+  const outline = markdown.split(/\r?\n/).every((line) => {
+    if (/^\s{0,3}#{1,6}(?:\s|$)/.test(line)) return true;
+    let text = line.replace(/[*_~]/g, "").trim();
+    // A mark in front, and a box after it: "- [ ] ", "1. ", "> ".
+    text = text.replace(/^(?:[-+•>]|\d{1,3}[.)])(?:\s+|$)/, "").replace(/^\[[ xX]?\](?:\s+|$)/, "").replace(/^[[(<]|[\])>]$/g, "").trim();
+    // "Guests: TBD" is a label and what is to come.
+    const [, after] = /^[^:：]{1,40}[:：]\s*(\S.*)$/.exec(text) ?? [];
+    if (!TO_COME.test(after ?? text) && !LABEL.test(text)) return false;
+    if (line.trim() !== "" && !/^\s*(?:[-*_]\s*){3,}$/.test(line)) empty++;
+    return true;
+  });
+  return outline && (!places || empty > 0);
+}

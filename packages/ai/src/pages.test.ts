@@ -94,3 +94,37 @@ describe("edge cases", () => {
     expect(performance.now() - from).toBeLessThan(500);
   });
 });
+
+describe("pages for a list of subjects, without a colon", () => {
+  it("positive: each is a page", () => {
+    expect(pagesAsked("Set up a wiki for a new software team: a home page and pages for architecture, coding standards and on-call.")).toEqual(["architecture", "coding standards", "on-call"]);
+    expect(pagesAsked("Create pages about cats and dogs")).toEqual(["cats", "dogs"]);
+    expect(pagesAsked("add subpages for Sales, Support, and Legal. Then link them.")).toEqual(["Sales", "Support", "Legal"]);
+  });
+  it("positive: what is said of them after the list, or stands for more, isn't one", () => {
+    for (const end of [", and link them from the home page", ", each with two paragraphs", " with a short intro", ", etc."])
+      expect(pagesAsked(`Create two new pages for cats, dogs and birds${end}`), end).toEqual(["cats", "dogs", "birds"]);
+  });
+  it("negative: one subject, a sentence, or pages that aren't to be made", () => {
+    for (const message of [
+      "Create pages for cats",
+      "Create pages for cats, etc.",
+      "Create pages for each customer, supplier and partner",
+      "Write pages for our new website that people find clear, and short ones",
+      "Summarize the pages about cats and dogs",
+      "Create an index page linking pages about cats and dogs",
+      "Create a page that summarizes the pages about cats and dogs",
+      "Don't make pages for cats and dogs",
+      "Make a list of pages for cats and dogs",
+      "How do I add a page for a client?",
+    ])
+      expect(pagesAsked(message), message).toEqual([]);
+  });
+  it("edge cases: names said both ways count once, and a hostile message is read quickly", () => {
+    expect(pagesAsked("Add pages: Cats, Dogs. Add pages for cats and dogs")).toHaveLength(2);
+    expect(pagesAsked("Add pages for , and ,")).toEqual([]);
+    const from = performance.now();
+    for (const piece of ["pages for ", "add pages for a, ", "add pages for a and ", "add "]) pagesAsked(piece.repeat(20_000 / piece.length));
+    expect(performance.now() - from).toBeLessThan(500);
+  });
+});

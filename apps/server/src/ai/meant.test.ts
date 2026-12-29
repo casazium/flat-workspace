@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { atTop, idsIn, mendedId, namesTop, rowsLeft, rowsLeftTurn, withIds, type RowList } from "./meant.ts";
+import { atTop, idsIn, mendedId, namesTop, onlyOutline, timesNamed, wantsBlank, wantsOnce, rowsLeft, rowsLeftTurn, withIds, type RowList } from "./meant.ts";
 
 const A = "p_5DHFuU4CkSIqEPciDSMgza";
 const B = "p_laVOUJ-9unZfoXwVyN91lX";
@@ -118,5 +118,61 @@ describe("edge cases", () => {
     expect(text).toContain("(r4)");
     expect(text).not.toContain("(r5)");
     expect(text).toContain("There are 2 more");
+  });
+});
+
+/** Pages to fill in where pages were asked for (decision 0185). */
+describe("text that is only an outline", () => {
+  it("positive: headings, labels, empty bullets and boxes, and words for what is to come", () => {
+    for (const text of [
+      "# Guests\n\n- \n\n# Food\n\n- \n",
+      "Guests:\n\nFood:\n\nGames:",
+      "## Newsletter",
+      "- [ ] Item 1\n- [ ] Item 2",
+      "# 会議の議題\n\n- 日時: \n- 場所：\n- 議題:\n 1. \n 2. \n",
+      "**Date:**\n\n> \n\n---\n\n1. TBD\n2. ...\n* todo\n+ [Add notes here]",
+      "- ",
+      "## Notes\r\n\r\n-\r\n",
+    ])
+      expect([text, onlyOutline(text)]).toEqual([text, true]);
+  });
+
+  it("positive: labels with what is to come, and names in brackets; X alone may be meant", () => {
+    expect([onlyOutline("Guests: TBD\nDate: ..."), onlyOutline("- [Add names here]"), onlyOutline("- X")]).toEqual([true, true, false]);
+  });
+
+  it("negative: headings alone, or a line across, have no empty place where that is asked", () => {
+    for (const text of ["## Budget", "---", "## A\n\n***\n\n## B"]) expect([text, onlyOutline(text), onlyOutline(text, true)]).toEqual([text, true, false]);
+    for (const text of ["## Budget\n\n- ", "Date:", "## A\n\nTBD"]) expect([text, onlyOutline(text, true)]).toEqual([text, true]);
+  });
+
+  it("negative: one line with words is enough, in any script", () => {
+    for (const text of ["# Guests\n\n- Ana\n\n# Food\n\n- ", "Ideas", "## 議題\n\n- 進捗報告", "- [ ] Buy milk", "| Name | Age |\n| --- | --- |", "```\n# a comment\nrun()\n```", "Guests: Ana", "# A\n\n#hashtag", "- 42", "https://a.example"])
+      expect([text, onlyOutline(text)]).toEqual([text, false]);
+  });
+
+  it("edge cases: no text is no outline; a long label is a sentence; a long text is read quickly", () => {
+    for (const text of ["", " \n\t\n"]) expect(onlyOutline(text)).toBe(false);
+    expect([onlyOutline(`${"a".repeat(40)}:`), onlyOutline(`${"a".repeat(41)}:`)]).toEqual([true, false]);
+    for (const unit of ["- ", "add a ", "[", "# \n", "x", " ", "1. "]) {
+      const from = performance.now();
+      onlyOutline(unit.repeat(100_000 / unit.length));
+      expect([unit, performance.now() - from < 500]).toEqual([unit, true]);
+    }
+  });
+});
+
+/** What the person's words say of how many, and of what is to be filled in (decision 0185). */
+describe("one of a kind, and blanks", () => {
+  it("positive: English that asks for no two of the same wants each once", () => {
+    for (const text of ["Add three tasks: buy cake, order chairs, send invites", "Make a database of 5 houseplants", "Create a page called Ideas", "a table of my plants"]) expect([text, wantsOnce(text)]).toEqual([text, true]);
+    for (const text of ["Create a blank page", "a decision log TEMPLATE", "just the headings", "add a row with no name"]) expect([text, wantsBlank(text)]).toEqual([text, true]);
+  });
+  it("negative: more of the same, other languages, or nothing to go by", () => {
+    for (const text of ["Add two tasks that are both called Follow up", "add three rows called Test", "make the same table again", "add 2 new rows named X", "create a copy", "Ajoute une tâche : gâteau", "タスクを追加", "", "cake"]) expect([text, wantsOnce(text)]).toEqual([text, false]);
+    for (const text of ["Create a page about cats", "information on forming a company", "", "空のページ"]) expect([text, wantsBlank(text)]).toEqual([text, false]);
+  });
+  it("edge cases: names are counted in any case, with marks that mean something in a pattern", () => {
+    expect([timesNamed("Buy cake, buy CAKE", "cake "), timesNamed("a (b) c", "(b)"), timesNamed("", "x"), timesNamed("猫、猫", "猫"), timesNamed("the visits", "visit"), timesNamed("x", " ")]).toEqual([2, 1, 0, 2, 0, 0]);
   });
 });

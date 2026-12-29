@@ -16,7 +16,7 @@ import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { memoryTransport } from "../mail.ts";
 import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
-import { BLANK_AGAIN, CARD_ALREADY, CUT_SHORT, fit, historyOf, MAX_CALLS, MAX_RESULT, NUMBERS_HEADER, SHOWS_HEADER, STANDS_HEADER, TODAY_HEADER, PRIVATE_OFF, PRIVATE_ONLY, PROPOSED_ALREADY, RENAME_AGAIN, RENAME_PROPOSED, RENAME_SETTLED, resultText, STOPPED_AFTER, WRITTEN_AFTER, WRITTEN_AGAIN, NO_TEXT_YET, GARBLED_AFTER, GARBLED_AGAIN, ONE_LINE, SHORT_LINE } from "./chat.ts";
+import { BLANK_AGAIN, CARD_ALREADY, CUT_SHORT, MADE_ALREADY, MADE_ONCE, NAME_OR_NONE, NO_NAME, ONLY_OUTLINE, fit, historyOf, MAX_CALLS, MAX_RESULT, NUMBERS_HEADER, SHOWS_HEADER, STANDS_HEADER, TODAY_HEADER, PRIVATE_OFF, PRIVATE_ONLY, PROPOSED_ALREADY, RENAME_AGAIN, RENAME_PROPOSED, RENAME_SETTLED, resultText, STOPPED_AFTER, WRITTEN_AFTER, WRITTEN_AGAIN, NO_TEXT_YET, GARBLED_AFTER, GARBLED_AGAIN, ONE_LINE, SHORT_LINE } from "./chat.ts";
 
 /**
  * Chat (M6 PR 2c, decision 0082) against Postgres and a real page service, with a scripted model: the model reads the
@@ -1210,6 +1210,7 @@ describe("edge cases: pages for others beside Private ones", () => {
       // No text is asked about once; made again, it's what was wanted.
       use(call("create_page", { title: "Mine", markdown: "", private: "yes" })),
       use(call("create_page", { title: "Ours", markdown: "", private: "no" })),
+      use(call("create_page", { title: "Ours", markdown: "", private: "no" })),
       say("Two."),
     ];
     const made = of(lines(await ask(member, "a private page and a shared one")), "proposal").map((e) => (e["proposal"] as { preview: { title: string; private: boolean } }).preview);
@@ -1304,10 +1305,10 @@ describe("negative: where chat puts pages and text", () => {
 });
 
 describe("edge cases: where chat puts pages and text", () => {
-  it("asks for the text only once in an answer, whatever pages it makes, and again in the next", async () => {
+  it("asks for the text of each page only once in an answer, and again in the next", async () => {
     for (let i = 0; i < 2; i++) {
-      script = [use(call("create_page", { title: "One", markdown: "" })), use(call("create_page", { title: "One", markdown: "" }), call("create_page", { title: "Two" })), say("Proposed.")];
-      expect(cardsOf(await ask(member, "two empty pages")).map((c) => c.preview["title"])).toEqual(["One", "Two"]);
+      script = [use(call("create_page", { title: "One", markdown: "" })), use(call("create_page", { title: "One", markdown: "" }), call("create_page", { title: "Two" })), use(call("create_page", { title: "Two" })), say("Proposed.")];
+      expect(cardsOf(await ask(member, "two pages")).map((c) => c.preview["title"])).toEqual(["One", "Two"]);
       expect(resultsSent()[0]).toMatchObject({ error: true, content: NO_TEXT_YET });
     }
   });
@@ -2275,5 +2276,202 @@ describe("the app's own facts, and made-up pictures", () => {
     const cards = cardsOf(await member.call("POST", "/api/ai/chat", { chatId: chatId(), pageId: null, messages: [{ role: "user", text: "a page about pets, and one inside about cats" }] }, { "x-chat-shows": "database, family" }));
     expect(cards.map((c) => (c["preview"] as { title: string }).title)).toEqual(["Pets"]);
     expect(resultsSent().at(-1)).toMatchObject({ error: true, content: expect.stringContaining("you can't add pictures") });
+  });
+});
+
+/** A small model loses count, and makes the first row or table again after the last (decision 0185). */
+describe("a row or a database made twice in an answer", () => {
+  const row = (databaseId: string, title: string, cells: Record<string, unknown> = {}) => call("create_row", { databaseId, title, cells });
+  const titles = async (question: string) => cardsOf(await ask(member, question)).map((c) => c.preview["title"]);
+  const table = (title: string, over: Record<string, unknown> = {}) => call("create_database", { title, csv: "Plant,Days\nFern,3\nCactus,20", ...over });
+  const tables = async (question: string) =>
+    cardsOf(await member.call("POST", "/api/ai/chat", { chatId: chatId(), pageId: null, messages: [{ role: "user", text: question }] }, { "x-chat-shows": "database, family" })).map((c) => c.preview["title"]);
+
+  it("positive: the first row again after the last isn't a second card, whatever else it says", async () => {
+    const { dbId: databaseId } = await database();
+    script = [use(row(databaseId, "Buy cake", { Status: "Done" })), use(row(databaseId, "Send invites")), use(row(databaseId, "buy cake ")), say("Two rows.")];
+    expect(await titles("add two tasks: buy cake, send invites")).toEqual(["Buy cake", "Send invites"]);
+    expect(resultsSent().map((r) => r.error)).toEqual([false, false, true]);
+    expect(resultsSent()[2]!.content).toMatch(/^Nothing was proposed: this answer already has a card for a new row called "buy cake ?"/);
+  });
+
+  it("positive: nor is one with a value more than it had", async () => {
+    const { dbId: databaseId } = await database();
+    script = [use(row(databaseId, "Buy cake")), use(row(databaseId, "Buy cake", { Status: "Done" })), say("One row.")];
+    expect(await titles("add buy cake")).toEqual(["Buy cake"]);
+  });
+
+  it("positive: a table again isn't a second card", async () => {
+    script = [use(table("Plants")), use(table("Plants", { csv: "Plant,Days\nFern,4\nCactus,21" })), say("One table.")];
+    expect(await tables("a table of my plants")).toEqual(["Plants"]);
+    expect(resultsSent().at(-1)).toMatchObject({ error: true, content: MADE_ONCE("database", "Plants") });
+  });
+
+  it("positive: a table again with rows left out isn't one either, though it is short", async () => {
+    const csv = (rows: number) => ["Plant,Days", ...Array.from({ length: rows }, (_, i) => `Fern ${i + 1},${i}`)].join("\n");
+    script = [use(table("Plants", { csv: csv(10) })), use(table("Plants", { csv: csv(9) })), say("One table.")];
+    expect(await tables("Make a table of plants with 10 rows")).toEqual(["Plants"]);
+    expect(resultsSent().at(-1)).toMatchObject({ error: true, content: MADE_ONCE("database", "Plants") });
+  });
+
+  it("positive: where the person surely wants one, making it again and again doesn't make a second", async () => {
+    const { dbId: databaseId } = await database();
+    const cake = () => use(row(databaseId, "Buy cake"));
+    script = [cake(), cake(), cake(), cake(), use(row(databaseId, "Order chairs")), say("Two.")];
+    expect(await titles("add two tasks: buy cake, order chairs")).toEqual(["Buy cake", "Order chairs"]);
+    expect(resultsSent().filter((r) => r.content === MADE_ONCE("row", "Buy cake"))).toHaveLength(3);
+    script = [use(table("Plants")), use(table("Plants")), use(table("Plants")), say("One.")];
+    expect(await tables("make a table of my plants")).toEqual(["Plants"]);
+  });
+
+  it("negative: a row the person didn't name, or in words that aren't known, is asked about once", async () => {
+    const { dbId: databaseId } = await database();
+    const visit = () => use(row(databaseId, "Visit"));
+    for (const text of ["add the visits I made", "Ajoute 2 lignes : visit", "add visit, visit"]) {
+      script = [visit(), visit(), visit(), say("Two.")];
+      expect(await titles(text), text).toEqual(["Visit", "Visit"]);
+    }
+  });
+
+  it("negative: rows with one name and other values are offered at once", async () => {
+    const { dbId: databaseId, status } = await database();
+    await pool.query(`UPDATE app.database_property SET property = jsonb_set(property, '{options}', property->'options' || '[{"id":"o_paid","name":"Paid","color":"red"}]') WHERE id = $1`, [status]);
+    script = [use(row(databaseId, "Lunch", { Status: "Done" })), use(row(databaseId, "Lunch", { Status: "Paid" })), say("Two.")];
+    expect(await titles("add two lunches")).toEqual(["Lunch", "Lunch"]);
+    expect(asked).toHaveLength(3);
+  });
+
+  it("negative: two wanted are two: made once more after it was asked, or both in one round; other places and names too", async () => {
+    const [{ dbId: databaseId }, { dbId: other }] = [await database(), await database()];
+    script = [use(row(databaseId, "Test")), use(row(databaseId, "Test")), use(row(databaseId, "Test")), say("Two.")];
+    expect(await titles("add two rows called Test")).toEqual(["Test", "Test"]);
+    script = [use(row(databaseId, "Test"), row(databaseId, "Test")), say("Two.")];
+    expect(await titles("add two rows called Test")).toEqual(["Test", "Test"]);
+    script = [use(row(databaseId, "Test")), use(row(other, "Test")), use(row(databaseId, "Test 2")), say("Three.")];
+    expect(await titles("add Test to both, and Test 2")).toEqual(["Test", "Test", "Test 2"]);
+    script = [use(table("Plants")), use(table("Plants 2")), say("Two.")];
+    expect(await tables("two tables")).toEqual(["Plants", "Plants 2"]);
+  });
+
+  it("positive: a row without a name is asked for with one", async () => {
+    const { dbId: databaseId } = await database();
+    script = [use(row(databaseId, " ", { Status: "Done" })), use(row(databaseId, "Order chairs", { Status: "Done" })), say("Added.")];
+    expect(await titles("add order chairs")).toEqual(["Order chairs"]);
+    expect(resultsSent()[0]).toMatchObject({ error: true, content: NO_NAME });
+  });
+
+  it("edge case: beside rows with names, one without isn't offered at all", async () => {
+    const { dbId: databaseId } = await database();
+    script = [use(row(databaseId, "Order chairs")), use(row(databaseId, "")), use(row(databaseId, " ")), say("One.")];
+    expect(await titles("add order chairs")).toEqual(["Order chairs"]);
+    expect(resultsSent().map((r) => r.content).slice(1)).toEqual([NO_NAME, NAME_OR_NONE]);
+    script = [use(row(databaseId, "Order chairs")), use(row(databaseId, "")), use(row(databaseId, " ")), say("Two.")];
+    expect((await titles("add order chairs and an empty row")).map((t) => t ?? "")).toEqual(["Order chairs", ""]);
+  });
+
+  it("edge case: rows wanted without names are offered, as many as are made, and asked about once", async () => {
+    const { dbId: databaseId } = await database();
+    script = [use(row(databaseId, "")), use(row(databaseId, "")), use(row(databaseId, "")), say("Two empty rows.")];
+    expect((await titles("add two empty rows")).map((t) => t ?? "")).toEqual(["", ""]);
+  });
+
+  it("edge case: once two were wanted, a third isn't asked about, and another answer starts afresh", async () => {
+    const { dbId: databaseId } = await database();
+    const again = () => use(row(databaseId, "Test"));
+    script = [again(), again(), again(), again(), say("Three.")];
+    expect(await titles("add three rows called Test")).toEqual(["Test", "Test", "Test"]);
+    script = [again(), say("One.")];
+    expect(await titles("add a row called Test")).toEqual(["Test"]);
+  });
+});
+
+/** Pages to fill in where pages were asked for (decision 0185). */
+describe("text that is only headings and empty places", () => {
+  const OUTLINE = "# Guests\n\n- \n\n# Food\n\n- ";
+  const FULL = "# Guests\n\nAna and Ben.\n\n# Food\n\nCake.";
+  const markdowns = async (question: string) => cardsOf(await ask(member, question)).map((c) => String(c.preview["markdown"]).trimEnd());
+
+  it("positive: a new page is asked for filled in, and offered so", async () => {
+    script = [use(call("create_page", { title: "Party", markdown: OUTLINE })), use(call("create_page", { title: "Party", markdown: FULL })), say("Proposed.")];
+    expect(await markdowns("a page for the party")).toEqual([FULL]);
+    expect(resultsSent()[0]).toMatchObject({ error: true, content: ONLY_OUTLINE });
+  });
+
+  it("positive: so is text for a page that is there", async () => {
+    const pageId = await page(member);
+    script = [use(call("append_to_page", { pageId, markdown: "## Action items\n\n- \n- " })), use(call("append_to_page", { pageId, markdown: "## Action items\n\n- Call Ana" })), say("Proposed.")];
+    expect(await markdowns("add action items")).toEqual(["## Action items\n\n- Call Ana"]);
+    expect(resultsSent()[0]).toMatchObject({ error: true, content: ONLY_OUTLINE });
+  });
+
+  it("negative: headings the person wrote themselves aren't asked about", async () => {
+    script = [use(call("create_page", { title: "Party", markdown: "# Guests" })), say("Proposed.")];
+    expect(await markdowns("make a page saying # guests")).toEqual(["# Guests"]);
+    expect(asked).toHaveLength(2);
+  });
+
+  it("negative: a heading alone, or a line across, for a page that is there is offered at once", async () => {
+    const pageId = await page(member);
+    script = [use(call("append_to_page", { pageId, markdown: "## Budget" }), call("append_to_page", { pageId, markdown: "---" })), say("Proposed.")];
+    expect(await markdowns("add a heading and a divider")).toEqual(["## Budget", "---"]);
+  });
+
+  it("negative: one wanted so is offered when it is made again", async () => {
+    script = [use(call("create_page", { title: "Party", markdown: OUTLINE })), use(call("create_page", { title: "Party", markdown: OUTLINE })), say("Proposed.")];
+    expect(await markdowns("a page for a party")).toHaveLength(1);
+  });
+
+  it("negative: nor is one asked for that is to be filled in, or an empty page", async () => {
+    for (const [text, markdown] of [["an empty form for a party", OUTLINE], ["a template for the weekly report", OUTLINE], ["just the headings, please", "# Guests"], ["create an empty page called Party", ""]] as const) {
+      script = [use(call("create_page", { title: "Party", markdown })), say("Proposed.")];
+      expect(await markdowns(text), text).toHaveLength(1);
+      expect(resultsSent().map((r) => r.error), text).toEqual([false]);
+    }
+  });
+
+  it("negative: one for Private, or on a Private page, is offered as it is", async () => {
+    const pageId = await page(member, "Mine", { private: true });
+    script = [use(call("create_page", { title: "Party", markdown: OUTLINE, private: true }), call("append_to_page", { pageId, markdown: "## Later\n\n- " })), say("Proposed.")];
+    expect(await markdowns("a private page, and a line on my page")).toHaveLength(2);
+  });
+
+  it("edge case: each page is asked about once, in whatever round it comes, up to six of them", async () => {
+    const thin = (n: number) => use(call("create_page", { title: `P${n}`, markdown: OUTLINE }));
+    const seven = [1, 2, 3, 4, 5, 6];
+    script = [...seven.flatMap((n) => [thin(n), thin(n)]), thin(7), say("Seven.")];
+    expect(await markdowns("seven pages")).toHaveLength(7);
+    expect(resultsSent().filter((r) => r.content === ONLY_OUTLINE)).toHaveLength(6);
+  });
+});
+
+/** The missing-pages check on a list without a colon (decision 0185). */
+describe("pages for a list of subjects", () => {
+  const text = "Everything a newcomer has to know. ".repeat(6).trim();
+  const make = (title: string) => call("create_page", { title, markdown: text });
+  const wiki = "Set up a wiki for a new software team: a home page and pages for architecture, coding standards and on-call.";
+  const made = async (question: string) =>
+    cardsOf(await member.call("POST", "/api/ai/chat", { chatId: chatId(), pageId: null, messages: [{ role: "user", text: question }] }, { "x-chat-shows": "database, family" })).map((c) => c.preview["title"]);
+
+  // The workspace's own AI, which may see no Private page.
+  beforeEach(() => pool.query("INSERT INTO app.ai_setting (workspace_id, mode, model, endpoint_url, updated_by) VALUES ($1, 'endpoint', 'small', 'https://ai.example.test/v1', $2)", [WS, owner.id]));
+
+  it("positive: those left out are asked for once", async () => {
+    script = [use(make("Home"), make("Architecture")), say("All four."), use(make("Coding standards"), make("On-call")), say("Two more.")];
+    expect(await made(wiki)).toEqual(["Home", "Architecture", "Coding standards", "On-call"]);
+    expect(JSON.stringify(asked[2]!.turns.at(-1))).toMatch(/coding standards.*on-call/);
+  });
+
+  it("negative: not when all are there, nor where the message may ask for something Private", async () => {
+    script = [use(make("Home"), make("Architecture"), make("Coding standards"), make("On-call")), say("All four.")];
+    expect(await made(wiki)).toHaveLength(4);
+    expect(asked).toHaveLength(2);
+    script = [use(make("Home"), make("Architecture")), say("Two.")];
+    expect(await made(`${wiki} Only I should see them.`)).toHaveLength(2);
+    expect(asked).toHaveLength(4);
+  });
+
+  it("edge case: they are asked for once, though none comes", async () => {
+    script = [use(make("Home")), say("Done."), say("Really done.")];
+    expect(await made(wiki)).toEqual(["Home"]);
   });
 });
