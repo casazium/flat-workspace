@@ -286,6 +286,9 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   // A database's row opened on its own (M3 PR 3): rows aren't in the sidebar's pages, so it is read by id.
   // Undefined while it is being read; null when the device holds no such row.
   const [openRow, setOpenRow] = useState<RowPage | null | undefined>(undefined);
+  // Whether that row was made here and the server doesn't know it yet, read with it: `creating` comes with the whole
+  // workspace, which is later, and a body opened in between is refused.
+  const [rowIsNew, setRowIsNew] = useState(false);
   // The open database, or the open row's: its properties, views and rows.
   const [database, setDatabase] = useState<DatabaseData | null>(null);
   const [subtree, setSubtree] = useState<SubtreeRow[] | null>(null);
@@ -865,9 +868,11 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     if (rows === null || selected === null || inSidebar) return;
     let live = true;
     const read = () =>
-      void rows.rowPage(selected).then(
-        (found) => {
-          if (live) setOpenRow(found);
+      void Promise.all([rows.rowPage(selected), rows.creating()]).then(
+        ([found, made]) => {
+          if (!live) return;
+          setOpenRow(found);
+          setRowIsNew(made.has(selected));
         },
         () => {
           if (live) setError("Can't read this row. Reload the page to try again.");
@@ -974,6 +979,14 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       letGo();
       openMade(await rows.databaseWrites.create(workspaceId, parentId, section));
     });
+  // Only rows go in a database: a page there is refused by the server.
+  const newRow = (databaseId: string) =>
+    act(async () => {
+      if (rows === null) return;
+      letGo();
+      openMade(await rows.databaseWrites.addRow(databaseId));
+    });
+  const newInside = (page: Page) => (page.kind === "database" ? newRow(page.id) : newPage(page.id));
   // The page or row moved to the trash last, while its notice offers it back; `from`: the page it was open at, to open
   // again. Private or not, it belongs to the workspace it was in.
   const [trashed, setTrashed] = useState<{ id: string; title: string; from: string | null } | null>(null);
@@ -1654,7 +1667,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
                 </Menu>
               </div>
             )}
-            <PageList nodes={pageTree(listPages)} selected={selected} navigate={navigate} onAdd={(id: string) => newPage(id)} canAdd={canEdit} />
+            <PageList nodes={pageTree(listPages)} selected={selected} navigate={navigate} onAdd={newInside} canAdd={canEdit} />
             {writer ? (
               <section className="private" aria-label="Private">
                 <h2>
@@ -1672,7 +1685,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
                   </Menu>
                 </h2>
                 {listPrivate.length === 0 ? <p className="hint">Pages here are yours alone: nobody else in the workspace sees them.</p> : null}
-                <PageList nodes={pageTree(listPrivate)} selected={selected} navigate={navigate} onAdd={(id) => newPage(id)} />
+                <PageList nodes={pageTree(listPrivate)} selected={selected} navigate={navigate} onAdd={newInside} />
               </section>
             ) : null}
           </>
@@ -1959,7 +1972,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             connect={connect}
             refs={refs}
             writer={canEdit(open.id)}
-            arriving={creating.has(open.id) ? "new" : comingBack(open) ? "restored" : null}
+            arriving={(open === openRow ? rowIsNew : creating.has(open.id)) ? "new" : comingBack(open) ? "restored" : null}
             made={justMade}
             earlyTexts={earlyTexts.current}
             private={open === openPrivate}
@@ -2153,7 +2166,7 @@ function UnsavedText({ text }: { text: string | null }) {
 
 const workspaceName = (w: Pick<WorkspaceRow, "name">): string => (w.name.trim() === "" ? "Untitled workspace" : w.name);
 
-/** `canAdd`: whether a page takes new pages inside it, where `onAdd` is given; every page does unless it says. */
+/** `canAdd`: whether a page takes new pages inside it, or a database new rows, where `onAdd` is given; every page does unless it says. */
 function PageList({
   nodes,
   selected,
@@ -2164,7 +2177,7 @@ function PageList({
   nodes: PageNode[];
   selected: string | null;
   navigate: (path: string) => void;
-  onAdd?: (parentId: string) => () => void;
+  onAdd?: (parent: Page) => () => void;
   canAdd?: (id: string) => boolean;
 }) {
   if (nodes.length === 0) return null;
@@ -2193,7 +2206,7 @@ function PageList({
               {pageTitle(page)}
             </a>
             {onAdd === undefined || !canAdd(page.id) ? null : (
-              <button type="button" className="add" aria-label={`New page inside ${pageTitle(page)}`} onClick={onAdd(page.id)}>
+              <button type="button" className="add" aria-label={`${page.kind === "database" ? "New row in" : "New page inside"} ${pageTitle(page)}`} onClick={onAdd(page)}>
                 <Icon name="plus" />
               </button>
             )}
