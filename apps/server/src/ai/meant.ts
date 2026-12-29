@@ -99,7 +99,7 @@ export const timesNamed = (said: string, name: string): number => {
 };
 
 /** What stands where words are still to come. */
-const TO_COME = /^(?:tbd|tba|todo|to do|to be (?:added|decided|defined|written)|n\/a|(?:item|task|point|step|topic|entry|note|action item) ?\d{0,2}|add (?:\w+ ){0,3}here|x{3,10}|[^\p{L}\p{N}]*)$/iu;
+const TO_COME = /^(?:tbd|tba|todo|to do|to be (?:added|decided|defined|written)|n\/a|(?:item|task|point|step|topic|entry|note|action item) ?\d{0,2}|add (?:\w+ ){0,3}here|x{3,10}|(?:[\p{L}\p{N}'’]+ ){1,4}placeholder|[^\p{L}\p{N}]*)$/iu;
 /** A label in front of what isn't there yet, "Guests:". */
 const LABEL = /^[^:：]{1,40}[:：]$/;
 

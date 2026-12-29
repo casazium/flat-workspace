@@ -18,7 +18,7 @@ The reading can be wrong, so it is only used to ask, and only where the answer p
 
 **A call that can't be read isn't taken for a Private one where nothing can be Private.** With nothing in the broken call to go by, the server took it for one, and refused pages the person had asked for. It still does where the AI may see Private pages or the person's words may ask for one, and always where the call says Private.
 
-**A page proposed again with other text is asked about, and its next wording once more.** After that the next is a card. The model may have lost count, or be putting its text right. If it makes the call again, it is a second card. A model that was putting its text right and doesn't make it again leaves the first card, which the person sees before applying it. This changes [decision 0174](0174-small-models-and-families.md), where it was one at once.
+**A page proposed again with other text is asked about, and its next wording once more.** (Since [0185](0185-each-thing-once-and-filled-in.md) only where the person may want two.) After that the next is a card. The model may have lost count, or be putting its text right. If it makes the call again, it is a second card. A model that was putting its text right and doesn't make it again leaves the first card, which the person sees before applying it. This changes [decision 0174](0174-small-models-and-families.md), where it was one at once.
 
 **Narrow and unbroken spaces in a title chat proposes become plain ones**, and in the name of the page it goes in.
 

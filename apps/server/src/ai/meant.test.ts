@@ -138,7 +138,7 @@ describe("text that is only an outline", () => {
   });
 
   it("positive: labels with what is to come, and names in brackets; X alone may be meant", () => {
-    expect([onlyOutline("Guests: TBD\nDate: ..."), onlyOutline("- [Add names here]"), onlyOutline("- X")]).toEqual([true, true, false]);
+    expect([onlyOutline("Guests: TBD\nDate: ..."), onlyOutline("- [Add names here]"), onlyOutline("- Guest list placeholder"), onlyOutline("- X")]).toEqual([true, true, true, false]);
   });
 
   it("negative: headings alone, or a line across, have no empty place where that is asked", () => {

@@ -1210,7 +1210,6 @@ describe("edge cases: pages for others beside Private ones", () => {
       // No text is asked about once; made again, it's what was wanted.
       use(call("create_page", { title: "Mine", markdown: "", private: "yes" })),
       use(call("create_page", { title: "Ours", markdown: "", private: "no" })),
-      use(call("create_page", { title: "Ours", markdown: "", private: "no" })),
       say("Two."),
     ];
     const made = of(lines(await ask(member, "a private page and a shared one")), "proposal").map((e) => (e["proposal"] as { preview: { title: string; private: boolean } }).preview);
@@ -1305,9 +1304,9 @@ describe("negative: where chat puts pages and text", () => {
 });
 
 describe("edge cases: where chat puts pages and text", () => {
-  it("asks for the text of each page only once in an answer, and again in the next", async () => {
+  it("asks for the text only once in an answer, whatever pages it makes, and again in the next", async () => {
     for (let i = 0; i < 2; i++) {
-      script = [use(call("create_page", { title: "One", markdown: "" })), use(call("create_page", { title: "One", markdown: "" }), call("create_page", { title: "Two" })), use(call("create_page", { title: "Two" })), say("Proposed.")];
+      script = [use(call("create_page", { title: "One", markdown: "" })), use(call("create_page", { title: "One", markdown: "" }), call("create_page", { title: "Two" })), say("Proposed.")];
       expect(cardsOf(await ask(member, "two pages")).map((c) => c.preview["title"])).toEqual(["One", "Two"]);
       expect(resultsSent()[0]).toMatchObject({ error: true, content: NO_TEXT_YET });
     }
@@ -2438,12 +2437,11 @@ describe("text that is only headings and empty places", () => {
     expect(await markdowns("a private page, and a line on my page")).toHaveLength(2);
   });
 
-  it("edge case: each page is asked about once, in whatever round it comes, up to six of them", async () => {
-    const thin = (n: number) => use(call("create_page", { title: `P${n}`, markdown: OUTLINE }));
-    const seven = [1, 2, 3, 4, 5, 6];
-    script = [...seven.flatMap((n) => [thin(n), thin(n)]), thin(7), say("Seven.")];
-    expect(await markdowns("seven pages")).toHaveLength(7);
-    expect(resultsSent().filter((r) => r.content === ONLY_OUTLINE)).toHaveLength(6);
+  it("edge case: asked about in one round, every page of it, and not again for the next pages or for one with no text", async () => {
+    const thin = (...names: string[]) => use(...names.map((title) => call("create_page", { title, markdown: OUTLINE })));
+    script = [thin("A", "B"), thin("A", "B"), thin("C"), use(call("create_page", { title: "D", markdown: "" })), say("Four.")];
+    expect(await markdowns("four pages")).toHaveLength(4);
+    expect(resultsSent().map((r) => r.content === ONLY_OUTLINE)).toEqual([true, true, false, false, false, false]);
   });
 });
 
