@@ -1,4 +1,5 @@
 import {
+  NotRead,
   affectedPages,
   applyChange,
   authorize,
@@ -32,13 +33,17 @@ import { isCommentTable, isDatabaseTable, isNotificationTable, type CommentTable
 
 /** An operation on pages, shares, memberships, links or workspaces: everything `packages/access` decides. */
 type PageOp = Op & { table: Exclude<Table, DatabaseTable | CommentTable | NotificationTable | FavoriteTable> };
-import { databasesKey, databaseTotals, flush, guestRowsOf, guestTotals, linksTaken, loadWorld, lockWorkspaces, scopeOf } from "./store.ts";
+import { databasesKey, databaseTotals, flush, guestRowsOf, guestTotals, linksTaken, loadPart, loadWorld, lockWorkspaces, scopeOf, type Part } from "./store.ts";
+import { partOf } from "./part.ts";
 
 /**
  * The write endpoint's core (docs/design/m2-sync.md, "Writes"; M2 PRs 8a and 8b), for pages, shares and memberships. One transaction per
  * request. Under the access locks of the workspaces the upload touches, each operation is checked and applied in
  * memory by `packages/access`, the same rules apps/sync uses, and the result is written back at the end (store.ts).
  * An operation that is refused leaves nothing behind, so it needs no savepoint: only what passed is written.
+ *
+ * Most uploads are decided from a few pages, and only those are read (part.ts, decision 0187). If one turns out to need
+ * another, everything is undone to a savepoint and done again with every page read.
  *
  * Per operation, in order: the ledger (a retry returns the first result), the clock and expiry, a failed earlier
  * operation on the same row, then permission and the guest table's caps.
@@ -65,9 +70,10 @@ export type ApplyOptions = { now?: number; first?: (view: AccessView) => void; w
 
 /**
  * What an upload did, for the route's logs and the query-count test. `rowWrites`: operations applied to databases'
- * tables and rows, which the route counts toward a compaction after bulk writes (compaction.ts).
+ * tables and rows, which the route counts toward a compaction after bulk writes (compaction.ts). `read`: the pages it
+ * was decided from: those it needs, every one in its workspaces, or first the one and then the other.
  */
-export type Applied = { results: Result[]; queries: number; rowWrites: number };
+export type Applied = { results: Result[]; queries: number; rowWrites: number; read: "part" | "all" | "part, then all" };
 
 /** Counts queries on a client, so tests can hold the upload to a fixed number of round trips. */
 function counting(client: pg.PoolClient): { db: pg.ClientBase; count: () => number } {
@@ -102,8 +108,11 @@ class Working {
   reshaped = false;
   /** Workspaces' plans, read once per upload when a member joins (M7 PR 1). */
   readonly plans = new Map<string, WorkspacePlan>();
+  /** How many rows the databases that get new ones hold, where only some pages were read; null where all were. */
+  readonly rows: Map<string, number> | null;
 
-  constructor(world: World) {
+  constructor(world: World, rows: Map<string, number> | null = null) {
+    this.rows = rows;
     this.world = world;
     this.before = world;
     this.view = viewOf(world);
@@ -123,6 +132,14 @@ async function writeOut(db: pg.ClientBase, w: Working): Promise<void> {
   for (const [k, v] of w.guestAfter) w.guestBefore.set(k, v);
 }
 
+/** How many rows a database holds, trashed ones and those this upload made included. */
+function rowsIn(w: Working, databaseId: string): number {
+  if (w.rows === null) return w.view.children(databaseId).length;
+  const n = w.rows.get(databaseId);
+  if (n === undefined) throw new NotRead("a database's rows were asked for that weren't counted");
+  return n;
+}
+
 /** Saved so a refused operation can be undone in memory. */
 type Mark = {
   world: World;
@@ -136,6 +153,7 @@ type Mark = {
   totals: Map<string, number>;
   tokens: Map<string, string>;
   guestWrites: number;
+  rows: Map<string, number> | null;
 };
 const mark = (w: Working): Mark => ({
   world: w.world,
@@ -149,6 +167,7 @@ const mark = (w: Working): Mark => ({
   totals: new Map(w.totals),
   tokens: new Map(w.tokens),
   guestWrites: w.guestWrites,
+  rows: w.rows === null ? null : new Map(w.rows),
 });
 function undo(w: Working, m: Mark): void {
   w.world = m.world;
@@ -175,6 +194,7 @@ function undo(w: Working, m: Mark): void {
   w.tokens.clear();
   for (const [k, v] of m.tokens) w.tokens.set(k, v);
   w.guestWrites = m.guestWrites;
+  for (const [id, n] of m.rows ?? []) w.rows!.set(id, n);
 }
 
 const SUBTREE_CHANGES = new Set<Change["kind"]>(["trashPage", "restorePage", "movePage", "deletePage"]);
@@ -193,7 +213,10 @@ async function applyOne(db: pg.ClientBase, w: Working, actor: string, change: Ch
   const next = applyChange(w.world, actor, change, stamp, w.view);
   const nextView = viewAfter(w.view, next, change);
   for (const id of affected) w.touched.add(id);
-  if (change.kind === "createPage") w.touched.add(change.page.id);
+  if (change.kind === "createPage") {
+    w.touched.add(change.page.id);
+    if (w.rows !== null && change.page.kind === "row") w.rows.set(change.page.parentId!, rowsIn(w, change.page.parentId!) + 1);
+  }
   if (change.kind === "deletePage") for (const id of affected) w.deleted.add(id);
   if (SUBTREE_CHANGES.has(change.kind)) for (const id of affected) w.recheck.add(id);
 
@@ -315,7 +338,7 @@ async function applyOp(db: pg.ClientBase, w: Working, actor: string, op: PageOp,
         throw new Refusal("not_found", `page ${change.page.id} not found`);
       }
       // A database's rows are its pages of kind row, trashed ones included: they come back with their values.
-      if (change.kind === "createPage" && change.page.kind === "row" && change.page.parentId !== null && w.view.children(change.page.parentId).length >= MAX_ROWS) {
+      if (change.kind === "createPage" && change.page.kind === "row" && change.page.parentId !== null && rowsIn(w, change.page.parentId) >= MAX_ROWS) {
         throw new Refusal("too_large", `a database has at most ${MAX_ROWS} rows`);
       }
       // A link id, or a token, in use anywhere: in this workspace authorize says so; elsewhere the writer can't know.
@@ -410,6 +433,75 @@ const rowKey = (op: Op) => `${op.table}\u0000${op.id}`;
 const keysOf = (op: Op): string[] => ((op.table === "row_values" || op.table === "database_view") && op.op === "PATCH" && op.props !== undefined ? op.props.map((p) => `${rowKey(op)}#${p}`) : [rowKey(op)]);
 const touchesFailed = (op: Op, failed: ReadonlySet<string>): boolean => failed.has(rowKey(op)) || keysOf(op).some((k) => failed.has(k));
 
+type Prior = { hash: string; status: Status; rev: number | null };
+type Attempt = {
+  actor: string;
+  upload: Upload;
+  workspaces: readonly string[];
+  taken: ReadonlySet<string>;
+  /** The operations this upload claimed, and what the ledger says of the others. */
+  fresh: ReadonlySet<string>;
+  prior: ReadonlyMap<string, Prior>;
+  now: number;
+  first?: (view: AccessView) => void;
+  quiet: boolean;
+  forGood: boolean;
+  /** The pages to read, or null for all. */
+  part: Part | null;
+};
+
+/**
+ * Decides every operation, in order, and writes what passed. Everything it keeps in memory is made here, and everything
+ * it writes is in the caller's transaction, so it can be undone and done again. Throws NotRead when `part` was too little.
+ */
+async function applyAll(db: pg.ClientBase, { actor, upload, workspaces, taken, fresh, prior, now, first, quiet, forGood, part }: Attempt): Promise<Result[]> {
+  const loaded = part === null ? { world: await loadWorld(db, workspaces), rows: null } : await loadPart(db, workspaces, part);
+  const w = new Working(loaded.world, loaded.rows);
+  first?.(w.view);
+  // Pages that were databases before this upload: trashing, moving or deleting one changes formulas' graph status.
+  const databasePages = new Set(upload.ops.flatMap((op) => namedPage(op) ?? []).filter((id) => w.view.page(id)?.kind === "database"));
+  // Only an upload that makes links reads which link ids and tokens are taken, so others keep their query count.
+  const making = upload.ops.filter((op) => op.table === "page_link" && op.op === "PUT");
+  const links: LinksTaken =
+    making.length === 0 ? { ids: new Set(), hashes: new Set() } : await linksTaken(db, making.map((op) => op.id), making.flatMap((op) => (typeof op.data["token_hash"] === "string" ? [op.data["token_hash"]] : [])));
+  const stamp = new Date(now).toISOString().replace("Z", "000Z");
+  const failedRows = new Set<string>();
+  const results: Result[] = [];
+  const earlier: Earlier = new Map();
+  for (const op of upload.ops) {
+    if (!fresh.has(op.opId)) {
+      const p = prior.get(op.opId)!;
+      results.push(
+        p.hash === op.hash
+          ? { opId: op.opId, status: "duplicate", originalStatus: p.status, ...(p.rev === null ? {} : { rev: p.rev }) }
+          : { opId: op.opId, status: "rejected:payload_mismatch" },
+      );
+      continue;
+    }
+    let result: Result;
+    if (op.createdAt > now + MAX_SKEW_MS) result = { opId: op.opId, status: "rejected:clock", reason: "the device's clock is ahead of the server's" };
+    else if (now - op.createdAt > MAX_AGE_MS) result = { opId: op.opId, status: "expired" };
+    else if (touchesFailed(op, failedRows)) result = { opId: op.opId, status: "skipped:dependency" };
+    else if (!forGood && deletesPage(op)) result = { opId: op.opId, status: "rejected:forbidden", reason: "pages are deleted for good from the trash, while online" };
+    else if (isDatabaseTable(op.table)) result = await applyDatabase(db, w, actor, upload.installId, op as Op & { table: DatabaseTable }, earlier);
+    else if (isCommentTable(op.table)) result = await applyComment(db, w, actor, op as Op & { table: CommentTable }, quiet);
+    else if (isNotificationTable(op.table)) result = await applyNotification(db, actor, op);
+    else if (op.table === "favorite") result = await applyFavorite(db, w, actor, op);
+    else result = await applyOp(db, w, actor, op as PageOp, taken, links, stamp);
+    // A conflict is settled: the losing source is kept for its author, and later writes go ahead.
+    if (result.status !== "applied" && result.status !== "conflict") for (const k of keysOf(op)) failedRows.add(k);
+    earlier.set(op.opId, { status: result.status, rev: result.rev ?? null });
+    results.push(result);
+  }
+
+  await writeOut(db, w);
+  // Formulas' graph status follows every change to a property, a definition or a database page (decision 0053).
+  const reshapes = (op: Op) =>
+    op.table === "database_property" || op.table === "formula_definition" || ((op.table === "page" || op.table === "guest_page") && (op.data["kind"] === "database" || databasePages.has(namedPage(op) ?? "")));
+  if (w.reshaped || upload.ops.some((op, i) => (results[i]!.status === "applied" || results[i]!.status === "conflict") && reshapes(op))) await refreshGraphStatus(db, workspaces);
+  return results;
+}
+
 /**
  * Applies an upload for a user. Always returns one result per operation; throws only for errors the client should
  * retry (the transaction rolls back, the ledger with it).
@@ -437,7 +529,7 @@ export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, 
       [actor, upload.installId, opIds, upload.ops.map((o) => o.hash)],
     );
     const fresh = new Set(claimed.rows.map((r) => r.op_id));
-    const prior = new Map<string, { hash: string; status: Status; rev: number | null }>();
+    const prior = new Map<string, Prior>();
     if (fresh.size < opIds.length) {
       const { rows } = await db.query<{ op_id: string; hash: string; status: Status; rev: number | null }>(
         "SELECT op_id, hash, status, rev FROM app.write_ledger WHERE user_id = $1 AND install_id = $2 AND op_id = ANY($3)",
@@ -446,49 +538,26 @@ export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, 
       for (const r of rows) prior.set(r.op_id, r);
     }
 
-    const w = new Working(await loadWorld(db, workspaces));
-    first?.(w.view);
-    // Pages that were databases before this upload: trashing, moving or deleting one changes formulas' graph status.
-    const databasePages = new Set(upload.ops.flatMap((op) => namedPage(op) ?? []).filter((id) => w.view.page(id)?.kind === "database"));
-    // Only an upload that makes links reads which link ids and tokens are taken, so others keep their query count.
-    const making = upload.ops.filter((op) => op.table === "page_link" && op.op === "PUT");
-    const links: LinksTaken =
-      making.length === 0 ? { ids: new Set(), hashes: new Set() } : await linksTaken(db, making.map((op) => op.id), making.flatMap((op) => (typeof op.data["token_hash"] === "string" ? [op.data["token_hash"]] : [])));
-    const stamp = new Date(now).toISOString().replace("Z", "000Z");
-    const failedRows = new Set<string>();
-    const results: Result[] = [];
-    const earlier: Earlier = new Map();
-    for (const op of upload.ops) {
-      if (!fresh.has(op.opId)) {
-        const p = prior.get(op.opId)!;
-        results.push(
-          p.hash === op.hash
-            ? { opId: op.opId, status: "duplicate", originalStatus: p.status, ...(p.rev === null ? {} : { rev: p.rev }) }
-            : { opId: op.opId, status: "rejected:payload_mismatch" },
-        );
-        continue;
+    const attempt = (part: Part | null) => applyAll(db, { actor, upload, workspaces, taken, fresh, prior, now, quiet, forGood, part, ...(first === undefined ? {} : { first }) });
+    // `first` may ask about any page, and what it does needn't be repeatable.
+    const part = first === undefined ? partOf(actor, upload) : null;
+    let read: Applied["read"] = part === null ? "all" : "part";
+    let results: Result[];
+    if (part === null) results = await attempt(null);
+    else {
+      // The operations claimed above stay claimed, and the locks held, whichever way it goes.
+      await db.query("SAVEPOINT part_read");
+      try {
+        results = await attempt(part);
+      } catch (error) {
+        if (!(error instanceof NotRead)) throw error;
+        // Slow, and right. Which operations asked for more is worth knowing; whose, or of what, isn't logged.
+        console.warn(`server: an upload needed more pages than it named, and read them all: ${error.message} (${[...new Set(upload.ops.map((op) => `${op.op} ${op.table}`))].join(", ")})`);
+        await db.query("ROLLBACK TO SAVEPOINT part_read");
+        read = "part, then all";
+        results = await attempt(null);
       }
-      let result: Result;
-      if (op.createdAt > now + MAX_SKEW_MS) result = { opId: op.opId, status: "rejected:clock", reason: "the device's clock is ahead of the server's" };
-      else if (now - op.createdAt > MAX_AGE_MS) result = { opId: op.opId, status: "expired" };
-      else if (touchesFailed(op, failedRows)) result = { opId: op.opId, status: "skipped:dependency" };
-      else if (!forGood && deletesPage(op)) result = { opId: op.opId, status: "rejected:forbidden", reason: "pages are deleted for good from the trash, while online" };
-      else if (isDatabaseTable(op.table)) result = await applyDatabase(db, w, actor, upload.installId, op as Op & { table: DatabaseTable }, earlier);
-      else if (isCommentTable(op.table)) result = await applyComment(db, w, actor, op as Op & { table: CommentTable }, quiet);
-      else if (isNotificationTable(op.table)) result = await applyNotification(db, actor, op);
-      else if (op.table === "favorite") result = await applyFavorite(db, w, actor, op);
-      else result = await applyOp(db, w, actor, op as PageOp, taken, links, stamp);
-      // A conflict is settled: the losing source is kept for its author, and later writes go ahead.
-      if (result.status !== "applied" && result.status !== "conflict") for (const k of keysOf(op)) failedRows.add(k);
-      earlier.set(op.opId, { status: result.status, rev: result.rev ?? null });
-      results.push(result);
     }
-
-    await writeOut(db, w);
-    // Formulas' graph status follows every change to a property, a definition or a database page (decision 0053).
-    const reshapes = (op: Op) =>
-      op.table === "database_property" || op.table === "formula_definition" || ((op.table === "page" || op.table === "guest_page") && (op.data["kind"] === "database" || databasePages.has(namedPage(op) ?? "")));
-    if (w.reshaped || upload.ops.some((op, i) => (results[i]!.status === "applied" || results[i]!.status === "conflict") && reshapes(op))) await refreshGraphStatus(db, workspaces);
     if (within !== undefined) await within(db, results);
     const settled = results.filter((r) => fresh.has(r.opId));
     if (settled.length > 0) {
@@ -500,7 +569,7 @@ export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, 
     }
     await db.query("COMMIT");
     const rowWrites = upload.ops.filter((op, i) => results[i]!.status === "applied" && (isDatabaseTable(op.table) || (op.table === "page" && op.data["kind"] === "row"))).length;
-    return { results, queries: count(), rowWrites };
+    return { results, queries: count(), rowWrites, read };
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;
