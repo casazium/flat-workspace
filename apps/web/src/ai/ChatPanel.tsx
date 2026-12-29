@@ -532,7 +532,7 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
             </p>
           ) : (
             <div key={i} className="chat-answer" aria-busy={!entry.done}>
-              {entry.text === "" ? null : <p className="chat-text">{answerText(entry.text, { titleOf: (id) => titleOf?.(id) ?? titles.get(id), pageHref, open: onOpenPage, hasCard: (id) => hasCard(entry, id), writing: !entry.done })}</p>}
+              {entry.text === "" ? null : <p className="chat-text">{answerText(entry.text, { titleOf: (id) => titleOf?.(id) ?? titles.get(id), pageHref, open: onOpenPage, hasCard: (id) => hasCard(entry, id), writing: !entry.done, asked: shown.slice(0, i).map((e) => (e.role === "user" ? e.text : "")).join("\n") })}</p>}
               {entry.cites.length === 0 ? null : (
                 <p className="chat-cites">
                   Read:{" "}

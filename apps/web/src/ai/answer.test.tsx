@@ -263,3 +263,111 @@ describe("a page that is only proposed, as the model names it (decision 0174)", 
     expect(said(`[a](fw-page:p_1 ${"word ".repeat(50)}`, 2, true)).toContain("word word");
   });
 });
+
+/** What only the model knows, left out of its words (decision 0188). */
+describe("an answer without tool names and ids", () => {
+  const PAGE = "p_69wTH7g-rhFSidKBMZ5Mbf";
+  const said = (text: string, writing = false, asked?: string) => {
+    const { container } = render(<p>{answerText(text, { ...(asked === undefined ? {} : { asked }), titleOf: (id) => (id === PAGE ? "Customers" : TITLES[id]), pageHref: (id) => id, open: () => {}, hasCard: (id) => id === PROPOSAL || id === "pr_1", writing })}</p>);
+    return container.firstElementChild!.textContent;
+  };
+  const odd = (id: string, hyphen: string) => id.replaceAll("-", hyphen);
+
+  it("positive: an id written with other hyphens is known all the same", () => {
+    for (const h of ["\u2010", "\u2011", "\u2012", "\u2013", "\u2212"]) {
+      expect(said(`The change is ${odd(PROPOSAL, h)}.`), h).toBe("The change is the card below.");
+      expect(said(`It is in ${odd(PAGE, h)}.`), h).toBe("It is in Customers.");
+    }
+  });
+
+  it("positive: a card's id isn't called one", () => {
+    for (const [text, shown] of [
+      ["The new page id is pr_1.", "The new page is the card below."],
+      ["I proposed a page with ID pr_1.", "I proposed a page."],
+      ["It is proposed under the ID pr_1.", "It is proposed."],
+      ["The new page goes under database ID pr_1.", "The new page goes under the card below."],
+      ["It's page ID pr_1 now.", "It's the card below now."],
+      ["The proposal ID for the database is pr_1.", "The proposal for the database is the card below."],
+      ["The proposed ID is pr_1.", "The proposal is the card below."],
+      ["Its ID is `pr_1`.", "It is the card below."],
+      ["The new row has id pr_1.", "The new row is the card below."],
+      ["The change is proposed as ID pr_1.", "The change is proposed as the card below."],
+      ["The change is proposed as page pr_1.", "The change is proposed as the card below."],
+      ["- buy cake \u2013 id pr_1", "- buy cake"],
+      ["Page ID: **pr_1**", "Page: the card below"],
+      ["Look for the proposed database ID pr_1 there.", "Look for the proposed database there."],
+      [`It has an ID of ${PROPOSAL}.`, "It has the card below."],
+    ] as const)
+      expect(said(text), text).toBe(shown);
+  });
+
+  it("positive: nor is one whose card is under another answer", () => {
+    expect(said(`The page ID is ${PROPOSAL.replace("d9f2", "0000")}.`)).toBe("The page is the proposal.");
+  });
+
+  it("positive: a page named just before its id is named once, with or without the word for what it is", () => {
+    for (const before of ["Customers", "the Customers database", "the Customers page"]) expect(said(`It is in ${before} (${PAGE}).`), before).toBe(`It is in ${before}.`);
+    expect(said(`It is in the database (${PAGE}).`)).toBe("It is in the database (Customers).");
+  });
+
+  it("positive: a tool said in passing goes", () => {
+    for (const [text, shown] of [
+      ["Dana has 5 tasks (get_rows).", "Dana has 5 tasks."],
+      ["Dana has 5 tasks (via `search` and `get_rows`).", "Dana has 5 tasks."],
+      ["I read it using get_rows, get_page and search.", "I read it."],
+      ["I counted using **get_rows** here (**get_rows**).", "I counted here."],
+      ["I checked using get_rows, search found nothing.", "I checked, search found nothing."],
+      ["I counted with get_rows and search for Ann.", "I counted and search for Ann."],
+      ["I read it using `get_rows` and `get_database`, then added.", "I read it, then added."],
+      ["It adds up to 403 using the `summarize_rows` tool.", "It adds up to 403."],
+      ["I read it (get_database, get_rows, and search) first.", "I read it first."],
+      ["I counted them by calling get_rows, then added.", "I counted them, then added."],
+    ] as const)
+      expect(said(text), text).toBe(shown);
+  });
+
+  it("negative: other words, other names and ids of no card stay", () => {
+    for (const text of ["I found it with search and care.", "Results (search) are below.", "Write it using get_rows_now.", "Rows (my_tool).", "The row ID is 42.", "Its ID is pr_9.", "The page id is a code.", "It was sold as page three.", "1990\u20132000", "A co\u2011op"])
+      expect(said(text), text).toBe(text);
+  });
+
+  it("negative: a tool stays where the person asked about tools, as their own AI app has the same ones", () => {
+    const text = "Your app can read rows using get_rows.";
+    for (const asked of ["What can my AI app do over MCP?", "Which tools are there?", "What does get_rows do?"]) expect(said(text, false, asked), asked).toBe(text);
+    expect(said(text, false, "How many rows are there?")).toBe("Your app can read rows.");
+  });
+
+  it("edge case: a dollar sign in the words around an id is only that", () => {
+    expect(said("The proposal ID for the $3 and $& table is pr_1.")).toBe("The proposal for the $3 and $& table is the card below.");
+  });
+
+  it("negative: code stays as written", () => {
+    const code = "```\nrows = get(x) using get_rows (get_rows)\nid is pr_1\n```";
+    expect(said(code)).toContain("using get_rows (get_rows)\nid is pr_1");
+  });
+
+  it("negative: code in a line and a page's title stay as written, and two ids both stay said", () => {
+    expect(said("Run `sync (get_rows)` first, using get_rows.")).toContain("sync (get_rows)");
+    expect(said("Type `page with id pr_1` here.")).toContain("page with id");
+    expect(said("See [Counting using get_rows](fw-page:p_unknown9).")).toContain("Counting using get_rows");
+    expect(said("I made pages with ID pr_1 and pr_1.")).toMatch(/with .*and the card below/);
+  });
+
+  it("edge cases: nothing, an unclosed block, and an id that is cut or runs on", () => {
+    expect(said("")).toBe("");
+    expect(said("```\n(get_rows)")).toContain("(get_rows)");
+    expect(said(`See ${odd(PAGE, "\u2011")}x.`)).not.toContain("Customers");
+  });
+
+  it("edge case: no part of an id with other hyphens shows while it is being written", () => {
+    const whole = `The change is ${odd(PROPOSAL, "\u2011")}`;
+    for (let i = whole.indexOf("pr_") + 4; i < whole.length; i++) expect(said(whole.slice(0, i), true), String(i)).not.toMatch(/pr_|[0-9a-f]{4}/);
+  });
+
+  it("edge case: stays quick with a very long answer", () => {
+    const at = performance.now();
+    said(`${"the page id for ".repeat(3_000)}${" with id".repeat(3_000)}${"(get_rows, ".repeat(3_000)}`);
+    said(`${"p_a-".repeat(25_000)}!`, true);
+    expect(performance.now() - at).toBeLessThan(2_000);
+  });
+});

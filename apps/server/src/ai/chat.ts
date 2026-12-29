@@ -1,5 +1,5 @@
 import { may, type Role } from "@workspace/access";
-import { AiError, BLANK_TURN, bytesOf, chatPrompt, chatTurn, CLAIMED_TURN, claimsChange, costOf, dayOf, EARLIER_STATES, EARLIER_TOOLS, earlierCall, managedCharge, MAX_EARLIER, MAX_MESSAGE, missingTurn, pagesAsked, PromptError, rowsAreMissing, rowsMissing, saysNothing, withoutPage, worstCase, type AssistantTurn, type ModelUsage, type EarlierProposal, type NamedPage, type OpenPage, type ToolCall, type ToolResult, type ToolSpec, type Turn, GARBLED_CALL_TURN, onlyAsks, PROMISED_TURN, promisesChange, todayLine, WRITTEN_CALL_TURN } from "@workspace/ai";
+import { AiError, ALOUD_TURN, BLANK_TURN, bytesOf, chatPrompt, chatTurn, CLAIMED_TURN, claimsChange, costOf, dayOf, EARLIER_STATES, EARLIER_TOOLS, earlierCall, managedCharge, MAX_EARLIER, MAX_MESSAGE, missingTurn, pagesAsked, PromptError, rowsAreMissing, rowsMissing, saysNothing, thinksAloud, withoutPage, worstCase, type AssistantTurn, type ModelUsage, type EarlierProposal, type NamedPage, type OpenPage, type ToolCall, type ToolResult, type ToolSpec, type Turn, GARBLED_CALL_TURN, onlyAsks, PROMISED_TURN, promisesChange, todayLine, WRITTEN_CALL_TURN } from "@workspace/ai";
 import { styleNamed, type NumberStyle } from "@workspace/schema/numbers";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -597,6 +597,10 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
       const open = nothingCanBePrivate() && !/"private"\s*:\s*(?!false\b)/i.test(words);
       return saysNothing(words, open ? offered : offered.filter((t) => READS.has(t.name)), asks);
     };
+    /** Whether this round is only the model thinking (decision 0188). */
+    const aloud = () => thinksAloud(words, offered, asks);
+    /** The tools it has: only those that read, once it is to answer a question it thought aloud about. */
+    let given = offered;
     /**
      * The pages the person named that have no card. Only where this answer proposed the page they go in, or some of
      * them, or wrote them out in words, so that it is a list of new pages; and where nothing may be Private, as a model told to go on may write that
@@ -625,7 +629,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
       if (event.type === "private") refusedPrivate = true;
       if (event.type === "proposal") proposed = true;
       // The second try came to nothing: the first answer was whole, so it comes back, and the tab says what it didn't do.
-      const lost = claim !== null && !proposed && ((event.type === "error" && !TOLD.has(event.code)) || (event.type === "done" && (event.stop !== "end" || wordless())));
+      const lost = claim !== null && !proposed && ((event.type === "error" && !TOLD.has(event.code)) || (event.type === "done" && (event.stop !== "end" || wordless() || aloud())));
       const events: ChatEvent[] = lost ? [{ type: "restart", claim: "back" }, { type: "text", text: claim! }, { type: "done", stop: "end" }] : [event];
       if (!raw.destroyed) raw.write(events.map((e) => `${JSON.stringify(e)}\n`).join(""));
     };
@@ -664,7 +668,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         if (!may(now_.role, "useAi")) return line({ type: "error", code: "guest", message: "guests can't use AI in this workspace" });
 
         const sent = fit(system, turns);
-        const worst = worstCase(model, bytesOf(system, sent, offered) + thought, CHAT_MAX_TOKENS);
+        const worst = worstCase(model, bytesOf(system, sent, given) + thought, CHAT_MAX_TOKENS);
         let id: string;
         try {
           id = await reserveFor(pool, config, { workspaceId: caller.workspaceId, userId: caller.userId, feature: "chat", settings: current, model, worst, now: now() });
@@ -680,7 +684,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         words = "";
         let called: { calls: readonly ToolCall[]; turn: AssistantTurn } | null = null;
         try {
-          for await (const event of provider.stream({ model, system, turns: sent, tools: offered, maxTokens: CHAT_MAX_TOKENS, effort: "medium", signal })) {
+          for await (const event of provider.stream({ model, system, turns: sent, tools: given, maxTokens: CHAT_MAX_TOKENS, effort: "medium", signal })) {
             if (event.type === "text" || event.type === "restart") {
               words = event.type === "text" ? words + event.text : "";
               line(event);
@@ -753,7 +757,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           // stay, and so does all it proposed if it can't.
           const missing = stop === "end" && !toldMissing ? leftOut() : [];
           if (missing.length > 0 && calls + missing.length < MAX_CALLS) {
-            const spoke = !wordless();
+            const spoke = !wordless() && !aloud();
             if (!spoke && words !== "") line({ type: "restart" });
             // A step ends the tab's round, so nothing taken back later takes what it said first.
             line({ type: "step", tool: "create_page" });
@@ -765,7 +769,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           // brought some of them (decision 0182).
           const rows = stop === "end" && toldRows < 2 && !holds(keep) && calls < MAX_CALLS ? rowsLeft(said, asked.lists, asked.changes) : [];
           if (rows.length > 0 && rows.length < leftBefore) {
-            const spoke = !wordless();
+            const spoke = !wordless() && !aloud();
             if (!spoke && words !== "") line({ type: "restart" });
             line({ type: "step", tool: "update_row" });
             quiet = true;
@@ -776,7 +780,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           }
           // It says it changed something and proposed nothing: told once, it proposes it or says so no more (decision 0170).
           // Not where Private was refused: the tab says why nothing was proposed, and the page isn't to come back elsewhere.
-          const mayTell = stop === "end" && (claims === 0 || (claims === 1 && refusedSince)) && !offers() && keep.refused === null && keep.tables.length === 0 && calls < MAX_CALLS;
+          const mayTell = stop === "end" && !aloud() && (claims === 0 || (claims === 1 && refusedSince)) && !offers() && keep.refused === null && keep.tables.length === 0 && calls < MAX_CALLS;
           const claimed = mayTell && claimsChange(words);
           // Not where anything may be meant to be kept from others: told to go on, it may make that where they see it.
           const promised = mayTell && !claimed && !onlyAsks(said) && !SPEAKS_OF_PRIVATE.test(words) && asksOpenly(asks) && promisesChange(words, said);
@@ -801,9 +805,23 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
             // A card says what was proposed, and the tab why nothing Private was; without either there is nothing to see.
             if (!offers() && !refusedPrivate) return line({ type: "error", code: "blank", message: BLANK_AGAIN });
           }
+          // It thought aloud in place of an answer (decision 0188): told once, as above, it answers. Its thoughts may say
+          // what it is to make and for whom, so it goes on only where nothing may be meant to be kept from others, or to
+          // answer a question, which takes no change. Otherwise they stay: they may be an answer after all.
+          const open = asksOpenly(asks);
+          if (stop === "end" && (claim === null || proposed) && !blank && !holds(keep) && calls < MAX_CALLS && (open || onlyAsks(said)) && !SPEAKS_OF_PRIVATE.test(words) && aloud()) {
+            line({ type: "restart" });
+            blank = quiet = true;
+            if (!open) given = offered.filter((t) => READS.has(t.name));
+            turns = [...turns, { role: "assistant", text: "(Thoughts, left out.)" }, ALOUD_TURN];
+            continue;
+          }
           return line({ type: "done", stop });
         }
 
+        // What it thinks before it uses a tool, or that tool's input, isn't part of its answer, which comes later: the
+        // tab takes it back.
+        if (words !== "" && (aloud() || saysNothing(words, offered, asks))) line({ type: "restart" });
         // The model asked for tools: run the readers, turn the writers into proposals, and give it what they came to.
         // Private pages as the person allows them now: they may have withdrawn it while the model was answering.
         const actor: Caller = { ...caller, role: now_.role, privateAllowed: current.mode === "managed" || (await privateAllowed(caller.userId, caller.workspaceId)) };
@@ -873,7 +891,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
             results.push({ callId: call.id, content: CARD_ALREADY, error: true });
             continue;
           }
-          const result = await run(actor, call, offered, line, cited, renames, keep, asked, numbers, family);
+          const result = await run(actor, call, given, line, cited, renames, keep, asked, numbers, family);
           if (!result.error && !READS.has(call.name)) carded.add(same);
           if (result.error && !READS.has(call.name)) refusedSince = true;
           results.push(result);

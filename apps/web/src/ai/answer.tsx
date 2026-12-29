@@ -15,6 +15,8 @@ export type AnswerView = {
   hasCard?: (proposalId: string) => boolean;
   /** Whether more words may come: an id or a mark cut short at the end waits for the rest. */
   writing?: boolean;
+  /** What the person asked in this conversation: their own AI app has the same tools, and they may ask about those by name. */
+  asked?: string;
 };
 
 /** A card's id, or the short one the model knows a new page's card by. */
@@ -24,7 +26,7 @@ const ONLY_PROPOSAL = new RegExp(`^\`?${PROPOSAL}\`?$`, "i");
 /** A space of any kind on one line: models write narrow and unbroken ones too. */
 const SPACE = String.raw`[^\S\n]`;
 /** What may stand before an id in its brackets: "(page ID: p_…)". */
-const LABEL = String.raw`(?:(?:page|row|database|proposal)${SPACE}+)?(?:id\b:?${SPACE}*)?`;
+const LABEL = String.raw`(?:(?:page|row|database|proposal|proposed)${SPACE}+)?(?:id\b:?${SPACE}*)?`;
 /** In order: a block of code, a page link, bold, code, an id in brackets, a proposal's id, a page's id. */
 const PART = new RegExp(
   [
@@ -78,8 +80,76 @@ const widened = (text: string): string =>
     return /[!?;:%»]/.test(after) ? "\u00a0" : " ";
   });
 
+/** Models write other hyphens in an id than it has, and then nothing knows it. */
+const HYPHENS = "\u2010-\u2013\u2212";
+const HYPHENED = new RegExp(`\\b(?:pr_[0-9a-f]{8}(?:[${HYPHENS}-][0-9a-f]{4}){3}[${HYPHENS}-][0-9a-f]{12}|p_[\\w${HYPHENS}-]{22})(?![\\w-])`, "gi");
+const HYPHENED_SO_FAR = new RegExp(`\\bpr?_[\\w${HYPHENS}-]+$`, "i");
+const plainHyphens = (id: string) => id.replace(new RegExp(`[${HYPHENS}]`, "g"), "-");
+/** Chat's tools, which a person doesn't know by name. */
+const marked = (names: string) => `(?:\\*\\*|\`)?(?:${names})(?:\\*\\*|\`)?(?![\\w-])`;
+const NAMES = "list_pages|get_page|get_database|get_rows|summarize_rows|app_help|create_page|create_database|create_row|update_row|update_page|append_to_page|rename_page";
+const TOOL = marked(`search|${NAMES}`);
+/** "search" is a word too: "using get_rows, search found nothing". After another, it is a tool where nothing follows it. */
+const NEXT_TOOL = `(?:${marked(NAMES)}|\`search\`|search(?=\\s*(?:[.,;:!?)]|$|\\n)))`;
+const TOOLS = String.raw`${TOOL}(?:(?:,${SPACE}and|,|${SPACE}and)${SPACE}${NEXT_TOOL})*`;
+/** "(get_rows)", and "using `get_rows` and `search`": what was done is said without them. */
+const TOOLS_USED = [
+  new RegExp(String.raw`${SPACE}?[(](?:(?:using|via|with|from|by)${SPACE})?${TOOLS}[)]`, "g"),
+  new RegExp(String.raw`${SPACE}(?:and${SPACE}ran|using|via|with|through|by${SPACE}(?:calling|running|using))${SPACE}(?:the${SPACE})?${TOOLS}(?:${SPACE}(?:tools?|functions?|calls?)\b)?`, "g"),
+];
+const ABOUT_TOOLS = /\b(?:mcp|api|tools?)\b|\w_\w/i;
+/** A card's id where a sentence speaks of it as one, in the ways models do; and what is said in its place, "$3" being the id. */
+const CARD_ID = String.raw`((?:\*\*|${"`"})?${PROPOSAL}(?:\*\*|${"`"})?)`;
+const THING = "(?:page|row|database|proposal|proposed)";
+const ID_WORDS: ReadonlyArray<readonly [RegExp, string]> = [
+  // "a page with ID pr_1"; "proposed under the ID pr_1"; "buy cake – id pr_…". Not the first of several.
+  [new RegExp(String.raw`(${SPACE}with${SPACE}(?:the${SPACE}|an${SPACE})?|${SPACE}[–—-]${SPACE})(${THING}${SPACE})?id:?${SPACE}${CARD_ID}(?!,?${SPACE}?(?:and|or)?${SPACE}[*${"`"}]*pr_)`, "gi"), ""],
+  [new RegExp(String.raw`(\bproposed)${SPACE}under()${SPACE}(?:the${SPACE}|an${SPACE})?(?:${THING}${SPACE})?id:?${SPACE}${CARD_ID}`, "gi"), "$1"],
+  // "The change is proposed as ID pr_…"; "The new row has id pr_…".
+  [new RegExp(String.raw`(${SPACE}as)${SPACE}(${THING}${SPACE})?(?:id:?${SPACE})?${CARD_ID}`, "gi"), "$1 $3"],
+  [new RegExp(String.raw`(${SPACE})has${SPACE}(${THING}${SPACE})?id:?${SPACE}${CARD_ID}`, "gi"), "$1is $3"],
+  // "Its ID is pr_1".
+  [new RegExp(String.raw`(\bit)s${SPACE}(${THING}${SPACE})?id${SPACE}is:?${SPACE}${CARD_ID}`, "gi"), "$1 is $3"],
+  // "The proposed ID is pr_1".
+  [new RegExp(String.raw`(\bpropos)ed${SPACE}id(${SPACE}is:?${SPACE}|:${SPACE})${CARD_ID}`, "gi"), "$1al$2$3"],
+  // "The new page id is pr_1"; "Page ID: pr_1"; "The proposal ID for the table is pr_…". In brackets, all of it goes below.
+  [new RegExp(String.raw`((?:^|[^(\w])${THING})${SPACE}id((?:${SPACE}for${SPACE}[^.\n]{1,60}?)?${SPACE}is:?${SPACE}|:${SPACE})${CARD_ID}`, "gi"), "$1$2$3"],
+  // "for the proposed database ID pr_…"; "It goes under database ID pr_…".
+  [new RegExp(String.raw`(\bthe${SPACE}(?:new${SPACE}|proposed${SPACE})?(?:page|row|database))${SPACE}id()${SPACE}${CARD_ID}`, "gi"), "$1"],
+  [new RegExp(String.raw`()()\b(?:page|row|database)${SPACE}id${SPACE}${CARD_ID}`, "gi"), "$3"],
+  // "It has an ID of pr_…".
+  [new RegExp(String.raw`(${SPACE})(?:an?|the)${SPACE}id()(?:${SPACE}of|:)?${SPACE}${CARD_ID}`, "gi"), "$1$3"],
+];
+/** What stays as written: a block of code, code in a line, and a link with its title. */
+const KEPT = /```[^]*?(?:```|$)|`[^`\n]+`|\[[^\]\n]{1,500}\]\([^\n)]{1,250}\)/g;
+/** Code in a line that is only a tool or an id, as a model marks them: that is no code to a person. */
+const ONLY_NAMED = new RegExp(`^(?:${TOOL}|\`(?:pr|p)_[\\w-]+\`)$`);
+/** The words without what only the model knows: its tools, and ids as ids (decision 0188). */
+function untechnical(text: string, view: AnswerView): string {
+  // Short, it may be anything: a new page's card only where there are that many.
+  const isCard = (id: string) => !/^pr_\d{1,2}$/i.test(id) || view.hasCard?.(id.toLowerCase()) === true;
+  const used = ABOUT_TOOLS.test(view.asked ?? "") ? [] : TOOLS_USED;
+  const tidy = (words: string): string => {
+    let out = words;
+    for (const tools of used) out = out.replace(tools, (whole) => (whole.includes("_") ? "" : whole));
+    for (const [said, instead] of ID_WORDS)
+      out = out.replace(said, (whole: string, one: string, two: string | undefined, id: string) => (isCard(id.replace(/[*`]/g, "")) ? instead.replace(/\$([123])/g, (_, n: string) => [one, two ?? "", id][Number(n) - 1]!) : whole));
+    return out;
+  };
+  let known = text.replace(/```[^]*?(?:```|$)|[^]+?(?=```|$)/g, (part) => (part.startsWith("```") ? part : part.replace(HYPHENED, plainHyphens)));
+  if (view.writing === true) known = known.slice(0, -60) + known.slice(-60).replace(HYPHENED_SO_FAR, plainHyphens);
+  let out = "";
+  let from = 0;
+  for (const kept of known.matchAll(KEPT)) {
+    if (ONLY_NAMED.test(kept[0])) continue;
+    out += tidy(known.slice(from, kept.index)) + kept[0];
+    from = kept.index + kept[0].length;
+  }
+  return out + tidy(known.slice(from));
+}
+
 export function answerText(text: string, view: AnswerView): ReactNode[] {
-  const wide = widened(text);
+  const wide = untechnical(widened(text), view);
   return parts(view.writing === true ? settled(wide) : wide, view);
 }
 
@@ -164,7 +234,8 @@ function parts(text: string, view: AnswerView): ReactNode[] {
       if (/^pr_/i.test(bracketed)) shown = [];
       else if (title !== undefined) {
         // Said once, where the title or a link to the page stands just before it.
-        const told = says(text.slice(Math.max(0, at - title.length - 20), at), title) || text.slice(Math.max(0, at - 90), at).replace(/\*+$/, "").endsWith(`](fw-page:${bracketed})`);
+        const before = text.slice(Math.max(0, at - title.length - 20), at);
+        const told = says(before, title) || says(before.replace(/\s(?:page|database|table|row)$/i, ""), title) || text.slice(Math.max(0, at - 90), at).replace(/\*+$/, "").endsWith(`](fw-page:${bracketed})`);
         shown = told ? [] : [open, link(at, bracketed, title), close];
       } else if (isMade(bracketed) && !called) shown = [];
     } else if (bare !== undefined && !joined) {

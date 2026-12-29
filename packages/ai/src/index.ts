@@ -7,6 +7,7 @@ export * from "./earlier.ts";
 export * from "./claims.ts";
 export * from "./promises.ts";
 export * from "./blank.ts";
+export * from "./aloud.ts";
 export * from "./pages.ts";
 export * from "./today.ts";
 export { anthropicProvider, BINDING_BETA, FALLBACK_BETA, MAX_RETRIES, TIMEOUT_MS, type AnthropicOptions } from "./anthropic.ts";
