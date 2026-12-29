@@ -5,7 +5,7 @@
  */
 const DONE = "added|created|renamed|updated|changed|edited|deleted|removed|moved|inserted|appended|replaced|proposed|saved|rewrote";
 const KEPT = "row|page|database|table|title|column|property|heading|paragraph|section|entry|record|cell|block|proposal";
-const THING = `(?:${KEPT}|line|change)s?|properties|entries`;
+export const THING = `(?:${KEPT}|line|change)s?|properties|entries`;
 /** Also said of an answer's own words ("I made a list"), so only of something that lives in the workspace. */
 const LOOSE = "made|put|wrote|written|set";
 const HOW = "(?:(?:also|now|just|already|then|successfully|since|gone ahead and|went ahead and) )*";
@@ -40,8 +40,9 @@ const PLACED = any(`\\b(?:new|titled|called|named|as an?|to (?:the|your|that|thi
 /** At most this much of an answer is read. */
 const MOST = 20_000;
 
-export function claimsChange(answer: string): boolean {
-  const plain = answer
+/** An answer without its code, marks, links and quoted titles. */
+function plainOf(answer: string): string {
+  return answer
     .slice(0, MOST)
     .replace(/```[^]*?(?:```|$)/g, " ")
     .replace(/[\u2018\u2019]/g, "'")
@@ -49,7 +50,17 @@ export function claimsChange(answer: string): boolean {
     .replace(/\*\*|[✅✓✔\ufe0f]/g, "")
     // A title may hold any words: "Friday", or "I added a page".
     .replace(/\[[^\]\n]{1,500}\]\([^)\s]{1,200}\)|[“"][^”"\n]{1,500}[”"]|`[^`\n]{1,500}`/g, "X");
-  return plain
+}
+/** An answer's sentences and lines, each with the mark it ends on. */
+export function wordsOf(answer: string): string[] {
+  const parts = plainOf(answer).split(/([.!?](?=\s|$))|\n+/);
+  const sentences: string[] = [];
+  for (let i = 0; i < parts.length; i += 2) sentences.push(`${(parts[i] ?? "").trim().slice(0, 500)}${parts[i + 1] ?? ""}`);
+  return sentences.filter((s) => /\p{L}/u.test(s));
+}
+
+export function claimsChange(answer: string): boolean {
+  return plainOf(answer)
     .split(/[.!?:;](?=\s|$)|\n+/)
     // What would be so if something were done isn't done.
     .map((s) => s.trim().slice(0, 500).replace(/\badded up\b/gi, "summed").replace(/\b(?:if|unless|whether|once)\b.*$/i, ""))

@@ -387,7 +387,8 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
           update((a) => ({ ...a, text, step: null }));
         } else if (line.type === "restart") {
           // The round's words start again, a paragraph of their own as before.
-          if (line.claim === "again") first = { whole: text_, before: text_.slice(0, round) };
+          // Asked for again twice (decision 0182), it is still the first that comes back.
+          if (line.claim === "again") first ??= { whole: text_, before: text_.slice(0, round) };
           text_ = line.claim === "back" && first !== null ? first.before : text_.slice(0, round);
           round = text_.length;
           between = true;
@@ -559,6 +560,7 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
                     p={p}
                     outer={outerId(p.proposal) === null || outer?.made ? null : { title: proposalName(outer?.proposal), gone: outer === undefined || outer.state === "discarded" || outer.state === "changed" }}
                     inside={inside.length}
+                    insideTables={inside.some((i) => i.proposal.tool === "create_database")}
                     insideSaid={inside.some((i) => saidPrivate(i.proposal))}
                     onApplyAll={() => void applyAll(p, inside, outer?.made ?? null)}
                     other={entry.asked === undefined || entry.proposals.some((o) => o.made !== null && o.made === p.proposal.input["parentId"]) ? null : elsewhere(p.proposal, entry.asked)}
@@ -671,9 +673,9 @@ const proposalName = (p: ChatProposal | undefined): string => (p !== undefined &
 /** Whether chat called this new page Private, though it goes where others see it (decision 0174). */
 const saidPrivate = ({ preview: v }: ChatProposal): boolean => "saidPrivate" in v && v.saidPrivate === true && !v.private;
 
-type CardProps = { p: Proposed; /** The page it goes inside, while that isn't made: `gone` when it won't be. */ outer: { title: string; gone: boolean } | null; /** How many cards still to apply go inside this one. */ inside: number; /** Whether chat called one of those Private, though others will see it. */ insideSaid: boolean; onApplyAll: () => void; /** What the person asked for, in their words. */ asked: string; /** The title of the page it changes, where that isn't the one open when it was asked for. */ other: string | null; busy: boolean; /** Whether the answer it came in is still being written. */ writing: boolean; onApply: () => void; onDiscard: () => void; onSwitch: (other: ChatProposal) => void; onAgain: () => void; pageHref: (pageId: string) => string; onOpenPage: (pageId: string) => void };
+type CardProps = { p: Proposed; /** The page it goes inside, while that isn't made: `gone` when it won't be. */ outer: { title: string; gone: boolean } | null; /** How many cards still to apply go inside this one. */ inside: number; /** Whether one of those is a database. */ insideTables: boolean; /** Whether chat called one of those Private, though others will see it. */ insideSaid: boolean; onApplyAll: () => void; /** What the person asked for, in their words. */ asked: string; /** The title of the page it changes, where that isn't the one open when it was asked for. */ other: string | null; busy: boolean; /** Whether the answer it came in is still being written. */ writing: boolean; onApply: () => void; onDiscard: () => void; onSwitch: (other: ChatProposal) => void; onAgain: () => void; pageHref: (pageId: string) => string; onOpenPage: (pageId: string) => void };
 
-function ProposalCard({ p, outer, inside, insideSaid, onApplyAll, asked, other, busy, writing, onApply, onDiscard, onSwitch, onAgain, pageHref, onOpenPage }: CardProps) {
+function ProposalCard({ p, outer, inside, insideTables, insideSaid, onApplyAll, asked, other, busy, writing, onApply, onDiscard, onSwitch, onAgain, pageHref, onOpenPage }: CardProps) {
   const v = p.proposal.preview;
   const title = proposalTitle(p.proposal);
   const warning = useId();
@@ -749,7 +751,7 @@ function ProposalCard({ p, outer, inside, insideSaid, onApplyAll, asked, other, 
                 onApplyAll();
               })}
             >
-              Apply all {inside + 1} pages
+              Apply all {inside + 1}{insideTables ? "" : " pages"}
             </button>
           ) : null}
           <button type="button" className="link" onClick={once(onDiscard)} disabled={held || p.state === "applying"}>

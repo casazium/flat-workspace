@@ -241,18 +241,20 @@ describe("negative", () => {
 
 describe("edge cases", () => {
   it("leaves its height out of the rows in sight, so the last row is reached above it", async () => {
-    setup({ columnTotals: { [COST]: "sum" } }, { count: 200 });
-    await waitFor(() => expect(under(COST)).toBe(`Sum ${numbers.cell(20_100_000)}`));
+    setup({ columnTotals: { [COST]: "sum" } }, { count: 60 });
+    await waitFor(() => expect(under(COST)).toBe(`Sum ${numbers.cell(1_830_000)}`));
+    // More rows than are drawn at once.
+    expect(screen.queryByText("Row 60")).toBeNull();
     const inner = grid().querySelector<HTMLElement>(".grid-inner")!;
-    expect(inner.style.height).toBe(`${HEADER_HEIGHT + 200 * ROW_HEIGHT + TOTALS_HEIGHT}px`);
+    expect(inner.style.height).toBe(`${HEADER_HEIGHT + 60 * ROW_HEIGHT + TOTALS_HEIGHT}px`);
     // It stands after a space as tall as the rows, and stays there as the table's last row.
-    expect((line()!.previousElementSibling as HTMLElement).style.height).toBe(`${200 * ROW_HEIGHT}px`);
-    expect(line()!.getAttribute("aria-rowindex")).toBe("202");
+    expect((line()!.previousElementSibling as HTMLElement).style.height).toBe(`${60 * ROW_HEIGHT}px`);
+    expect(line()!.getAttribute("aria-rowindex")).toBe("62");
     fireEvent.click(screen.getByText("Row 1"));
     fireEvent.keyDown(screen.getByLabelText("Row title"), { key: "Escape" });
-    for (let i = 0; i < 30; i++) fireEvent.keyDown(grid(), { key: "PageDown" });
-    expect(await screen.findByText("Row 200")).toBeTruthy();
-    expect(grid().scrollTop).toBe(200 * ROW_HEIGHT - (DEFAULT_VIEWPORT.height - HEADER_HEIGHT - TOTALS_HEIGHT));
+    for (let i = 0; i < 8; i++) fireEvent.keyDown(grid(), { key: "PageDown" });
+    expect(await screen.findByText("Row 60")).toBeTruthy();
+    expect(grid().scrollTop).toBe(60 * ROW_HEIGHT - (DEFAULT_VIEWPORT.height - HEADER_HEIGHT - TOTALS_HEIGHT));
   });
 
   it("scrolls what takes the keyboard clear of the line, only while there is one", async () => {

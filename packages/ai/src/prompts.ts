@@ -147,6 +147,12 @@ export const CLAIMED_TURN: UserTurn = {
   text: "(From the app, not the person: your answer says something was added, changed or proposed, but you called no tool for it, so nothing was, and the person sees nothing to apply. If they asked for a change, propose it now by calling the tool. If they only asked a question, answer it again in full without saying you changed or proposed anything: \"add the incomes\" asks for a sum, not a row. If those words tell of something else, as a text they asked for may, give the same answer again. Write nothing about this note.)",
 };
 
+/** The same when it only says what it is going to change (decision 0182). */
+export const PROMISED_TURN: UserTurn = {
+  role: "user",
+  text: "(From the app, not the person: your answer tells of a change, but you called no tool for it, so nothing is proposed and the person sees nothing to apply. Words in your answer make nothing. If they asked for it, make it now by calling the tool, with everything written out in the call. If they only asked a question, answer it again without telling of a change. If those words are of something else, as a text they asked for may be, give the same answer again. Write nothing about this note.)",
+};
+
 /** What the model is told, once in an answer, when it ended without saying anything (decision 0175). The person never sees it. */
 export const BLANK_TURN: UserTurn = {
   role: "user",

@@ -1,5 +1,5 @@
 import { AiError } from "./errors.ts";
-import { BLANK_TURN, CLAIMED_TURN, WRITTEN_CALL_TURN } from "./prompts.ts";
+import { BLANK_TURN, CLAIMED_TURN, PROMISED_TURN, WRITTEN_CALL_TURN } from "./prompts.ts";
 import type { ModelUsage, Provider, StopReason, StreamEvent, StreamRequest, ToolCall } from "./types.ts";
 
 /**
@@ -116,7 +116,7 @@ function chatScript(request: StreamRequest): Step[] {
   const said = lastWords(request);
   const { rounds } = said;
   // Told it wrote a call as text, claimed a change or said nothing: the person's message is the one before.
-  const told = said.text === WRITTEN_CALL_TURN.text || said.text === CLAIMED_TURN.text || said.text === BLANK_TURN.text;
+  const told = said.text === WRITTEN_CALL_TURN.text || said.text === CLAIMED_TURN.text || said.text === PROMISED_TURN.text || said.text === BLANK_TURN.text;
   const text = told ? (request.turns.filter((t) => t.role === "user").at(-2)?.text ?? "") : said.text;
   const open = /\(The page I have open: ([\w-]+)/.exec(text)?.[1] ?? null;
   const words = text.replace(/\n\n\(The page I have open: [^)]+\)$/, "").replace(/\[\[\w+\]\]/g, "").trim();

@@ -1,5 +1,5 @@
 import { may, type Role } from "@workspace/access";
-import { AiError, BLANK_TURN, bytesOf, chatPrompt, chatTurn, CLAIMED_TURN, claimsChange, costOf, dayOf, EARLIER_STATES, EARLIER_TOOLS, earlierCall, managedCharge, MAX_EARLIER, MAX_MESSAGE, missingTurn, pagesAsked, PromptError, rowsAreMissing, rowsMissing, saysNothing, withoutPage, worstCase, type AssistantTurn, type ModelUsage, type EarlierProposal, type NamedPage, type ToolCall, type ToolResult, type ToolSpec, type Turn, GARBLED_CALL_TURN, todayLine, WRITTEN_CALL_TURN } from "@workspace/ai";
+import { AiError, BLANK_TURN, bytesOf, chatPrompt, chatTurn, CLAIMED_TURN, claimsChange, costOf, dayOf, EARLIER_STATES, EARLIER_TOOLS, earlierCall, managedCharge, MAX_EARLIER, MAX_MESSAGE, missingTurn, pagesAsked, PromptError, rowsAreMissing, rowsMissing, saysNothing, withoutPage, worstCase, type AssistantTurn, type ModelUsage, type EarlierProposal, type NamedPage, type ToolCall, type ToolResult, type ToolSpec, type Turn, GARBLED_CALL_TURN, onlyAsks, PROMISED_TURN, promisesChange, todayLine, WRITTEN_CALL_TURN } from "@workspace/ai";
 import { styleNamed, type NumberStyle } from "@workspace/schema/numbers";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -36,6 +36,7 @@ import {
   MAX_TITLE,
 } from "../agent/tools.ts";
 import { given } from "./given.ts";
+import { atTop, idsIn, namesTop, rowsLeft, rowsLeftTurn, withIds, type RowChange, type RowList } from "./meant.ts";
 import { CHAT_TOOLS, OLDER_CHAT_TOOLS, WRITE_NAMES } from "../agent/specs.ts";
 import type { AiConfig } from "../config.ts";
 import { AiRefusal, chargeReserved, settle } from "./meter.ts";
@@ -167,7 +168,7 @@ type Renames = { round: number; readonly of: Map<string, Renamed> };
 type Held = { /** The first round it was refused in: later ones wait for it. */ readonly round: number; readonly title: string | null; readonly heading: string | null; /** From a call too broken to tell what it was: a Private page may be what comes back, too. */ readonly unknown: boolean };
 type KeepPrivate = { refused: number | null; onlyAsked: boolean; /** Tables meant for Private that were refused or sent back, until each is offered there. */ tables: Held[]; /** This round's calls that ask for Private, or for a place under the person's own Private pages. */ meant: ReadonlySet<ToolCall>; readonly titles: Set<string | null>; readonly texts: Set<string | null> };
 /** The round in which an answer's new pages without text, or with a line of it, were asked about; and the person's message. */
-type Asked = { noText: number | null; /** The same for tables of one column. */ oneColumn: number | null; /** The same for a table a few rows short of what the person asked for, and that table: it is shown if no better one comes (decision 0179). */ rows: number | null; short: { proposal: Proposal; title: string | null; top: string; round: number } | null; readonly said: string; /** All they wrote in this conversation. */ readonly asks: string; /** Rows' titles that looked cut short, and in which round. */ readonly cut: Map<string, number>; /** Pages the model called Private for no reason that others will see: the calls it was left out of, and whether the next one is such a page. */ readonly strays: { calls: Set<ToolCall>; next: boolean }; /** The pages it proposed again with other text, each by title and place: the wordings it was asked about, and in which round. */ readonly twice: Map<string, Array<{ text: string; round: number }>> };
+type Asked = { noText: number | null; /** The rows read by conditions, each list whole, and the changes to rows proposed. */ readonly lists: RowList[]; readonly changes: RowChange[]; /** The change last proposed to each row, as it is stored. */ readonly last: Map<string, string>; /** The same for tables of one column. */ oneColumn: number | null; /** The same for a table a few rows short of what the person asked for, and that table: it is shown if no better one comes (decision 0179). */ rows: number | null; short: { proposal: Proposal; title: string | null; top: string; round: number } | null; readonly said: string; /** All they wrote in this conversation. */ readonly asks: string; /** Rows' titles that looked cut short, and in which round. */ readonly cut: Map<string, number>; /** Pages the model called Private for no reason that others will see: the calls it was left out of, and whether the next one is such a page. */ readonly strays: { calls: Set<ToolCall>; next: boolean }; /** The pages it proposed again with other text, each by title and place: the wordings it was asked about, and in which round. */ readonly twice: Map<string, Array<{ text: string; round: number }>> };
 /** The new pages this answer has proposed, by their cards' ids: another may be put inside one (decision 0173). */
 type Family = Map<string, { title: string; /** Its id for the model: "pr_1" for the first. */ short: string; private: boolean; /** What it goes inside: a proposed page's card, a page, or nothing. */ place: string | null; text: string; round: number }>;
 /** A page's letters and digits: written again, a model changes a mark or a space. */
@@ -182,7 +183,7 @@ export function insideIt(family: Family, id: string, under: string | null): { pr
   const { title, short } = family.get(id)!;
   const outer = under === null ? undefined : family.get(under);
   const to = outer ?? { title, short };
-  return { proposed: outer !== undefined && proposedAs(family, title)?.id === id && !/^\s*(?:none|null)?\s*$/i.test(title) ? title : short, note: `Any other new page that belongs inside ${JSON.stringify(to.title)} takes parentId "${to.short}". If one is still missing, call create_page for it now; there is no need to search or list pages first.` };
+  return { proposed: outer !== undefined && proposedAs(family, title)?.id === id && !/^\s*(?:none|null)?\s*$/i.test(title) ? title : short, note: `Any other new page or database that belongs inside ${JSON.stringify(to.title)} takes parentId "${to.short}". If one is still missing, call create_page for it now; there is no need to search or list pages first.` };
 }
 /** What it reads when it proposes the same page again, word for word: what there is, since it has lost count. */
 export const PROPOSED_ALREADY = "Nothing was proposed: this answer already has a card for this page. Don't propose it again. The new pages it has so far:";
@@ -204,10 +205,16 @@ export const NOT_ASKED_PRIVATE = "Nothing was proposed yet: the person didn't as
 const KEPT_FROM_OTHERS = /priva|person(?:al|n)|secre|confid|sensitiv|diary|journal|salar|medic|health|password|invisib|restrict|unshar|unlist|\b(?:me|myself|mine|my|i|i'm|us|our|ours|we|team|teammates?|colleagues?|coworkers?|everyone|everybody|anyone|anybody|someone|others?|people|boss|manager|staff|only|alone|between|except|keep|hide|hidden|hiding|visible|visibility|see|seen|shar(?:e|ed|ing)|public|nobody|no[ -]one|not|(?:do|ca|wo|should|must)n['’]?t|cannot|just for|lock(?:ed)?|access|never|without|nur|mich|mir)\b/i;
 /** "A page called Team handbook": there it is part of a name, and says nothing of who may see it. */
 const TEAM_IN_A_NAME = /\b(pages? (?:called|named|titled)) ["“']?team(?= [a-z])/gi;
+/** "Make me a page": who asks, not who may see it. */
+const MAKE_ME = /\b(make|build|create|give|write) me(?= an? )/gi;
 /** Whether what the person wrote surely asks for nothing Private: only told of English, and not where a word leaves a doubt. */
 export const nothingPrivate = (asks: string): boolean => /\b(?:the|and|with|about)\b/i.test(asks) && !/[^\p{Script=Latin}\P{L}]|[à-öø-ÿ]/iu.test(asks) && !KEPT_FROM_OTHERS.test(asks.replace(TEAM_IN_A_NAME, "$1"));
+/** The same of what may be told to go on (decision 0182): English by more words, though none that another language has too. */
+export const asksOpenly = (asks: string): boolean => /\b(?:the|and|with|about|this|from|make|build|add|create an?|set up)\b/i.test(asks) && !/[^\p{Script=Latin}\P{L}]|[à-öø-ÿ]/iu.test(asks) && !KEPT_FROM_OTHERS.test(asks.replace(TEAM_IN_A_NAME, "$1").replace(MAKE_ME, "$1"));
+/** What it reads when it asks for something Private inside a page that others will see. */
+const NOT_PRIVATE_THERE = "The page it goes inside will be seen by others, so it can't be Private. Leave out parentId to put it in Private, or leave out private.";
 /** What it reads when a page names one above it that isn't there: that one may only be asked for in the same calls. */
-export const PROPOSE_FIRST = "To go inside a new page, propose that page first, then call create_page for this one with the id that page's card gives as its parentId.";
+export const PROPOSE_FIRST = "To go inside a new page, propose that page first, then make this call again with the id that page's card gives as its parentId.";
 /**
  * The proposed page a new one is to go inside, named by its card's id, or by its title where only one has it: calls
  * made together are written before any card has an id.
@@ -219,6 +226,15 @@ function proposedAs(family: Family | null, parentId: unknown): { id: string; tit
   if (known !== undefined) return { id: known[0], ...known[1] };
   const named = wanted === null ? [] : [...family].filter(([, page]) => textKey(page.title) === wanted);
   return named.length === 1 ? { id: named[0]![0], ...named[0]![1] } : null;
+}
+/** A page to go inside that isn't there, with what the model can do about it, where the tab can put one inside another. */
+const notThere = (error: ToolError, family: Family | null): ToolError =>
+  family === null ? error : new ToolError("not_found", `${error.message}. ${PROPOSE_FIRST}${family.size === 0 ? "" : ` Proposed so far: ${pagesOf(family)}.`}`);
+/** Whether a row of the table is named in what a call would write, in any form. */
+export function sharesRows(csv: unknown, input: unknown): boolean {
+  const text = JSON.stringify(input ?? null).toLowerCase();
+  const names = String(csv).split(/\r?\n/).slice(1).map((row) => (/^\s*"?([^",]*)/.exec(row)?.[1] ?? "").trim().toLowerCase());
+  return names.some((name) => name.length > 1 && text.includes(JSON.stringify(name).slice(1, -1)));
 }
 /** A title or text to compare by; one with no words matches nothing. */
 const textKey = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value.trim().toLowerCase() : null);
@@ -529,6 +545,13 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     let words = "";
     /** An answer that claimed a change it didn't propose, once the model was told so. */
     let claim: string | null = null;
+    /** How often it was told so: again only when it then made a call, which was refused. */
+    let claims = 0;
+    let refusedSince = false;
+    /** Whether it was told, in this answer, which rows it left out. */
+    let toldRows = 0;
+    /** How many rows were left when it was last told. */
+    let leftBefore = Infinity;
     /** Whether it was told, in this answer, that it said nothing; and whether nothing has come of that yet. */
     let blank = false;
     let quiet = false;
@@ -569,7 +592,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         line({ type: "proposal", proposal: short.proposal });
       }
       // Asked to go on, it couldn't: what it proposed before stands as a whole answer.
-      const event: ChatEvent = (quiet || toldMissing) && proposed && given.type === "error" && !TOLD.has(given.code) ? { type: "done", stop: "end" } : given;
+      const event: ChatEvent = (quiet || toldMissing || toldRows > 0) && proposed && given.type === "error" && !TOLD.has(given.code) ? { type: "done", stop: "end" } : given;
       if (event.type === "step" || event.type === "text") quiet = false;
       if (event.type === "private") refusedPrivate = true;
       if (event.type === "proposal") proposed = true;
@@ -584,7 +607,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     const renames: Renames = { round: 0, of: new Map() };
     const family: Family | null = families ? new Map() : null;
     const keep: KeepPrivate = { refused: null, onlyAsked: false, tables: [], meant: new Set(), titles: new Set(), texts: new Set() };
-    const asked: Asked = { noText: null, oneColumn: null, rows: null, short: null, said: said.toLowerCase(), asks, cut: new Map(), strays: { calls: new Set(), next: false }, twice: new Map() };
+    const asked: Asked = { noText: null, lists: [], changes: [], last: new Map(), oneColumn: null, rows: null, short: null, said: said.toLowerCase(), asks, cut: new Map(), strays: { calls: new Set(), next: false }, twice: new Map() };
     /** The calls that came to a card, as they were made. */
     const carded = new Set<string>();
     let calls = 0;
@@ -679,6 +702,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           for (const one of garbledCalls(raw_)) {
             const kind = databases ? garbledKind(one) : "page";
             if (kind === null || !(await mayBePrivate(pool, caller, one, nothingCanBePrivate()))) continue;
+            if (asked.short !== null && /private["'\s]*[:=]/i.test(String(one)) && !(asked.short.proposal.preview as DatabasePreview).private && sharesRows(asked.short.proposal.input["csv"], one)) asked.short = null;
             if (kind !== "page") keep.tables.push({ round: renames.round, title: null, heading: null, unknown: kind === "unknown" });
             if (kind !== "table") {
               if (keep.refused === null) keep.onlyAsked = true;
@@ -709,12 +733,31 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
             turns = [...turns, { role: "assistant", text: spoke ? words.trim() : "(No answer.)" }, missingTurn(missing)];
             continue;
           }
+          // Asked to change all the rows that fit, it changed some of them: told which are left, and once more if that
+          // brought some of them (decision 0182).
+          const rows = stop === "end" && toldRows < 2 && !holds(keep) && calls < MAX_CALLS ? rowsLeft(said, asked.lists, asked.changes) : [];
+          if (rows.length > 0 && rows.length < leftBefore) {
+            const spoke = !wordless();
+            if (!spoke && words !== "") line({ type: "restart" });
+            line({ type: "step", tool: "update_row" });
+            quiet = true;
+            toldRows++;
+            leftBefore = rows.length;
+            turns = [...turns, { role: "assistant", text: spoke ? words.trim() : "(No answer.)" }, rowsLeftTurn(rows, MAX_CALLS - calls)];
+            continue;
+          }
           // It says it changed something and proposed nothing: told once, it proposes it or says so no more (decision 0170).
           // Not where Private was refused: the tab says why nothing was proposed, and the page isn't to come back elsewhere.
-          if (stop === "end" && claim === null && !offers() && !stands && keep.refused === null && keep.tables.length === 0 && calls < MAX_CALLS && claimsChange(words)) {
-            claim = words;
+          const mayTell = stop === "end" && (claims === 0 || (claims === 1 && refusedSince)) && !offers() && keep.refused === null && keep.tables.length === 0 && calls < MAX_CALLS;
+          const claimed = mayTell && claimsChange(words);
+          // Not where anything may be meant to be kept from others: told to go on, it may make that where they see it.
+          const promised = mayTell && !claimed && !onlyAsks(said) && !SPEAKS_OF_PRIVATE.test(words) && asksOpenly(asks) && promisesChange(words, said);
+          if ((claimed && !stands) || promised) {
+            claim ??= words;
+            claims++;
+            refusedSince = false;
             line({ type: "restart", claim: "again" });
-            turns = [...turns, { role: "assistant", text: words }, CLAIMED_TURN];
+            turns = [...turns, { role: "assistant", text: words }, claimed ? CLAIMED_TURN : PROMISED_TURN];
             continue;
           }
           // It ended without a word: told once, it finishes. Not where anything was meant for Private: told to go on, it may
@@ -742,10 +785,14 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         // it would be refused.
         const stray = new Set<ToolCall>();
         mayKnowPrivate ||= caller.privateAllowed || actor.privateAllowed;
-        const kinds = called.calls.map((call) => (mayKnowPrivate || !nothingPrivate(asks) || holds(keep) ? null : strayPrivate(call, family)));
+        // As they were meant, before anything is read of them (decision 0182).
+        const known = idsIn(turns);
+        let asMeant = called.calls.map((c) => withIds(c, known));
+        if (asMeant.some((c) => namesTop(inputOf(c)["parentId"])) && (await rootIsTop(caller, asMeant, family, keep))) asMeant = asMeant.map(atTop);
+        const kinds = asMeant.map((call) => (mayKnowPrivate || !nothingPrivate(asks) || holds(keep) ? null : strayPrivate(call, family)));
         // One that is meant beside them, a database too, may have the same words.
-        const sure = called.calls.every((call, i) => kinds[i] !== null || !MAKES.has(call.name) || [undefined, false].includes(inputOf(call)["private"] as undefined));
-        const made = called.calls.map((call, i): ToolCall => {
+        const sure = asMeant.every((call, i) => kinds[i] !== null || !MAKES.has(call.name) || [undefined, false].includes(inputOf(call)["private"] as undefined));
+        const made = asMeant.map((call, i): ToolCall => {
           const kind = sure ? kinds[i] : null;
           if (kind === "inside") {
             const { private: _private, ...input } = inputOf(call);
@@ -770,6 +817,8 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           }
         }
         keep.meant = meant;
+        // The same rows are meant for Private now, whatever they are called there: the first isn't for others either.
+        if (asked.short !== null && !(asked.short.proposal.preview as DatabasePreview).private && [...meant].some((call) => sharesRows(asked.short!.proposal.input["csv"], call.input))) asked.short = null;
         for (const call of meant) {
           const asked = inputOf(call);
           // The page whose text was asked for is back, so another beside it isn't that page put elsewhere. The same goes
@@ -792,12 +841,13 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
             continue;
           }
           const same = `${call.name} ${JSON.stringify(call.input)}`;
-          if ((blank || toldMissing) && carded.has(same)) {
+          if ((blank || toldMissing || toldRows > 0) && carded.has(same)) {
             results.push({ callId: call.id, content: CARD_ALREADY, error: true });
             continue;
           }
           const result = await run(actor, call, offered, line, cited, renames, keep, asked, numbers, family);
           if (!result.error && !READS.has(call.name)) carded.add(same);
+          if (result.error && !READS.has(call.name)) refusedSince = true;
           results.push(result);
         }
         if (calls > MAX_CALLS) {
@@ -848,7 +898,9 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         case "get_rows": {
           const database = await getDatabase(tools, caller, { databaseId: input["databaseId"] });
           cite(database.database.id, database.database.title);
-          value = await getRows(tools, caller, { databaseId: input["databaseId"], where: input["where"], cursor: input["cursor"] }, true);
+          const read = await getRows(tools, caller, { databaseId: input["databaseId"], where: input["where"], cursor: input["cursor"] }, true);
+          if (Array.isArray(input["where"]) && input["where"].length > 0 && read.total === read.rows.length) asked.lists.push(read.rows);
+          value = read;
           break;
         }
         case "summarize_rows": {
@@ -867,7 +919,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           const [round, texts] = [renames.round, textsOf(call)];
           const row = call.name === "create_row" || call.name === "update_row" ? await wholeTitle(caller, call.name, input, asked, round) : null;
           const proposal = await (call.name === "create_database"
-            ? proposeDatabase(caller, input, keep.meant.has(call), texts, line, keep, round, asked)
+            ? proposeDatabase(caller, input, keep.meant.has(call), texts, line, keep, round, asked, family)
             : row !== null
               ? propose(caller, call.name, row.input)
               : proposeText(caller, call.name, input, keep.meant.has(call), texts, line, keep, round, asked, family));
@@ -877,6 +929,14 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           if (proposal.tool === "create_page" && !(proposal.preview as PagePreview).private && (asked.strays.calls.has(call) || asked.strays.next)) {
             proposal.preview = { ...(proposal.preview as PagePreview), saidPrivate: true };
             if (!asked.strays.calls.has(call)) asked.strays.next = false;
+          }
+          if (proposal.tool === "update_row") {
+            const { row: changed, title, cells } = proposal.preview as RowPreview;
+            const inOrder = [...cells].sort((a, b) => (a.propertyId < b.propertyId ? -1 : 1));
+            const change = JSON.stringify([title, inOrder.map((c) => [c.propertyId, c.value])]);
+            if (asked.last.get(changed!.id) === change) throw new ToolError("invalid", CARD_ALREADY);
+            asked.last.set(changed!.id, change);
+            asked.changes.push({ rowId: changed!.id, cells: inOrder.map(({ propertyId, name, shown }) => ({ propertyId, name, shown })) });
           }
           line({ type: "proposal", proposal });
           const inside = family !== null && proposal.tool === "create_page";
@@ -1017,6 +1077,21 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     return inside === null && (beside || keep.titles.size > 0 || keep.refused !== null);
   }
 
+  /**
+   * Whether "root" as a place can only be the top of the workspace (decision 0182). Not where a page they
+   * may see is called that, nor beside anything meant for Private, in this round or before: what goes inside that must not come out where others
+   * see it.
+   */
+  async function rootIsTop(caller: Caller, calls: readonly ToolCall[], family: Family | null, keep: KeepPrivate): Promise<boolean> {
+    if (holds(keep)) return false;
+    const inputs = calls.filter((c) => MAKES.has(c.name)).map(inputOf);
+    const titles = [...(family?.values() ?? [])].map((p) => p.title).concat(inputs.map((i) => String(i["title"] ?? "")));
+    if (titles.some(namesTop)) return false;
+    for (const input of inputs) if (await meansPrivate(caller, namesTop(input["parentId"]) ? { ...input, parentId: undefined } : input, family, keep, false)) return false;
+    const { rowCount } = await pool.query("SELECT 1 FROM app.page WHERE workspace_id = $1 AND trashed_at IS NULL AND (scope = 'workspace' OR owner_id = $3) AND lower(btrim(title)) = ANY($2) LIMIT 1", [caller.workspaceId, ["root", "/", "0"], caller.userId]);
+    return (rowCount ?? 0) === 0;
+  }
+
   /** Whether a table meant for Private was refused in an earlier round, and hasn't been offered there since. */
   const waiting = (keep: KeepPrivate, round: number) => keep.tables.some((t) => t.round < round);
   const tableFirst = (caller: Caller) => new ToolError("invalid", caller.privateAllowed ? PRIVATE_TABLE_ONLY : PRIVATE_ONLY);
@@ -1033,14 +1108,16 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
    * slip in its CSV, and may come back as text or rows that nothing would know for the same: so from its refusal until
    * it is offered in Private, later rounds propose nothing others see (`run`).
    */
-  async function proposeDatabase(caller: Caller, input: Record<string, unknown>, meant: boolean, texts: readonly string[], line: (event: ChatEvent) => void, keep: KeepPrivate, round: number, asked: Asked): Promise<Proposal> {
+  async function proposeDatabase(caller: Caller, input: Record<string, unknown>, meant: boolean, texts: readonly string[], line: (event: ChatEvent) => void, keep: KeepPrivate, round: number, asked: Asked, family: Family | null): Promise<Proposal> {
     const [title, heading] = [textKey(input["title"]), headingOf(input["csv"])];
     const held = () => {
       // Refused again, it still waits from the first time.
       if (!keep.tables.some((t) => t.title === title && t.heading === heading)) keep.tables.push({ round, title, heading, unknown: false });
     };
     const wanted = input["private"] === true;
-    const applied = { parentId: input["parentId"] ?? null, title: input["title"], csv: input["csv"], ...(input["private"] === undefined ? {} : { private: input["private"] }) };
+    // Inside a page of this answer that isn't made yet, as a page goes (decision 0173): who sees that one sees this.
+    const under = proposedAs(family, input["parentId"]);
+    const applied = { parentId: under === null ? (input["parentId"] ?? null) : null, title: input["title"], csv: input["csv"], ...(under?.private ? { private: true } : input["private"] === undefined ? {} : { private: input["private"] }) };
     let made: Awaited<ReturnType<typeof previewDatabase>>;
     /** Whether this is the table that was sent back for its missing rows, made again: by its title, or its first two lines, as other tables may have the same columns. */
     const again = asked.short !== null && asked.short.round < round && ((title !== null && asked.short.title === title) || asked.short.top === topOf(input["csv"]));
@@ -1052,12 +1129,15 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         line({ type: "private" });
         throw new ToolError("invalid", PRIVATE_OFF_TABLE);
       }
+      if (wanted && under?.private === false) throw new ToolError("invalid", "The page it goes inside will be seen by others, so it can't be Private there. Leave out parentId, with private true, to put it in Private.");
       made = await previewDatabase(tools, caller, applied);
     } catch (error) {
       if (meant && error instanceof ToolError) held();
+      if (error instanceof ToolError && error.code === "not_found") throw notThere(error, family);
       throw error;
     }
-    const { preview, hash } = made;
+    const { hash } = made;
+    const preview: DatabasePreview = under === null ? made.preview : { ...made.preview, parent: { id: under.id, title: under.title } };
     if (!preview.private && ((keep.refused !== null && keep.refused < round) || texts.some((text) => keep.texts.has(text)) || keep.titles.has(title))) throw new ToolError("invalid", PRIVATE_ONLY);
     // Every one in the first round that has any; made again in a later round, a plain list is what was wanted.
     if (preview.table.columns.length === 0 && (asked.oneColumn ?? round) === round) {
@@ -1066,7 +1146,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
       throw new ToolError("invalid", ONE_COLUMN);
     }
     // As shown: Apply refuses it if the page it goes under is no longer Private by then.
-    const proposal: Proposal = { id: `pr_${randomUUID()}`, tool: "create_database", input: { ...applied, ...(preview.private ? { private: true } : {}), hash }, preview };
+    const proposal: Proposal = { id: `pr_${randomUUID()}`, tool: "create_database", input: { ...applied, ...(under === null ? {} : { under: under.id }), ...(preview.private ? { private: true } : {}), hash }, preview };
     // A small model loses count. Asked once in an answer; the table it makes then is offered, unless it has fewer still.
     const missing = asked.rows === null ? rowsMissing(asked.said, preview.table.count) : 0;
     if (missing > 0) {
@@ -1080,7 +1160,10 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     if (!again || asked.short === null || (!preview.private && (keptPrivate || waiting(keep, round)))) return proposal;
     const first = asked.short.proposal;
     asked.short = null;
-    return (first.preview as DatabasePreview).table.count > preview.table.count ? first : proposal;
+    if ((first.preview as DatabasePreview).table.count <= preview.table.count) return proposal;
+    // The one with more rows, where the last one goes.
+    const { parentId: _parentId, under: _under, ...kept } = first.input;
+    return { ...first, input: { ...kept, parentId: applied.parentId, ...(under === null ? {} : { under: under.id }) }, preview: { ...(first.preview as DatabasePreview), parent: preview.parent } };
   }
 
   /**
@@ -1128,7 +1211,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         const under = proposedAs(family, input["parentId"]);
         if (under !== null) {
           // Inside a page of this answer that isn't made yet: the tab puts it there once that one is applied.
-          if (input["private"] === true && !under.private) throw new ToolError("invalid", "The page it goes inside will be seen by others, so it can't be Private. Leave out parentId to put it in Private, or leave out private.");
+          if (input["private"] === true && !under.private) throw new ToolError("invalid", NOT_PRIVATE_THERE);
           const applied = { parentId: null, under: under.id, title: input["title"], markdown: input["markdown"], ...(under.private ? { private: true } : {}) };
           const { under: _under, ...alone } = applied;
           return { id, tool: "create_page", input: applied, preview: { ...(await previewPage(tools, caller, alone)), parent: { id: under.id, title: under.title } } };
@@ -1138,8 +1221,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         try {
           return { id, tool: "create_page", input: applied, preview: await previewPage(tools, caller, applied) };
         } catch (error) {
-          if (family !== null && error instanceof ToolError && error.code === "not_found") throw new ToolError("not_found", `${error.message}. ${PROPOSE_FIRST}${family.size === 0 ? "" : ` Proposed so far: ${pagesOf(family)}.`}`);
-          throw error;
+          throw error instanceof ToolError && error.code === "not_found" ? notThere(error, family) : error;
         }
       }
       case "create_row": {

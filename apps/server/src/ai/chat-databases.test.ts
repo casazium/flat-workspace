@@ -1,4 +1,4 @@
-import { AiError, chatPrompt, CLAIMED_TURN, dayOf, rowsAreMissing, scriptedProvider, todayLine, type Provider, type Step, type StreamRequest, type ToolCall, type Turn } from "@workspace/ai";
+import { AiError, chatPrompt, CLAIMED_TURN, dayOf, PROMISED_TURN, rowsAreMissing, scriptedProvider, todayLine, type Provider, type Step, type StreamRequest, type ToolCall, type Turn } from "@workspace/ai";
 import { testDatabase } from "@workspace/db/testing";
 import { TERMS_VERSION } from "@workspace/schema/terms";
 import { memberAccess } from "@workspace/sync/access";
@@ -17,7 +17,7 @@ import { memoryTransport } from "../mail.ts";
 import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
-import { answerLimit, GARBLED_AFTER, NOT_ASKED_PRIVATE, nothingPrivate, ONE_COLUMN, OWN_ANSWER_MS, PROPOSE_FIRST, PROPOSED_ALREADY, PROPOSED_OTHERWISE, PRIVATE_OFF_TABLE, PRIVATE_ONLY, PRIVATE_TABLE_ONLY } from "./chat.ts";
+import { answerLimit, GARBLED_AFTER, NOT_ASKED_PRIVATE, nothingPrivate, ONE_COLUMN, OWN_ANSWER_MS, PROPOSE_FIRST, PROPOSED_ALREADY, PROPOSED_OTHERWISE, PRIVATE_OFF_TABLE, PRIVATE_ONLY, PRIVATE_TABLE_ONLY, sharesRows } from "./chat.ts";
 
 /**
  * A database asked for in chat (decision 0158), over the real routes with a scripted model: one card, nothing written
@@ -800,7 +800,9 @@ describe("negative: a page meant to go inside a Private one isn't offered where 
 
   it("nor a database named for the same place", async () => {
     script = [use(outer(), table({ parentId: "Plans" })), use(table()), say("Done.")];
-    expect(seen(await ask(member, "a private page with a table in it", {}, FAMILY))).toEqual([["Plans", true]]);
+    // It goes inside the Private page (decision 0182); made again with no place, it isn't offered to others.
+    expect(seen(await ask(member, "a private page with a table in it", {}, FAMILY))).toEqual([["Plans", true], ["People", true]]);
+    expect(resultsSent().at(-1)).toMatchObject({ error: true });
   });
 
   it("edge case: it is offered as Private once the one above is there, and pages for others go on as before", async () => {
@@ -1028,10 +1030,16 @@ describe("pages the person named that were left out (decision 0176; seen of gpt-
     script = [say('create_page({"title":"Cats","private": false}), then Dogs and Birds'), use(...["Cats", "Dogs", "Birds"].map((t) => newPage(t))), say("Three.")];
     expect(titles(await ask(member, PETS, {}, FAMILY))).toHaveLength(3);
     // Words about other things, or most of the names left out, aren't the pages written out.
-    for (const words of ["Use create_page next week.", "Use create_page for Cats first.", "I didn't propose Cats, Dogs and Birds.", "Cats, Dogs and Birds are there already."]) {
+    for (const words of ["I didn't propose Cats, Dogs and Birds.", "Cats, Dogs and Birds are there already."]) {
       script = [say(words), say("Never asked.")];
       await notTold(PETS);
     }
+  });
+
+  it("edge cases: one that names a tool and too few of the pages is only told that it made nothing (decision 0182)", async () => {
+    script = [say("Use create_page for Cats first."), use(newPage("Cats")), say("One.")];
+    expect(titles(await ask(member, PETS, {}, FAMILY)).slice(0, 1)).toEqual(["Cats"]);
+    expect(asked.flatMap((r) => r.turns)).toContainEqual(PROMISED_TURN);
   });
 
   it("positive: also for a page that has the team in its name", async () => {
@@ -1115,5 +1123,92 @@ describe("pages the person named that were left out (decision 0176; seen of gpt-
     // Asked about one, the next of another title is asked about too.
     script = [use(newPage("Cats"), newPage("Dogs")), use(newPage("Cats", other)), use(newPage("Dogs", other)), say("Two.")];
     expect(titles(await ask(member, "Add pages", {}, FAMILY))).toEqual(["Cats", "Dogs"]);
+  });
+});
+
+describe("a database inside a page of the same answer (decision 0182)", () => {
+  const seen = (res: LightMyRequestResponse) => cards(res).map((c) => [c.tool, c.preview.title, c.preview.parent?.title ?? null, c.preview.private]);
+  const makes = (input: Record<string, unknown>) => member.call("POST", "/api/ai/apply", { chatId: chatId(), tool: "create_database", input, idempotencyKey: key() });
+
+  it("positive: goes inside by the page's short id or its title, and is made there once the page is", async () => {
+    for (const parentId of ["pr_1", "Kitchen"]) {
+      script = [use(newPage("Kitchen")), use(table({ parentId })), say("Two.")];
+      const res = await ask(member, "a page Kitchen with a database of people", {}, FAMILY);
+      expect(seen(res)).toEqual([["create_page", "Kitchen", null, false], ["create_database", "People", "Kitchen", false]]);
+      const [outer, inner] = cards(res);
+      expect(inner!.input).toMatchObject({ parentId: null, under: outer!.id });
+      expect(resultsSent().at(-1)!.error).toBe(false);
+      const top = (await applies(member, outer!.input)).json() as { pageId: string };
+      const { under: _under, ...input } = inner!.input;
+      const made = await makes({ ...input, parentId: top.pageId });
+      expect(made.statusCode).toBe(200);
+      expect((await pool.query("SELECT parent_id, scope, kind FROM app.page WHERE id = $1", [(made.json() as { pageId: string }).pageId])).rows).toEqual([{ parent_id: top.pageId, scope: "workspace", kind: "database" }]);
+    }
+  });
+
+  it("positive: is Private inside a Private page, though the model doesn't say so", async () => {
+    script = [use(newPage("Mine", { private: true })), use(table({ parentId: "pr_1" })), say("Two.")];
+    const res = await ask(member, "a private page with a table in it", {}, FAMILY);
+    expect(seen(res)).toEqual([["create_page", "Mine", null, true], ["create_database", "People", "Mine", true]]);
+    expect(cards(res)[1]!.input).toMatchObject({ private: true });
+  });
+
+  it("negative: a Private one isn't put inside a page others see, nor offered to them next", async () => {
+    script = [use(newPage("Ours")), use(table({ parentId: "pr_1", private: true })), use(table({ parentId: "pr_1" })), say("One.")];
+    expect(seen(await ask(member, "a page, and a private table", {}, FAMILY))).toEqual([["create_page", "Ours", null, false]]);
+  });
+
+  it("negative: a page that isn't there is explained, with those that are; not to a tab that can't show it", async () => {
+    script = [use(newPage("Kitchen")), use(table({ parentId: "pr_9" })), say("One.")];
+    expect(cards(await ask(member, "a page and a table", {}, FAMILY))).toHaveLength(1);
+    expect(resultsSent().at(-1)).toMatchObject({ error: true, content: expect.stringContaining(PROPOSE_FIRST) });
+    expect(resultsSent().at(-1)!.content).toContain('"Kitchen" (pr_1)');
+    script = [use(newPage("Kitchen")), use(table({ parentId: "pr_1" })), say("One.")];
+    expect(cards(await ask(member, "a page and a table"))).toHaveLength(1);
+    expect(resultsSent().at(-1)!.content).not.toContain(PROPOSE_FIRST);
+  });
+
+  it("edge cases: nothing goes inside a database's card, and one sent back for its rows keeps its place", async () => {
+    script = [use(table()), inside(0, "Child"), say("One.")];
+    expect(seen(await ask(member, "a table and a page", {}, FAMILY))).toEqual([["create_database", "People", null, false]]);
+    const rows = (n: number) => `Name,City\n${Array.from({ length: n }, (_, i) => `P${i},Oslo`).join("\n")}`;
+    script = [use(newPage("Kitchen")), use(table({ parentId: "pr_1", csv: rows(19) })), use(table({ parentId: "pr_1", csv: rows(18) })), say("Two.")];
+    const [kitchen, people] = cards(await ask(member, "a page Kitchen with a database of 20 people", {}, FAMILY));
+    expect(people).toMatchObject({ input: { parentId: null, under: kitchen!.id, csv: rows(19) }, preview: { parent: { title: "Kitchen" } } });
+    // First at the top, then inside the page: the one with more rows, in the last place.
+    script = [use(table({ csv: rows(19) })), use(newPage("Kitchen")), use(table({ parentId: "pr_1", csv: rows(18) })), say("Two.")];
+    const [outer, moved] = cards(await ask(member, "a page Kitchen with a database of 20 people", {}, FAMILY));
+    expect(moved).toMatchObject({ input: { parentId: null, under: outer!.id, csv: rows(19) }, preview: { parent: { title: "Kitchen" } } });
+    script = [use(newPage("Twin", { markdown: "One thing\n\nand more" }), newPage("Twin", { markdown: "Another thing\n\nand more" })), use(table({ parentId: "Twin" })), say("Two.")];
+    expect(seen(await ask(member, "twins with a table", {}, FAMILY)).map((c) => c[1])).toEqual(["Twin", "Twin"]);
+  });
+
+  it("negative: a table that waits for its missing rows isn't offered to others once anything is meant for Private", async () => {
+    const rows = (first: string, n: number) => `${first},City\n${Array.from({ length: n }, (_, i) => `P${i},Oslo`).join("\n")}`;
+    const short = () => use(table({ csv: rows("Name", 19) }));
+    const others = async (who: Person, ...rounds: Array<ReturnType<typeof use>>) => {
+      script = [short(), ...rounds, say("Done.")];
+      return cards(await ask(who, "a database of 20 people", {}, FAMILY)).filter((c) => !c.preview.private);
+    };
+    expect(await others(member)).toHaveLength(1);
+    expect(await others(member, use(table({ title: "Salaries", csv: rows("Who", 20), private: true })))).toEqual([]);
+    expect(await others(member, use(newPage("Mine", { private: true })), use(table({ parentId: "pr_1", title: "Salaries", csv: rows("Who", 20) })))).toEqual([]);
+    expect(await others(member, use(newPage("Mine", { private: true, markdown: "P0 lives in Oslo\n\nP1 too" })))).toEqual([]);
+    // Too broken to read, twice; one that says it isn't Private leaves the first.
+    const broken = (isPrivate: boolean) => (): readonly Step[] => [{ stop: "garbled", usage: USAGE, raw: `create_database {"title":"Salaries","private":${isPrivate},"csv":"Who,City\\nP0,Oslo\\nP1,"Rome"` }];
+    expect(await others(member, broken(true), broken(true))).toEqual([]);
+    expect(await others(member, broken(false), broken(false))).toHaveLength(1);
+    // Refused there too, where the person hasn't allowed AI on their Private pages.
+    await ownAi();
+    expect(await others(member, use(table({ title: "Salaries", csv: rows("Who", 20), private: true })))).toEqual([]);
+    expect(said()).toContain(PRIVATE_OFF_TABLE);
+  });
+
+  it("edge cases: knows a table's rows in whatever a call would write", () => {
+    const csv = 'Name,City\r\n"Ada, Countess",Oslo\n Bo ,Rome\n\nX,1';
+    for (const input of [{ csv: "Who\nBO" }, { markdown: "Pay of ada is 5" }, { title: "bo" }]) expect(sharesRows(csv, input), JSON.stringify(input)).toBe(true);
+    // The heading, another column, a name of one letter, and nothing at all say nothing.
+    for (const input of [{ csv: "Name,City\nCy,Oslo" }, { markdown: "x" }, {}, null, undefined]) expect(sharesRows(csv, input), JSON.stringify(input)).toBe(false);
+    for (const none of ["", "Name", undefined]) expect(sharesRows(none, { csv: "Name\nBo" })).toBe(false);
   });
 });
