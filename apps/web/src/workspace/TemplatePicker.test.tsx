@@ -3,7 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { TEMPLATE_CHOICES } from "@workspace/templates";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type TemplateCopyRequest } from "./api.ts";
-import { localDay, randomRequestId, TemplatePicker, type PendingRequest, type Place, type TemplatePickerProps } from "./TemplatePicker.tsx";
+import { localDay } from "./day.ts";
+import { randomRequestId, TemplatePicker, type PendingRequest, type Place, type TemplatePickerProps } from "./TemplatePicker.tsx";
 /** Chooses the place at `index` in a "Put it in" list, as a person picking it would. */
 const choosePlace = (select: HTMLElement, index: number) => fireEvent.change(select, { target: { value: (select.querySelectorAll("option")[index] as HTMLOptionElement).value } });
 

@@ -15,6 +15,7 @@ import type { Bodies } from "../imports/bodies.ts";
 import { search as searchWorkspace } from "../search/route.ts";
 import { applyUpload, type Result } from "../upload/apply.ts";
 import { canonical, hashOp, type Op, type Table } from "../upload/parse.ts";
+import { DELETED_OPTION, matching, readCells, storedCells } from "./cells.ts";
 import { blockHash, place as placeBlocks, type Block, type Place } from "./blocks.ts";
 import { propertyOf, readTable, TableProblem, type Table as ReadTable, type TableColumn } from "./table.ts";
 
@@ -308,7 +309,10 @@ export async function search({ pool }: ToolDeps, caller: Caller, input: { query?
 
 export type Listed = { id: string; title: string; kind: "page" | "database"; parentId: string | null; private: boolean; children: boolean };
 type Cursor = { key: string; id: string };
-const encodeCursor = (c: Cursor) => Buffer.from(JSON.stringify([c.key, c.id])).toString("base64url");
+/** `of`: what the list was of, where only some of it was asked for. */
+const encodeCursor = (c: Cursor, of?: string) => Buffer.from(JSON.stringify([c.key, c.id, ...(of === undefined ? [] : [of])])).toString("base64url");
+/** What a cursor's list was of; undefined for one of everything. */
+const listOf = (value: unknown): unknown => (value === undefined || value === null ? undefined : (JSON.parse(Buffer.from(String(value), "base64url").toString("utf8")) as unknown[])[2]);
 function decodeCursor(value: unknown): Cursor | null {
   if (value === undefined || value === null) return null;
   try {
@@ -407,34 +411,51 @@ export type RowView = { id: string; title: string; cells: Record<string, unknown
 
 /** What a list of rows says when there are more: a small model took the first ones for all of them (decision 0163). */
 const MORE_ROWS = "These are only some of the rows: `total` says how many there are. Call get_rows again with cursor set to `next` for more. For a sum, an average, the lowest, the highest or a count, call summarize_rows, which reads every row.";
+/** The same for the rows that meet the conditions asked for (decision 0181). */
+const MATCHING = "Only the rows that match `where` are here, and `total` counts only those. For more of them, give the same `where` again.";
+const NONE_MATCH = "No row matches `where`.";
 const LAST_ROWS = "These are the last of the rows, and the lists before this one had the others: `total` says how many there are. Don't call get_rows again.";
 
-/** A database's rows with their stored values: formulas, rollups and relations are computed on devices, and aren't here. */
+/**
+ * A database's rows with their stored values: formulas, rollups and relations are computed on devices, and aren't here.
+ * With `where`, only those that meet its conditions; with `named`, their values in the words a person reads (0181).
+ */
 export async function getRows(
   { pool }: ToolDeps,
   caller: Caller,
-  input: { databaseId?: unknown; cursor?: unknown; limit?: unknown },
+  input: { databaseId?: unknown; where?: unknown; cursor?: unknown; limit?: unknown },
+  named = false,
 ): Promise<{ total: number; next: string | null; note?: string; rows: RowView[] }> {
   const database = await databaseOf(pool, caller, input.databaseId, "view");
   const limit = limitOf(input.limit);
   const after = decodeCursor(input.cursor);
-  const { rows } = await pool.query<{ id: string; title: string; sort_key: string; cells: Record<string, unknown> | null }>(
+  const of = Array.isArray(input.where) && input.where.length > 0 ? createHash("sha256").update(canonical(input.where)).digest("base64url").slice(0, 16) : undefined;
+  if (after !== null && listOf(input.cursor) !== of) throw new ToolError("invalid", "that cursor goes with another list: call again with the same `where` as the list it came from");
+  const properties = named || input.where !== undefined ? await propertiesOf(pool, database.id) : [];
+  const [listed, all] = [await matching(pool, caller, properties, input.where, 7), await matching(pool, caller, properties, input.where, 4)];
+  const { rows } = await timed<{ id: string; title: string; sort_key: string; cells: Record<string, unknown> | null }>(
+    pool,
     `WITH ${READABLE(caller)}
      SELECT p.id, p.title, p.sort_key, v.cells FROM readable p LEFT JOIN app.row_values v ON v.id = p.id
       WHERE p.parent_id = $3 AND p.kind = 'row'
         AND ($4::text IS NULL OR (p.sort_key COLLATE "C", p.id COLLATE "C") > ($4 COLLATE "C", $5 COLLATE "C"))
+        AND ${listed?.sql ?? "true"}
       ORDER BY p.sort_key COLLATE "C", p.id COLLATE "C" LIMIT $6`,
-    [caller.workspaceId, caller.userId, database.id, after?.key ?? null, after?.id ?? null, limit + 1],
+    [caller.workspaceId, caller.userId, database.id, after?.key ?? null, after?.id ?? null, limit + 1, ...(listed?.values ?? [])],
   );
-  const counted = await pool.query<{ total: number }>(`WITH ${READABLE(caller)} SELECT count(*)::int AS total FROM readable p WHERE p.parent_id = $3 AND p.kind = 'row'`, [
-    caller.workspaceId,
-    caller.userId,
-    database.id,
-  ]);
-  const shown = fitting<RowView>(rows.slice(0, limit).map((r) => ({ id: r.id, title: r.title, cells: r.cells ?? {} })));
+  const counted = await timed<{ total: number }>(
+    pool,
+    `WITH ${READABLE(caller)} SELECT count(*)::int AS total FROM readable p${all === null ? "" : " LEFT JOIN app.row_values v ON v.id = p.id"} WHERE p.parent_id = $3 AND p.kind = 'row' AND ${all?.sql ?? "true"}`,
+    [caller.workspaceId, caller.userId, database.id, ...(all?.values ?? [])],
+  );
+  const page = rows.slice(0, limit);
+  const cells = named ? await readCells(pool, caller, properties, page.map((r) => r.cells ?? {})) : page.map((r) => r.cells ?? {});
+  const shown = fitting<RowView>(page.map((r, i) => ({ id: r.id, title: r.title, cells: cells[i]! })));
   const last = rows[shown.length - 1];
   const more = rows.length > shown.length && last !== undefined;
-  return { total: counted.rows[0]!.total, next: more ? encodeCursor({ key: last.sort_key, id: last.id }) : null, ...(more ? { note: MORE_ROWS } : after !== null ? { note: LAST_ROWS } : {}), rows: shown };
+  const { total } = counted.rows[0]!;
+  const notes = [...(listed === null ? [] : [total === 0 ? NONE_MATCH : MATCHING]), ...(more ? [MORE_ROWS] : after !== null ? [LAST_ROWS] : [])];
+  return { total, next: more ? encodeCursor({ key: last.sort_key, id: last.id }, of) : null, ...(notes.length === 0 ? {} : { note: notes.join(" ") }), rows: shown };
 }
 
 /** At most this many groups in one summary, the largest first. */
@@ -495,7 +516,7 @@ async function timed<R extends pg.QueryResultRow>(pool: pg.Pool, sql: string, va
     return found;
   } catch (e) {
     await client.query("ROLLBACK").catch(() => {});
-    if ((e as { code?: string }).code === "57014") throw new ToolError("unavailable", "working that out took too long, so there are no figures: say so, and don't work them out yourself");
+    if ((e as { code?: string }).code === "57014") throw new ToolError("unavailable", "working that out took too long, so there is no answer from here: say so, and don't work it out yourself");
     throw e;
   } finally {
     client.release();
@@ -503,13 +524,13 @@ async function timed<R extends pg.QueryResultRow>(pool: pg.Pool, sql: string, va
 }
 
 /** A property by its id, or by its name in any letter case. */
-function propertyNamed(properties: ReadonlyArray<{ id: string; property: Property }>, asked: unknown): { id: string; property: Property } {
+export function propertyNamed(properties: ReadonlyArray<{ id: string; property: Property }>, asked: unknown, more = ""): { id: string; property: Property } {
   if (typeof asked !== "string") throw new ToolError("invalid", "name the property by its id or its name");
   const byId = properties.find((p) => p.id === asked.trim());
   if (byId !== undefined) return byId;
   const same = (name: string) => name.normalize("NFC").trim().toLowerCase();
   const found = properties.filter((p) => same(p.property.name) === same(asked));
-  if (found.length === 0) throw new ToolError("invalid", "this database has no property called that: get_database lists them. A row's title isn't a property");
+  if (found.length === 0) throw new ToolError("invalid", `this database has no property called that: get_database lists them. A row's title isn't a property${more}`);
   if (found.length > 1) throw new ToolError("invalid", "more than one property of this database has that name: give the id of the one you mean, from get_database");
   return found[0]!;
 }
@@ -526,10 +547,11 @@ const INSTANT_LENGTH = "2026-01-01 00:00:00.000000".length;
 /**
  * What a database's rows come to: how many there are, and a property's sum, average, lowest and highest (or a date's
  * first and last, or how many boxes are ticked), over every row the person may read; and the same for each group of
- * rows with one value of another property (decision 0163). A model that is given rows to add up gets it wrong.
+ * rows with one value of another property (decision 0163); of the rows that meet `where`'s conditions, if there are any
+ * (0181). A model that is given rows to add up gets it wrong.
  * With a `style`, each number is also written out in it: a model that writes one itself picks a style of its own (0169).
  */
-export async function summarizeRows({ pool }: ToolDeps, caller: Caller, input: { databaseId?: unknown; property?: unknown; groupBy?: unknown }, style: NumberStyle | null = null): Promise<Summary> {
+export async function summarizeRows({ pool }: ToolDeps, caller: Caller, input: { databaseId?: unknown; property?: unknown; groupBy?: unknown; where?: unknown }, style: NumberStyle | null = null): Promise<Summary> {
   const database = await databaseOf(pool, caller, input.databaseId, "view");
   const properties = await propertiesOf(pool, database.id);
   const of = input.property === undefined ? null : propertyNamed(properties, input.property);
@@ -538,6 +560,7 @@ export async function summarizeRows({ pool }: ToolDeps, caller: Caller, input: {
     throw new ToolError("invalid", "formulas, rollups and relations are worked out on people's devices, so this can't be summarized here. Tell the person that you can't read this column, that its values show in the table itself, and don't work it out yourself");
   }
   if (by !== null && !GROUPABLE.has(by.property.type)) throw new ToolError("invalid", "rows can be grouped by a text, link, number, date, checkbox or select property only");
+  const only = await matching(pool, caller, properties, input.where, 10);
   type Figured = { grouped: boolean; value: unknown; cut: boolean; groups: number; rows: number; filled: number; kept: number; keptBy: number; sum: string | null; average: string | null; lowest: string | null; highest: string | null; earliest: string | null; latest: string | null; checked: number };
   // Postgres's own numbers are exact, so 0.1 and 0.2 make 0.3. One statement, so the groups add up to the whole.
   const figures = `count(*)::int AS rows, (count(*) FILTER (WHERE filled))::int AS filled, (count(*) FILTER (WHERE kept))::int AS kept, (count(*) FILTER (WHERE kept_by))::int AS "keptBy",
@@ -550,7 +573,7 @@ export async function summarizeRows({ pool }: ToolDeps, caller: Caller, input: {
        SELECT v.cells->$4::text AS cell, COALESCE(v.unconverted ? $4::text, false) AS kept, COALESCE(v.unconverted ? $5::text, false) AS kept_by,
               CASE WHEN $6::boolean THEN to_jsonb(COALESCE(v.cells->$5::text = 'true'::jsonb, false)) ELSE NULLIF(NULLIF(v.cells->$5::text, 'null'::jsonb), '""'::jsonb) END AS value
          FROM readable p LEFT JOIN app.row_values v ON v.id = p.id
-        WHERE p.parent_id = $3 AND p.kind = 'row'
+        WHERE p.parent_id = $3 AND p.kind = 'row' AND ${only?.sql ?? "true"}
      ),
      -- A long text is grouped by its start and a hash of all of it, so sorting many of them stays small; a date by its day.
      read AS MATERIALIZED (
@@ -564,7 +587,7 @@ export async function summarizeRows({ pool }: ToolDeps, caller: Caller, input: {
      SELECT false AS grouped, NULL::jsonb AS value, false AS cut, 0 AS groups, ${figures} FROM read
      UNION ALL
      (SELECT true, value, whole IS NOT NULL, (count(*) OVER ())::int, ${figures} FROM read WHERE $7::boolean GROUP BY value, whole ORDER BY count(*) DESC, value, whole LIMIT ${MAX_GROUPS})`,
-    [caller.workspaceId, caller.userId, database.id, of?.id ?? null, by?.id ?? null, by?.property.type === "checkbox", by !== null, of?.property.type === "date", by?.property.type === "date"],
+    [caller.workspaceId, caller.userId, database.id, of?.id ?? null, by?.id ?? null, by?.property.type === "checkbox", by !== null, of?.property.type === "date", by?.property.type === "date", ...(only?.values ?? [])],
   );
   const type = of?.property.type;
   const formatOf = (p: { property: Property } | null) => (p?.property.type === "number" ? p.property.format : undefined);
@@ -585,7 +608,7 @@ export async function summarizeRows({ pool }: ToolDeps, caller: Caller, input: {
   const valueOf = ({ value, cut }: Figured): string | number | boolean | null => {
     if (value === null || typeof value === "number" || typeof value === "boolean") return value;
     const said = String(value);
-    if (by!.property.type === "select") return by!.property.options.find((o) => o.id === said)?.name ?? "(an option that was deleted)";
+    if (by!.property.type === "select") return by!.property.options.find((o) => o.id === said)?.name ?? DELETED_OPTION;
     return cut ? `${said}…` : said;
   };
   const all = rows.find((r) => !r.grouped)!;
@@ -597,7 +620,7 @@ export async function summarizeRows({ pool }: ToolDeps, caller: Caller, input: {
   ];
   return {
     database: { id: database.id, title: database.title },
-    covers: "Every row of the database that this person may read, whatever filter they have on. Give these figures as they are.",
+    covers: only === null ? "Every row of the database that this person may read, whatever filter they have on. Give these figures as they are." : "Every row that matches `where`, of those this person may read, and no others. Give these figures as they are.",
     ...(style === null ? {} : { writing: WRITING }),
     ...(of === null ? {} : { property: describe(of) }),
     ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
@@ -1186,11 +1209,14 @@ export type RowPreview = {
   /** The row changed, or null for a new one. */
   row: { id: string; title: string } | null;
   title: string | null;
-  /** The cells written, by their property's name, as stored and as a person reads them. Values are checked when applied. */
+  /** The cells written, by their property's name, as stored and as a person reads them. */
   cells: Array<{ propertyId: string; name: string; type: string; value: unknown; shown: string }>;
 };
 
-/** A new row, or a change to one, checked as `createRow` and `updateRow` check it, without writing anything. */
+/**
+ * A new row, or a change to one, checked as `createRow` and `updateRow` check it, without writing anything. Its cells may
+ * name properties, options and people as a person does (decision 0181); what comes back has them as they are stored.
+ */
 export async function previewRow({ pool }: ToolDeps, caller: Caller, input: { databaseId?: unknown; rowId?: unknown; title?: unknown; cells?: unknown }): Promise<RowPreview> {
   needs(caller, "write");
   const cells = cellsOf(input.cells);
@@ -1207,12 +1233,8 @@ export async function previewRow({ pool }: ToolDeps, caller: Caller, input: { da
     title = titleOf(input.title ?? "");
     database = await databaseOf(pool, caller, input.databaseId, "edit");
   }
-  const properties = new Map((await propertiesOf(pool, database.id)).map((p) => [p.id, p.property]));
-  const entries = Object.entries(cells).map(([propertyId, value]) => {
-    const property = properties.get(propertyId);
-    if (property === undefined) throw new ToolError("invalid", `the database has no property ${JSON.stringify(propertyId)}: name properties by the ids get_database gives`);
-    return { propertyId, property, value };
-  });
+  const properties = await propertiesOf(pool, database.id);
+  const entries = Object.entries(await storedCells(pool, caller, properties, cells, row === null)).map(([propertyId, value]) => ({ propertyId, property: properties.find((p) => p.id === propertyId)!.property, value }));
   // What a person reads in the cell: options and people by name, not by the ids cells hold.
   const people = entries.filter((e) => e.property.type === "person" && typeof e.value === "string").map((e) => e.value as string);
   const names =

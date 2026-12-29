@@ -1,4 +1,5 @@
 import { TEMPLATE_CHOICES } from "@workspace/templates";
+import { localDay } from "./day.ts";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { Dialog } from "./Dialog.tsx";
 import { ApiError, type TemplateCopyRequest } from "./api.ts";
@@ -36,12 +37,6 @@ export type TemplatePickerProps = {
    */
   pending?: RefObject<PendingRequest | null>;
 };
-
-/** The person's own day, YYYY-MM-DD: the copy's dates are theirs, not the server's. */
-export function localDay(at: Date = new Date()): string {
-  const pad = (n: number, width = 2) => String(n).padStart(width, "0");
-  return `${pad(at.getFullYear(), 4)}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
-}
 
 /** A request id: 18 random bytes, 24 base64url characters. */
 export function randomRequestId(random: (bytes: Uint8Array) => Uint8Array = (b) => crypto.getRandomValues(b)): string {

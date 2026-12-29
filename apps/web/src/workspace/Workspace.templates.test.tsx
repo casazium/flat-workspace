@@ -6,7 +6,7 @@ import { offered, pickNow } from "../ui/testing.ts";
 import type { LocalServices } from "../offline/local.ts";
 import { memoryLocal } from "../offline/testing.ts";
 import { ApiError, type Account, type Page } from "./api.ts";
-import { localDay } from "./TemplatePicker.tsx";
+import { localDay } from "./day.ts";
 import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
 import { ARRIVAL_MS, Workspace } from "./Workspace.tsx";
 /** Chooses the place at `index` in a "Put it in" list, as a person picking it would. */

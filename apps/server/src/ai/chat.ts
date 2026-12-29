@@ -1,5 +1,5 @@
 import { may, type Role } from "@workspace/access";
-import { AiError, BLANK_TURN, bytesOf, chatPrompt, chatTurn, CLAIMED_TURN, claimsChange, costOf, EARLIER_STATES, EARLIER_TOOLS, earlierCall, managedCharge, MAX_EARLIER, MAX_MESSAGE, missingTurn, pagesAsked, PromptError, rowsAreMissing, rowsMissing, saysNothing, withoutPage, worstCase, type AssistantTurn, type ModelUsage, type EarlierProposal, type NamedPage, type ToolCall, type ToolResult, type ToolSpec, type Turn, GARBLED_CALL_TURN, WRITTEN_CALL_TURN } from "@workspace/ai";
+import { AiError, BLANK_TURN, bytesOf, chatPrompt, chatTurn, CLAIMED_TURN, claimsChange, costOf, dayOf, EARLIER_STATES, EARLIER_TOOLS, earlierCall, managedCharge, MAX_EARLIER, MAX_MESSAGE, missingTurn, pagesAsked, PromptError, rowsAreMissing, rowsMissing, saysNothing, withoutPage, worstCase, type AssistantTurn, type ModelUsage, type EarlierProposal, type NamedPage, type ToolCall, type ToolResult, type ToolSpec, type Turn, GARBLED_CALL_TURN, todayLine, WRITTEN_CALL_TURN } from "@workspace/ai";
 import { styleNamed, type NumberStyle } from "@workspace/schema/numbers";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -57,6 +57,8 @@ export const WRITTEN_AGAIN = "this model wrote out a step instead of taking it, 
 export const WRITTEN_AFTER = "this model wrote out a step instead of taking it, so the rest of the answer couldn't be finished. What it proposed can still be applied";
 /** What a limit that ended an answer says once a change was proposed: asking again would only make it twice. */
 export const STOPPED_AFTER = "What it proposed can still be applied; anything else you asked for may be missing";
+/** What the model reads when it cut a row's title short (decision 0181). */
+export const CUT_SHORT = "Nothing was proposed: the title is cut short, and the row would be named so. Call this again with the whole title, or without a title to leave the row's as it is.";
 /** What the model reads beside a new title it proposed; the system prompt says when to correct one (decision 0133). */
 export const RENAME_PROPOSED = "Shown to the person as a card offering exactly the title in card.to. Nothing has changed yet: they apply it or discard it after your answer. If card.to is right, don't propose it again.";
 /** The same, once the title was corrected. */
@@ -164,7 +166,7 @@ type Renames = { round: number; readonly of: Map<string, Renamed> };
 type Held = { /** The first round it was refused in: later ones wait for it. */ readonly round: number; readonly title: string | null; readonly heading: string | null; /** From a call too broken to tell what it was: a Private page may be what comes back, too. */ readonly unknown: boolean };
 type KeepPrivate = { refused: number | null; onlyAsked: boolean; /** Tables meant for Private that were refused or sent back, until each is offered there. */ tables: Held[]; /** This round's calls that ask for Private, or for a place under the person's own Private pages. */ meant: ReadonlySet<ToolCall>; readonly titles: Set<string | null>; readonly texts: Set<string | null> };
 /** The round in which an answer's new pages without text, or with a line of it, were asked about; and the person's message. */
-type Asked = { noText: number | null; /** The same for tables of one column. */ oneColumn: number | null; /** The same for a table a few rows short of what the person asked for, and that table: it is shown if no better one comes (decision 0179). */ rows: number | null; short: { proposal: Proposal; title: string | null; top: string; round: number } | null; readonly said: string; /** Pages the model called Private for no reason that others will see: the calls it was left out of, and whether the next one is such a page. */ readonly strays: { calls: Set<ToolCall>; next: boolean }; /** The pages it proposed again with other text, each by title and place: the wordings it was asked about, and in which round. */ readonly twice: Map<string, Array<{ text: string; round: number }>> };
+type Asked = { noText: number | null; /** The same for tables of one column. */ oneColumn: number | null; /** The same for a table a few rows short of what the person asked for, and that table: it is shown if no better one comes (decision 0179). */ rows: number | null; short: { proposal: Proposal; title: string | null; top: string; round: number } | null; readonly said: string; /** All they wrote in this conversation. */ readonly asks: string; /** Pages the model called Private for no reason that others will see: the calls it was left out of, and whether the next one is such a page. */ readonly strays: { calls: Set<ToolCall>; next: boolean }; /** The pages it proposed again with other text, each by title and place: the wordings it was asked about, and in which round. */ readonly twice: Map<string, Array<{ text: string; round: number }>> };
 /** The new pages this answer has proposed, by their cards' ids: another may be put inside one (decision 0173). */
 type Family = Map<string, { title: string; /** Its id for the model: "pr_1" for the first. */ short: string; private: boolean; /** What it goes inside: a proposed page's card, a page, or nothing. */ place: string | null; text: string; round: number }>;
 /** A page's letters and digits: written again, a model changes a mark or a space. */
@@ -239,6 +241,9 @@ async function mayBePrivate(pool: pg.Pool, caller: Caller, raw: string, nothing:
 /** A call's input, as the model meant it; nothing when it isn't an object. */
 const inputOf = (call: ToolCall): Record<string, unknown> => given(call.name, (typeof call.input === "object" && call.input !== null && !Array.isArray(call.input) ? call.input : {}) as Record<string, unknown>);
 
+/** A row's cells as Apply is to write them: by id, however the model named them (decision 0181). */
+const storedOf = (preview: RowPreview): Record<string, unknown> => Object.fromEntries(preview.cells.map((c) => [c.propertyId, c.value]));
+
 /** A table's first two lines, to know it by when it comes again. */
 const topOf = (csv: unknown): string => String(csv).replace(/^\s*```[^\n`]*\n/, "").trim().split(/\s*\n\s*/, 2).join("\n").toLowerCase();
 
@@ -273,6 +278,8 @@ const MAKES: ReadonlySet<string> = new Set(["create_page", "create_database"]);
 export const SHOWS_HEADER = "x-chat-shows";
 /** How the person's browser writes numbers, as a locale: a tab opened before this doesn't say (decision 0169). */
 export const NUMBERS_HEADER = "x-number-locale";
+/** The day it is for the person, YYYY-MM-DD: a tab opened before this doesn't say, and gets the server's (decision 0181). */
+export const TODAY_HEADER = "x-today";
 /**
  * "yes" when a change proposed earlier in the chat was applied, or still can be (decision 0170): the messages may not
  * show it, for its input was too long to give back or the conversation was.
@@ -485,14 +492,14 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
       }
       const provider = providerOf(providerDeps, caller.workspaceId, settings, OWN_ANSWER_MS);
       if (provider === null) throw new AiRefusal(403, "key-broken", "the workspace's AI key can't be read on this server: an admin must save it again");
-      await answer(request, reply, { caller, settings, provider, turns, said: body.messages.at(-1)!.text, asks: body.messages.filter((m) => m.role === "user").map((m) => m.text).join("\n"), stands: request.headers[STANDS_HEADER] === "yes" || body.messages.some((m) => m.proposals?.some((p) => p.state !== "discarded") ?? false), databases: shows(request.headers[SHOWS_HEADER], "database"), families: shows(request.headers[SHOWS_HEADER], "family"), numbers: styleNamed(request.headers[NUMBERS_HEADER]) });
+      await answer(request, reply, { caller, settings, provider, turns, said: body.messages.at(-1)!.text, asks: body.messages.filter((m) => m.role === "user").map((m) => m.text).join("\n"), stands: request.headers[STANDS_HEADER] === "yes" || body.messages.some((m) => m.proposals?.some((p) => p.state !== "discarded") ?? false), databases: shows(request.headers[SHOWS_HEADER], "database"), families: shows(request.headers[SHOWS_HEADER], "family"), numbers: styleNamed(request.headers[NUMBERS_HEADER]), today: dayOf(request.headers[TODAY_HEADER], now()) });
     },
   );
 
-  type Answering = { caller: Caller; settings: AiSettings; provider: NonNullable<ReturnType<typeof providerOf>>; turns: Turn[]; /** The person's message, as they wrote it. */ said: string; /** All they wrote in this conversation. */ asks: string; /** Whether an earlier answer's proposal was applied or still can be: "I added it" may be of that one. */ stands: boolean; /** Whether their tab can show a new database's card. */ databases: boolean; /** Whether it can apply a page inside one that is itself only proposed. */ families: boolean; /** How their tables write numbers. */ numbers: NumberStyle | null };
+  type Answering = { caller: Caller; settings: AiSettings; provider: NonNullable<ReturnType<typeof providerOf>>; turns: Turn[]; /** The person's message, as they wrote it. */ said: string; /** All they wrote in this conversation. */ asks: string; /** Whether an earlier answer's proposal was applied or still can be: "I added it" may be of that one. */ stands: boolean; /** Whether their tab can show a new database's card. */ databases: boolean; /** Whether it can apply a page inside one that is itself only proposed. */ families: boolean; /** How their tables write numbers. */ numbers: NumberStyle | null; /** Their day. */ today: string };
 
-  async function answer(request: FastifyRequest, reply: FastifyReply, { caller, settings, provider, turns, said, asks, stands, databases, families, numbers }: Answering): Promise<void> {
-    const system = chatPrompt({ databases, families });
+  async function answer(request: FastifyRequest, reply: FastifyReply, { caller, settings, provider, turns, said, asks, stands, databases, families, numbers, today }: Answering): Promise<void> {
+    const system = `${chatPrompt({ databases, families })}\n${todayLine(today)}`;
     const stopped = (code: string, why: string, advice = "ask again, perhaps for less at once"): ChatEvent => ({ type: "error", code, message: offers() ? `${why}. ${STOPPED_AFTER}` : `${why}: ${advice}` });
     const tooSlow = () => stopped("time", `the answer took longer than ${settings.mode === "endpoint" ? "ten" : "three"} minutes`, /\b(?:tables?|databases?|rows?|columns?)\b/i.test(said) ? "ask again, perhaps for fewer rows or columns" : undefined);
     const offered = databases ? CHAT_TOOLS : OLDER_CHAT_TOOLS;
@@ -576,7 +583,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     const renames: Renames = { round: 0, of: new Map() };
     const family: Family | null = families ? new Map() : null;
     const keep: KeepPrivate = { refused: null, onlyAsked: false, tables: [], meant: new Set(), titles: new Set(), texts: new Set() };
-    const asked: Asked = { noText: null, oneColumn: null, rows: null, short: null, said: said.toLowerCase(), strays: { calls: new Set(), next: false }, twice: new Map() };
+    const asked: Asked = { noText: null, oneColumn: null, rows: null, short: null, said: said.toLowerCase(), asks, strays: { calls: new Set(), next: false }, twice: new Map() };
     /** The calls that came to a card, as they were made. */
     const carded = new Set<string>();
     let calls = 0;
@@ -840,11 +847,11 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         case "get_rows": {
           const database = await getDatabase(tools, caller, { databaseId: input["databaseId"] });
           cite(database.database.id, database.database.title);
-          value = await getRows(tools, caller, { databaseId: input["databaseId"], cursor: input["cursor"] });
+          value = await getRows(tools, caller, { databaseId: input["databaseId"], where: input["where"], cursor: input["cursor"] }, true);
           break;
         }
         case "summarize_rows": {
-          const read = await summarizeRows(tools, caller, { databaseId: input["databaseId"], property: input["property"], groupBy: input["groupBy"] }, numbers);
+          const read = await summarizeRows(tools, caller, { databaseId: input["databaseId"], property: input["property"], groupBy: input["groupBy"], where: input["where"] }, numbers);
           if (numbers !== null) line({ type: "figures", written: [...new Set([read.all, ...(read.groups ?? [])].flatMap((f) => Object.values(f.written ?? {})))] });
           cite(read.database.id, read.database.title);
           value = read;
@@ -860,7 +867,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           const proposal = await (call.name === "create_database"
             ? proposeDatabase(caller, input, keep.meant.has(call), texts, line, keep, round, asked)
             : call.name === "create_row" || call.name === "update_row"
-              ? propose(caller, call.name, input)
+              ? propose(caller, call.name, await wholeTitle(caller, call.name, input, asked.asks))
               : proposeText(caller, call.name, input, keep.meant.has(call), texts, line, keep, round, asked, family));
           // While a table meant for Private hasn't been offered there, its rows may come back in any form.
           if (waiting(keep, round) && (await seenByOthers(caller, proposal))) throw tableFirst(caller);
@@ -1074,6 +1081,24 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     return (first.preview as DatabasePreview).table.count > preview.table.count ? first : proposal;
   }
 
+  /**
+   * A row's call without a title that was cut short ("Renew…", which small models write to save words): applied, it
+   * would name the row so. Beside new values for a row that begins with it, it is left out; any other is refused. One
+   * that the person wrote so themselves is theirs (decision 0181).
+   */
+  async function wholeTitle(caller: Caller, tool: string, input: Record<string, unknown>, asks: string): Promise<Record<string, unknown>> {
+    const same = (text: string) => text.replaceAll("...", "…").toLowerCase();
+    const title = typeof input["title"] === "string" ? same(input["title"].trim()) : "";
+    if (!title.endsWith("…") || same(asks).includes(title)) return input;
+    if (tool === "update_row") {
+      const was = same((await reachPage(pool, caller, input["rowId"], "edit")).title);
+      if (was === title) return input;
+      const { title: _, ...rest } = input;
+      if (was.startsWith(title.replace(/[\s…]+$/, "")) && Object.keys((rest["cells"] as object | null | undefined) ?? {}).length > 0) return rest;
+    }
+    throw new ToolError("invalid", CUT_SHORT);
+  }
+
   /** Any other writer's call as a proposal: its input as Apply takes it, and what it would change. */
   async function propose(caller: Caller, tool: string, input: Record<string, unknown>, family: Family | null = null): Promise<Proposal> {
     const id = `pr_${randomUUID()}`;
@@ -1108,12 +1133,14 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         }
       }
       case "create_row": {
-        const applied = { databaseId: input["databaseId"], title: input["title"] ?? "", cells: input["cells"] ?? {} };
-        return { id, tool: "create_row", input: applied, preview: await previewRow(tools, caller, applied) };
+        const asked = { databaseId: input["databaseId"], title: input["title"] ?? "", cells: input["cells"] ?? {} };
+        const preview = await previewRow(tools, caller, asked);
+        return { id, tool: "create_row", input: { ...asked, cells: storedOf(preview) }, preview };
       }
       default: {
-        const applied = { rowId: input["rowId"], ...(input["title"] === undefined ? {} : { title: input["title"] }), cells: input["cells"] ?? {} };
-        return { id, tool: "update_row", input: applied, preview: await previewRow(tools, caller, applied) };
+        const asked = { rowId: input["rowId"], ...(input["title"] === undefined ? {} : { title: input["title"] }), cells: input["cells"] ?? {} };
+        const preview = await previewRow(tools, caller, asked);
+        return { id, tool: "update_row", input: { ...asked, cells: storedOf(preview) }, preview };
       }
     }
   }

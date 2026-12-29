@@ -201,9 +201,9 @@ export async function runTool(deps: ToolDeps, caller: Caller, name: string, inpu
     case "get_database":
       return getDatabase(deps, caller, { databaseId: input["databaseId"] });
     case "get_rows":
-      return getRows(deps, caller, { databaseId: input["databaseId"], cursor: input["cursor"] });
+      return getRows(deps, caller, { databaseId: input["databaseId"], where: input["where"], cursor: input["cursor"] });
     case "summarize_rows":
-      return summarizeRows(deps, caller, { databaseId: input["databaseId"], property: input["property"], groupBy: input["groupBy"] });
+      return summarizeRows(deps, caller, { databaseId: input["databaseId"], property: input["property"], groupBy: input["groupBy"], where: input["where"] });
     case "create_page":
       return createPage(deps, caller, {
         parentId: input["parentId"] ?? null,

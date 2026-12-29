@@ -569,6 +569,8 @@ describe("a database through /mcp", () => {
     const full = csv + " ".repeat(100_000 - csv.length);
     const { databaseId } = data<{ databaseId: string }>(await call(client, "create_database", { title: "Long", csv: full }));
     expect(data<{ rows: unknown[] }>(await call(client, "get_rows", { databaseId })).rows).toHaveLength(10);
+    expect(data<{ total: number }>(await call(client, "get_rows", { databaseId, where: [{ property: "title", operator: "=", value: "N3" }] })).total).toBe(1);
+    expect(data<{ all: object }>(await call(client, "summarize_rows", { databaseId, where: [{ property: "Note", operator: "empty" }] })).all).toEqual({ rows: 0 });
     const over = await call(client, "create_database", { title: "Long", csv: `${full} ` }).then((r) => ({ error: r.isError, said: text(r) }), (e: Error) => ({ error: true, said: e.message }));
     expect(over.error).toBe(true);
     expect(await rowsIn(w.ws)).toBe(11);
