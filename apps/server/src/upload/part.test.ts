@@ -51,6 +51,8 @@ const [WS, OTHER] = ["w_part", "w_other"];
 const PEOPLE = { u_owner: "owner", u_admin: "admin", u_mem: "member", u_gina: "guest", u_gus: "guest" } as const;
 type Raw = { op: "PUT" | "PATCH" | "DELETE"; table: string; id: string; data?: Record<string, unknown>; meta?: Record<string, unknown> };
 let opCount = 0;
+/** Each upload comes a few milliseconds after the last. */
+let clock = NOW;
 const raw = ({ meta, ...o }: Raw) => ({ ...o, metadata: JSON.stringify({ opId: `o_${++opCount}`, createdAt: NOW - 1000, ...meta }) });
 
 /** Everything stored in `app`, with moments as whether they are set: two databases never write at the same one. */
@@ -64,7 +66,8 @@ async function stored(pool: pg.Pool): Promise<Record<string, string[]>> {
     const { rows } = await pool.query<{ row: Record<string, unknown> }>(`SELECT to_jsonb(t) AS row FROM app."${name}" t`);
     out[name] = rows
       .map(({ row }) => {
-        for (const m of moments) row[m] = row[m] !== null;
+        // When a page went to the trash is the upload's own time, and says what a restore brings back.
+        for (const m of moments) if (name !== "page" || m !== "trashed_at") row[m] = row[m] !== null;
         // Made by the database, at random.
         if (name === "notification" || name === "guest_notification") delete row["id"];
         return JSON.stringify(row);
@@ -85,10 +88,11 @@ async function same(): Promise<void> {
 /** Sends the same upload to both databases, and answers what the one that read a part did. */
 async function send(actor: string, ops: Raw[], { hidden = null as string | null, uncounted = false, shallow = false, unrelated = false, forGood = false } = {}): Promise<Applied> {
   const upload = parseUpload({ installId: `i_${actor}`, ops: ops.map(raw) });
+  const now = (clock += 7);
   Object.assign(plan, { all: false, hidden, uncounted, shallow, unrelated });
-  const a = await applyUpload(little.pool, actor, upload, { now: NOW, forGood });
+  const a = await applyUpload(little.pool, actor, upload, { now, forGood });
   Object.assign(plan, { all: true });
-  const b = await applyUpload(whole.pool, actor, upload, { now: NOW, forGood });
+  const b = await applyUpload(whole.pool, actor, upload, { now, forGood });
   expect(b.read).toBe("all");
   expect(a.results, JSON.stringify(ops)).toEqual(b.results);
   expect(a.rowWrites).toBe(b.rowWrites);
@@ -260,6 +264,14 @@ describe("positive: changes to all that is under a page", () => {
     }
   });
 
+  it("restores what went to the trash with a page, and not what was there before it", async () => {
+    await grove("w");
+    for (const id of ["w2", "w1"]) await send("u_owner", [patch(id, { trashed_at: "x" })]);
+    expect((await send("u_owner", [patch("w1", { trashed_at: null })])).read).toBe("part");
+    expect(await state(["w1", "wd", "w2"])).toEqual({ w1: "workspace edit", wd: "workspace edit", w2: "workspace trashed edit" });
+    await same();
+  });
+
   it("decides several of them in one upload, each from what those before it left", async () => {
     await grove("k");
     const { read, results } = await send("u_owner", [
@@ -337,13 +349,21 @@ describe("negative", () => {
     }
   });
 
-  it("refuses to split related tables between sections, from either side, a relation in the trash included", async () => {
+  it("refuses to split related tables between sections, from either side, by a deleted relation that kept its links too", async () => {
     await grove("j");
     await send("u_owner", [{ op: "DELETE", table: "page_share", id: "u_gina:j1" }]);
     for (const id of ["j1", "je"]) {
       const { read, results } = await send("u_owner", [patch(id, { scope: "private", parent_id: null })]);
       expect([id, read, results[0]!.status]).toEqual([id, "part", "rejected:invalid"]);
       expect(results[0]!.reason).toMatch(/relation/);
+    }
+    const rel = "p_j".padEnd(24, "_");
+    const deleted = JSON.stringify({ id: rel, name: "Rel", version: 1, deletedAt: "2026-12-29T12:00:00Z", type: "relation", targetDatabaseId: "je" });
+    const settled = await send("u_owner", [joins("j_e", "jx1", "jy1", rel), { op: "PATCH", table: "database_property", id: rel, data: { property: deleted } }]);
+    expect(statuses(settled.results)).toEqual(["applied", "applied"]);
+    for (const id of ["j1", "je"]) {
+      const { read, results } = await send("u_owner", [patch(id, { scope: "private", parent_id: null })]);
+      expect([id, read, results[0]!.status]).toEqual([id, "part", "rejected:invalid"]);
     }
     // Named apart in one upload, neither may go first.
     expect(statuses((await send("u_owner", [patch("jd", { scope: "private", parent_id: null }), patch("je", { scope: "private", parent_id: null })])).results)).toEqual(["rejected:invalid", "rejected:invalid"]);

@@ -62,18 +62,21 @@ export class PageMap implements ReadonlyMap<string, Page> {
   static childrenIn(pages: ReadonlyMap<string, Page>): ((id: string) => readonly string[]) | null {
     if (!(pages instanceof PageMap) || pages.#asked === null) return null;
     const under = pages.#under;
-    const children = new Map<string, string[]>();
-    if (under.size > 0) {
+    // Made when first asked for: most changes never ask, and a view is made after each.
+    let index: Map<string, string[]> | null = null;
+    const indexed = (): Map<string, string[]> => {
+      const children = new Map<string, string[]>();
       for (const [id, { parentId }] of pages.#held()) {
         if (parentId === null || !under.has(parentId)) continue;
         const list = children.get(parentId);
         if (list) list.push(id);
         else children.set(parentId, [id]);
       }
-    }
+      return children;
+    };
     return (id) => {
       if (!under.has(id)) throw new NotRead("the pages under one were asked for, and not all of them were read");
-      return children.get(id) ?? [];
+      return (index ??= indexed()).get(id) ?? [];
     };
   }
 

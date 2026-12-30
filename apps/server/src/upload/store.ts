@@ -4,10 +4,11 @@ import type pg from "pg";
 import type { CommentTable, DatabaseTable } from "./parse.ts";
 
 /**
- * The upload's reads and writes (M2 PR 8a). Under the workspaces' access locks, `loadPart` reads what an everyday upload
- * is decided from, and `loadWorld` everything in those workspaces (decision 0187), each in a fixed number of queries; `apply.ts` runs every operation against it in memory
- * with `packages/access`; and `flush` writes the difference back in a fixed number of statements. So an upload's query
- * count doesn't grow with its operations (the plan's "round trips, not savepoints, are the cost").
+ * The upload's reads and writes (M2 PR 8a). Under the workspaces' access locks, `loadPart` reads what an upload is
+ * decided from (decisions 0187 and 0190), or `loadWorld` everything in those workspaces; `apply.ts` runs every operation
+ * against it in memory with `packages/access`; and `flush` writes the difference back in a fixed number of statements.
+ * So an upload's query count doesn't grow with its operations (the plan's "round trips, not savepoints, are the cost"),
+ * only with how many levels of pages are under those it changes.
  */
 
 /** Timestamps as ISO text with microseconds, so a trash stamp read back compares equal to itself. */

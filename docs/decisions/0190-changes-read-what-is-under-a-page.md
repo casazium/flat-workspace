@@ -13,7 +13,7 @@ Since decision 0187 the everyday saves read only the pages they name and those a
 ## Decision
 
 1. **Trashing, restoring, deleting, moving and sharing a page also read everything under it.** That is what they change. A move reads its new parent, and the pages above that one, too.
-2. **A move between sections reads the databases that relations join to one that moves,** from either side, because it is refused when it would split them. Deleted relations count, as their links are kept.
+2. **A move between sections reads the databases that relations join to one that moves,** from either side, because it is refused when it would split them. Deleted relations are read too, as one that still has links, or a view filtering by it, refuses the move as well.
 3. **A property reads its database and the one its relation points at; a formula, its database.**
 4. **The copy knows whose pages under it were all read.** Asked for those under any other page, it throws `NotRead`, and the save starts again with everything, as in 0187. What it answers comes from the pages it holds as they are now, so it stays right after pages are made, moved and deleted in the same save. A page that doesn't exist has none under it.
 5. **Pages under one are read a level at a time,** one query for each level, and past 200 levels the save reads everything. In one recursive query, Postgres planned for as many pages under each page as the largest table has rows. It read the whole workspace for a page of 20, and took 29 s for a table of 45,000 rows.
