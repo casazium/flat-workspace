@@ -67,6 +67,9 @@ function held(): number {
   return (arrayBuffers + heapUsed) / 2 ** 20;
 }
 
+/** Far more than the server needs in these tests, and well under what it held with the older copy (42 and 60). */
+const LITTLE = 30;
+
 /** A page still opens, and saves what is written. */
 async function works(): Promise<void> {
   const id = await newPage(db.pool);
@@ -122,7 +125,8 @@ describe("negative", () => {
     }
     await sleep(500);
     // Sent from this same process: what the peer itself still waits to send isn't the server's.
-    expect(held() - before - socket.writableLength / 2 ** 20).toBeLessThan(15);
+    expect(held() - before - socket.writableLength / 2 ** 20).toBeLessThan(LITTLE);
+    await until(() => socket.destroyed, "the server to hang up");
     await works();
   }, 30_000);
 
@@ -138,7 +142,7 @@ describe("negative", () => {
     await until(() => socket.writableLength === 0, "all of it to be sent");
     await sleep(300);
     expect(socket.destroyed).toBe(false);
-    expect(held() - before).toBeLessThan(15);
+    expect(held() - before).toBeLessThan(LITTLE);
     await works();
   }, 30_000);
 
@@ -166,6 +170,18 @@ describe("edge cases", () => {
     socket.write(Buffer.concat([frame(PING, Buffer.alloc(0)), frame(PING, most)]));
     await until(() => got().length >= 129, "both pongs");
     expect(got()).toEqual(Buffer.concat([Buffer.from([0x80 | PONG, 0, 0x80 | PONG, 125]), most]));
+  });
+
+  it("a peer that pings often and reads the answers stays connected", async () => {
+    const { socket } = await connect();
+    const got = received(socket);
+    // More than the 60 answers that may wait to be sent.
+    for (let i = 1; i <= 100; i++) {
+      socket.write(frame(PING, Buffer.from("x")));
+      while (got().length < i * 3) await sleep(1);
+    }
+    expect(got()).toEqual(Buffer.concat(new Array<Buffer>(100).fill(Buffer.from([0x80 | PONG, 1, 0x78]))));
+    expect(socket.destroyed).toBe(false);
   });
 
   it("a frame in two halves, and a peer that goes away in the middle of one, leave the server working", async () => {

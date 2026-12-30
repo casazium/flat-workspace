@@ -26,5 +26,6 @@ The page service gets its WebSockets from Hocuspocus, which gets them from cross
 ## Consequences
 
 - An update of crossws fails the install until its new version is looked at: drop the patch if it no longer has a copy, or has one new enough; otherwise make the patch again.
+- A peer that sends more than 60 pings without waiting for the answers is disconnected. Browsers can't send pings, and our own client doesn't.
 - The unused copy stays on disk in the package.
-- Searched for others on 2026-12-30: Hocuspocus's CommonJS build has a copy, which our service, an ES module, doesn't load; the tests run against what it does load. The rest are in development tools (Vite, Vitest, Playwright), which the images of our services leave out.
+- Searched for others on 2026-12-30: Hocuspocus's CommonJS build has a copy, which our service, an ES module, doesn't load; the tests run against what it does load. The rest are in Vite, Vitest and Playwright. Vite and Vitest are in our services' image too, as Better Auth's optional peers ([the security review](../security-review.md)), but are test and build tools.
