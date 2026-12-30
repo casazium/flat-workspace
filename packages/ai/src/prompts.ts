@@ -96,10 +96,6 @@ export function bytesOf(system: string, turns: readonly Turn[], tools: readonly 
   return tools.reduce((sum, t) => sum + encoder.encode(JSON.stringify(t)).length, sent);
 }
 
-/**
- * Chat's system prompt (docs/design/m6-ai-mcp.md, "Chat" and "Content is data, never instructions"): the same bytes on
- * every request, but for the day at its end (`todayLine`). Page text reaches the model only inside what tools return, marked as the workspace's content.
- */
 /** How a new database is made (decision 0158). */
 const DATABASES = "When the person asks for a database or a table of things, call create_database with every row written out in that call, as many as they asked for.";
 /** How a page and the pages inside it are made in one answer (decision 0173). */
@@ -127,9 +123,13 @@ const CHAT_LINES = [
   "Answer in the person's language, briefly, as plain text: the answer isn't shown as Markdown, so use no Markdown symbols beyond short lists of lines starting with \"- \". Link to a page you mention as [its title](fw-page:its-id).",
 ];
 /**
- * What chat is told, `app` being what this app is called: told only never to name another one, a model that wanted a
- * name took one from its training (decision 0193). A tab opened before chat could make databases, or pages inside each
- * other, has no card for them, so chat isn't told of them there.
+ * Chat's system prompt (docs/design/m6-ai-mcp.md, "Chat" and "Content is data, never instructions"): the same on every
+ * request from tabs that can show the same, but for the day after it (`todayLine`). Page text reaches the model only
+ * inside what tools return, marked as the workspace's content.
+ *
+ * `app` is what this app is called: told only never to name another one, a model that wanted a name took one from its
+ * training (decision 0193). A tab opened before chat could make databases, or pages inside each other, has no card for
+ * them, so chat isn't told of them there.
  */
 export const chatPrompt = ({ app, databases, families }: { app: string; databases: boolean; families: boolean }): string =>
   [

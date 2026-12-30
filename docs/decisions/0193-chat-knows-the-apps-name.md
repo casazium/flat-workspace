@@ -7,7 +7,7 @@
 
 ## Context
 
-Asked for something the app can't do, chat now and then calls the app by another product's name: that it "doesn't provide a way to prevent all edits". Of about 1,400 saved answers, 9 did so, 7 of them from before 0184.
+Asked for something the app can't do, chat now and then calls the app by another product's name: that it "doesn't provide a way to prevent all edits". Of about 1,400 different answers saved from our own test runs, 8 did so, 6 of them from before 0184.
 
 Its instructions said never to name another app, but nowhere what this one is called. A model that wants a name takes one it was trained on.
 
@@ -17,7 +17,7 @@ Its instructions said never to name another app, but nowhere what this one is ca
 
 ## Measured
 
-The requests chat sent the model at 12 moments where it tells of something it can't do, or is about to, each replayed 12 to 42 times on `gpt-oss:20b`, with and without the name in turns:
+The requests chat sent the model at 12 moments of our test runs, in most of which it tells of something it can't do or is about to. Each was replayed 12 to 42 times each way on `gpt-oss:20b`, with and without the name in turns:
 
 | | Without | With |
 | --- | --- | --- |
@@ -26,7 +26,9 @@ The requests chat sent the model at 12 moments where it tells of something it ca
 | Named another product as this app | 2 | 0 |
 | Named this app | 0 | 54 |
 
-**This doesn't prove that it helps:** 2 against 0 can be chance. It shows that a model that is given the name uses it, and that it calls tools about as often as before.
+**This doesn't prove that it helps:** 2 against 0 can be chance. It shows that a model that is given the name uses it, and that it calls tools about as often as before. At one moment it called another tool more often, 27 of 42 against 16; with 12 compared, that can be chance too.
+
+Fourteen everyday requests, twice each with the name, came out as they did before it.
 
 ## Not chosen
 

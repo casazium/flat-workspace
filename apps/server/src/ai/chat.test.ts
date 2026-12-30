@@ -13,7 +13,6 @@ import { AI_OFF, buildApp } from "../app.ts";
 import { syncBodies } from "../imports/bodies.ts";
 import { createInvite } from "../invites.ts";
 import { ensureWorkspaceOn } from "../plans/testing.ts";
-import { PRODUCT_NAME } from "../product.ts";
 import { memoryTransport } from "../mail.ts";
 import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
@@ -2706,6 +2705,8 @@ describe("how to tell of a card (decision 0189)", () => {
   });
 });
 
+// Here and not at the top, so that the lines docs/design/m6-acceptance.md names stay where they are.
+const { PRODUCT_NAME } = await import("../product.ts");
 describe("what this app is called (decision 0193)", () => {
   const first = () => asked.map((r) => r.system.split("\n")[0]);
   const TOLD = `You help someone in ${PRODUCT_NAME}, the app that their team's workspace is in: pages of text, and databases of rows.`;

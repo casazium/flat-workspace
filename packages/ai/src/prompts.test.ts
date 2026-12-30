@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ACTIONS, bytesOf, chatPrompt, CONTEXT_CHARS, inlineTurn, MAX_INSTRUCTION, MAX_LANGUAGE, MAX_SELECTION, MAX_TITLE, neutralize, PromptError, SYSTEM_PROMPT, type InlineInput } from "./prompts.ts";
 
-/** All that chat is told, where a tab can show everything. */
-const CHAT_SYSTEM_PROMPT = chatPrompt({ app: "Acme", databases: true, families: true });
 const input = (over: Partial<InlineInput> = {}): InlineInput => ({ action: "improve", selection: "Teh quick fox.", title: "Notes", before: "Before.", after: "After.", ...over });
 
 describe("positive", () => {
@@ -133,3 +131,6 @@ describe("what chat is told this app is called", () => {
     for (const app of ["A$&B", "$1", "Ünï & Co. 🙂"]) expect(chatPrompt({ app, databases: false, families: false })).toContain(`in ${app}, the app`);
   });
 });
+
+/** All that chat is told, where a tab can show everything. */
+const CHAT_SYSTEM_PROMPT = chatPrompt({ app: "Acme", databases: true, families: true });
