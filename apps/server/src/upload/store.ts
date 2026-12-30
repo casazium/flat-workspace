@@ -4,10 +4,11 @@ import type pg from "pg";
 import type { CommentTable, DatabaseTable } from "./parse.ts";
 
 /**
- * The upload's reads and writes (M2 PR 8a). Under the workspaces' access locks, `loadPart` reads what an everyday upload
- * is decided from, and `loadWorld` everything in those workspaces (decision 0187), each in a fixed number of queries; `apply.ts` runs every operation against it in memory
- * with `packages/access`; and `flush` writes the difference back in a fixed number of statements. So an upload's query
- * count doesn't grow with its operations (the plan's "round trips, not savepoints, are the cost").
+ * The upload's reads and writes (M2 PR 8a). Under the workspaces' access locks, `loadPart` reads what an upload is
+ * decided from (decisions 0187 and 0190), or `loadWorld` everything in those workspaces; `apply.ts` runs every operation
+ * against it in memory with `packages/access`; and `flush` writes the difference back in a fixed number of statements.
+ * So an upload's query count doesn't grow with its operations (the plan's "round trips, not savepoints, are the cost"),
+ * only with how many levels of pages are under those it changes.
  */
 
 /** Timestamps as ISO text with microseconds, so a trash stamp read back compares equal to itself. */
@@ -99,6 +100,8 @@ const PAGES_NAMED_BY = {
   relation_edge: ["from_row", "to_row"],
   comment_thread: ["page_id"],
   comment: ["page_id"],
+  database_property: ["database_id"],
+  formula_definition: ["database_id"],
 } as const;
 export type NamesPages = keyof typeof PAGES_NAMED_BY;
 
@@ -110,16 +113,56 @@ export type Part = {
   readonly rows: ReadonlyMap<NamesPages, readonly string[]>;
   /** Databases that get new rows, whose rows are counted. */
   readonly databases: readonly string[];
+  /** Pages, among those named, to read with everything under them (decision 0190). */
+  readonly under: readonly string[];
+  /** Whether one of those changes section: the databases that relations join to one under them are read too. */
+  readonly sections: boolean;
 };
+
+/** Each level of pages under one is a query. Deeper than this, the save starts again and reads the workspace in one. */
+export const MAX_LEVELS = 200;
+
+/**
+ * Every page under these, and which pages' own were read, a level at a time: asked in one recursive query, Postgres
+ * plans for as many pages under each as the largest table holds, and reads the whole workspace. Rows are asked too:
+ * pages can be put inside one.
+ */
+async function pagesUnder(db: pg.ClientBase, workspaces: readonly string[], ids: readonly string[]): Promise<{ pages: Page[]; read: string[] }> {
+  const found: Page[] = [];
+  const read: string[] = [];
+  const seen = new Set<string>();
+  for (let level = ids, n = 0; level.length > 0 && n < MAX_LEVELS; n++) {
+    for (const id of level) read.push(id);
+    const { rows } = await db.query<Page>(`SELECT ${PAGE_COLUMNS} FROM app.page WHERE parent_id = ANY($1) AND workspace_id = ANY($2)`, [level, workspaces]);
+    const pages = rows.map(withKind).filter((p) => !seen.has(p.id));
+    for (const p of pages) seen.add(p.id);
+    for (const p of pages) found.push(p);
+    level = pages.map((p) => p.id);
+  }
+  return { pages: found, read };
+}
+
+/** The databases a relation joins to one of these, from either side. Deleted relations count: their links are kept (databases.ts). */
+async function relatedTo(db: pg.ClientBase, workspaces: readonly string[], ids: readonly string[]): Promise<string[]> {
+  const { rows } = await db.query<{ id: string; target: string }>(
+    `SELECT database_id AS id, property->>'targetDatabaseId' AS target FROM app.database_property
+      WHERE workspace_id = ANY($1) AND property->>'type' = 'relation' AND (database_id = ANY($2) OR property->>'targetDatabaseId' = ANY($2))`,
+    [workspaces, ids],
+  );
+  return [...new Set(rows.flatMap((r) => [r.id, r.target]))];
+}
 
 /**
  * What access is decided from for these pages (decision 0187): the pages named, those named by stored rows, and every
- * page above one of them; with the people, shares and links of the whole workspace. The world says NotRead when it is
+ * page above one of them; for a change that reaches further, every page under one too, and the databases related to
+ * those (decision 0190); with the people, shares and links of the whole workspace. The world says NotRead when it is
  * asked for more. `rows`: how many rows each database holds, for the cap on them.
  */
 export async function loadPart(db: pg.ClientBase, workspaces: readonly string[], part: Part): Promise<{ world: World; rows: Map<string, number> }> {
   const tables = [...part.rows.keys()].sort();
   const stored = tables.flatMap((t, i) => PAGES_NAMED_BY[t].map((column) => ` UNION SELECT ${column} FROM app.${t} WHERE id = ANY($${i + 3})`)).join("");
+  const { pages: below, read } = await pagesUnder(db, workspaces, part.under);
+  const related = part.sections ? await relatedTo(db, workspaces, [...part.under, ...below.filter((p) => p.kind === "database").map((p) => p.id)]) : [];
   const [pages, rows, rest] = await Promise.all([
     // Every id looked for comes back, with its page or without: one without doesn't exist in these workspaces.
     db.query<Page & { asked: string }>(
@@ -129,17 +172,17 @@ export async function loadPart(db: pg.ClientBase, workspaces: readonly string[],
        )
        SELECT a.asked, p.* FROM (SELECT id AS asked FROM named UNION SELECT id FROM up) a
        LEFT JOIN LATERAL (SELECT ${PAGE_COLUMNS} FROM app.page WHERE app.page.id = a.asked AND workspace_id = ANY($1)) p ON true`,
-      [workspaces, part.pages, ...tables.map((t) => part.rows.get(t))],
+      [workspaces, [...part.pages, ...related], ...tables.map((t) => part.rows.get(t))],
     ),
     part.databases.length === 0
       ? { rows: [] }
       : db.query<{ id: string; n: number }>("SELECT parent_id AS id, count(*)::int AS n FROM app.page WHERE parent_id = ANY($1) AND workspace_id = ANY($2) GROUP BY parent_id", [part.databases, workspaces]),
     peopleOf(db, workspaces),
   ]);
-  const found = pages.rows.flatMap(({ asked: _, ...page }) => (page.id === null ? [] : [withKind(page)]));
+  const found = [...below, ...pages.rows.flatMap(({ asked: _, ...page }) => (page.id === null ? [] : [withKind(page)]))];
   const counts = new Map(part.databases.map((id) => [id, 0]));
   for (const r of rows.rows) counts.set(r.id, r.n);
-  return { world: { ...makeWorld(rest), pages: PageMap.partial(found, pages.rows.map((r) => r.asked)) }, rows: counts };
+  return { world: { ...makeWorld(rest), pages: PageMap.partial(found, [...below.map((p) => p.id), ...pages.rows.map((r) => r.asked)], read) }, rows: counts };
 }
 
 /** Which of these link ids and token hashes are stored already, in any workspace. */

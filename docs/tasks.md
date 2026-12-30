@@ -137,9 +137,9 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
 - [x] **A card shows text as it will read** ([decision 0180](decisions/0180-cards-show-text-as-it-reads.md)): no backslashes before signs on chat's cards.
 - [x] **What was asked for is made** ([decision 0182](decisions/0182-what-was-asked-for-is-made.md)): chat doesn't stop at a promise, a refused call or some of the rows.
 - [x] **An open database is told as one** ([decision 0183](decisions/0183-an-open-database-is-told-as-one.md)): with a table open, chat tries that one first for "add a task" or "compare the totals".
-- [ ] **Saves stay fast in very large workspaces** ([decision 0187](decisions/0187-saves-read-only-what-they-need.md), from [the plan](design/large-saves.md)):
+- [x] **Saves stay fast in very large workspaces** (decisions [0187](decisions/0187-saves-read-only-what-they-need.md) and [0190](decisions/0190-changes-read-what-is-under-a-page.md), from [the plan](design/large-saves.md)):
   - [x] PR 1: everyday saves read only the pages they need. One takes 5 ms with 100,000 rows, where it took 118 ms.
-  - [ ] PR 2: trash, restore, delete, share, move and relation properties
+  - [x] PR 2: trash, restore, delete, share, move and properties read only what they change. Trashing a row among 100,000 takes 5 ms, where it took 121 ms. Changing someone's role still reads everything
 - [x] **Chat knows the app** ([decision 0184](decisions/0184-chat-knows-the-app.md)): asked how something is done, what it can do or who it is, chat looks it up instead of describing buttons that aren't here.
 - [x] **Each thing once, and filled in** ([decision 0185](decisions/0185-each-thing-once-and-filled-in.md)): chat makes no row, table or page twice, and asks for an empty outline filled in.
 - [x] **Answers in plain words** ([decision 0188](decisions/0188-answers-in-plain-words.md)): chat no longer shows the names of its tools, ids, or what the model was only thinking.

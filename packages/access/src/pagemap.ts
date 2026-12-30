@@ -18,7 +18,8 @@ export class NotRead extends Error {
  *
  * A partial map (decision 0187) holds some of a workspace's pages, and knows which ids were looked for. It answers for
  * those, and for pages set or deleted since. Asked for any other, or for all of them, it throws NotRead; so do the maps
- * made from it, however many changes later.
+ * made from it, however many changes later. It also knows the pages whose children were all read (decision 0190): those
+ * can be found among the pages held, whatever moved since, as a page can only be moved, made or deleted once it is known.
  */
 export class PageMap implements ReadonlyMap<string, Page> {
   /** The last full copy. */
@@ -28,11 +29,14 @@ export class PageMap implements ReadonlyMap<string, Page> {
   readonly #size: number;
   /** The ids looked for, in a partial map; null in one that holds every page. */
   readonly #asked: ReadonlySet<string> | null;
+  /** In a partial map, the ids whose children were all read: the same in every map made from it. */
+  readonly #under: ReadonlySet<string>;
 
-  private constructor(root: ReadonlyMap<string, Page>, edits: ReadonlyMap<string, Page | null>, asked: ReadonlySet<string> | null) {
+  private constructor(root: ReadonlyMap<string, Page>, edits: ReadonlyMap<string, Page | null>, asked: ReadonlySet<string> | null, under: ReadonlySet<string>) {
     this.#root = root;
     this.#edits = edits;
     this.#asked = asked;
+    this.#under = under;
     let size = root.size;
     for (const [id, page] of edits) {
       if (root.has(id)) size -= page === null ? 1 : 0;
@@ -41,9 +45,39 @@ export class PageMap implements ReadonlyMap<string, Page> {
     this.#size = size;
   }
 
-  /** The pages found when `asked` were looked for. An id that was asked for and isn't among them is a page that doesn't exist. */
-  static partial(found: readonly Page[], asked: Iterable<string>): PageMap {
-    return new PageMap(new Map(found.map((p) => [p.id, p])), new Map(), new Set(asked));
+  /**
+   * The pages found when `asked` were looked for. An id that was asked for and isn't among them is a page that doesn't
+   * exist, and so has none under it. `under`: pages whose children are all among those found.
+   */
+  static partial(found: readonly Page[], asked: Iterable<string>, under: Iterable<string> = []): PageMap {
+    const root = new Map(found.map((p) => [p.id, p]));
+    const ids = new Set(asked);
+    return new PageMap(root, new Map(), ids, new Set([...under, ...[...ids].filter((id) => !root.has(id))]));
+  }
+
+  /**
+   * The pages under each page, by parent, for a map that holds only some; null for one that holds every page. Asked for
+   * the children of a page whose children weren't all read, it throws.
+   */
+  static childrenIn(pages: ReadonlyMap<string, Page>): ((id: string) => readonly string[]) | null {
+    if (!(pages instanceof PageMap) || pages.#asked === null) return null;
+    const under = pages.#under;
+    // Made when first asked for: most changes never ask, and a view is made after each.
+    let index: Map<string, string[]> | null = null;
+    const indexed = (): Map<string, string[]> => {
+      const children = new Map<string, string[]>();
+      for (const [id, { parentId }] of pages.#held()) {
+        if (parentId === null || !under.has(parentId)) continue;
+        const list = children.get(parentId);
+        if (list) list.push(id);
+        else children.set(parentId, [id]);
+      }
+      return children;
+    };
+    return (id) => {
+      if (!under.has(id)) throw new NotRead("the pages under one were asked for, and not all of them were read");
+      return (index ??= indexed()).get(id) ?? [];
+    };
   }
 
   /** Whether `pages` holds only some of the workspace's pages. */
@@ -69,6 +103,7 @@ export class PageMap implements ReadonlyMap<string, Page> {
     if (edits.size === 0) return base;
     const root = base instanceof PageMap ? base.#root : base;
     const asked = base instanceof PageMap ? base.#asked : null;
+    const under = base instanceof PageMap ? base.#under : new Set<string>();
     const merged = new Map(base instanceof PageMap ? base.#edits : []);
     for (const [id, page] of edits) {
       // A page deleted and made again goes last, as in a Map, which an overlay keeping root order can't do.
@@ -77,7 +112,7 @@ export class PageMap implements ReadonlyMap<string, Page> {
       if (page === null && !root.has(id) && asked === null) merged.delete(id);
       else merged.set(id, page);
     }
-    return merged.size > Math.max(64, root.size / 8) ? PageMap.#copy(base, edits) : new PageMap(root, merged, asked);
+    return merged.size > Math.max(64, root.size / 8) ? PageMap.#copy(base, edits) : new PageMap(root, merged, asked, under);
   }
 
   static #copy(base: ReadonlyMap<string, Page>, edits: ReadonlyMap<string, Page | null>): ReadonlyMap<string, Page> {
@@ -88,7 +123,7 @@ export class PageMap implements ReadonlyMap<string, Page> {
     }
     if (!(base instanceof PageMap) || base.#asked === null) return pages;
     // Pages set or deleted since they were read are known too, and the copy no longer says which those were.
-    return new PageMap(pages, new Map(), new Set([...base.#asked, ...base.#edits.keys(), ...edits.keys()]));
+    return new PageMap(pages, new Map(), new Set([...base.#asked, ...base.#edits.keys(), ...edits.keys()]), base.#under);
   }
 
   get(id: string): Page | undefined {

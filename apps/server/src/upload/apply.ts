@@ -62,7 +62,8 @@ export const MAX_SKEW_MS = 5 * 60_000;
  * ledger records the results and the transaction commits. An import job (M4 PR 2) writes the bodies of the pages a
  * batch made this way, so a page never exists without its body. Throwing rolls everything back, the ledger included.
  * `quiet`: comments are written without telling anyone, as an import of an export writes them (decision 0119).
- * `first`: run under the workspaces' locks, with what is there before any operation; throwing rolls everything back.
+ * `first`: run under the workspaces' locks, with what is there before any operation; throwing rolls everything back. It
+ * runs again when the pages it asks about weren't all read, so it only looks, and keeps what the last run found.
  * `forGood`: pages may be deleted (decision 0164). Only the trash's own route asks for that: a device's queue can hold a
  * change for weeks, and would delete a page restored and worked on since.
  */
@@ -252,6 +253,13 @@ async function applyOne(db: pg.ClientBase, w: Working, actor: string, change: Ch
     }
   }
   if ((change.kind === "deletePage" || (change.kind === "movePage" && change.scope !== undefined)) && affected.some((id) => w.view.page(id)?.kind === "database")) w.reshaped = true;
+  // Its rows no longer count toward the most their database may hold: read before the change, while they are there.
+  if (w.rows !== null && change.kind === "deletePage") {
+    for (const id of affected) {
+      const parent = w.view.page(id)!.parentId;
+      if (parent !== null && w.rows.has(parent)) w.rows.set(parent, w.rows.get(parent)! - 1);
+    }
+  }
   w.world = next;
   w.view = nextView;
   // Counted once nothing can refuse it any more: making a page is an operation's only change.
@@ -535,8 +543,7 @@ export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, 
     }
 
     const attempt = (part: Part | null) => applyAll(db, { actor, upload, workspaces, taken, fresh, prior, now, quiet, forGood, part, ...(first === undefined ? {} : { first }) });
-    // `first` may ask about any page, and what it does needn't be repeatable.
-    const part = first === undefined ? partOf(actor, upload) : null;
+    const part = partOf(actor, upload);
     let read: Applied["read"] = part === null ? "all" : "part";
     let results: Result[];
     if (part === null) results = await attempt(null);
