@@ -9,6 +9,10 @@ packages:
 overrides:
   # GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f (Windows command injection); MIT, as before
   cross-spawn@<7.1.1: ^7.1.1
+  # GHSA-ph72-6qx5-m2gq (a pattern built from a folder's name), in coverage tooling only; BlueOak-1.0.0. Goes with Vitest 4
+  glob@<15.0.5: ^15.0.5
+  # GHSA-p9q2-3w37-w9wr (slow to read a crafted pattern), which came with that glob; BlueOak-1.0.0
+  minimatch@>=11.0.0 <11.0.25: ^11.0.25
 
 # crossws, which the page-body service's WebSockets run on, has a copy of ws built in that no update or scan reaches. It
 # uses the ws in the lockfile instead (decision 0195). A new crossws fails the install until this is looked at again.
