@@ -74,7 +74,7 @@ Done when:
 | 5 | Set up the outside services (next table) | Owner |
 | 6 | Deploy, then work through the checks in [deploy/coolify](../../deploy/coolify/README.md) and [sign-in.md](../../deploy/sign-in.md) | Both |
 | 7 | Restore it from its own backup, by [restore.md](../../deploy/restore.md), before anyone is invited | Both |
-| 8 | Have a free service ask `/api/health`, `/powersync/probes/liveness` and the new `/sync` check every few minutes, and email when one fails | Owner |
+| 8 | Have a free service ask `/api/health`, `/api/health/sync`, `/powersync/probes/liveness` and the new `/sync` check every few minutes, and email when one fails | Owner |
 | 9 | Correct the privacy notice: how long Postmark keeps email, and the hosting row if question 6 is answered differently. A new provider is announced to owners first | Claude writes, owner approves |
 | 10 | Correct the demo script that names the staging address | Claude |
 | 11 | Invite the first team | Owner |

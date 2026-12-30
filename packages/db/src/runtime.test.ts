@@ -74,6 +74,11 @@ describe("positive", () => {
     await as.query("CREATE TEMP TABLE rt_tmp (x int); DROP TABLE rt_tmp");
   });
 
+  it("can write the sync watch's marker to the write-ahead log", async () => {
+    const { rows } = await as.query<{ lsn: string }>("SELECT pg_logical_emit_message(false, 'powersync', 'ping')::text AS lsn");
+    expect(rows[0]!.lsn).toMatch(/^[0-9A-F]+\/[0-9A-F]+$/);
+  });
+
   it("covers every schema the migrations make, so a new one can't be left out", async () => {
     const made = await db.pool.query<{ name: string }>(
       "SELECT nspname AS name FROM pg_namespace WHERE nspname NOT LIKE 'pg\\_%' AND nspname NOT IN ('information_schema', 'public') ORDER BY 1",

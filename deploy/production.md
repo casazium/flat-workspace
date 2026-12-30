@@ -61,7 +61,7 @@ Staging deploys `main` at every merge. Production changes only when you release:
 4. **Merge it** with a merge commit, not a squash or a rebase: Git would then not know what this release brought, and the next one could conflict with it.
 5. **Check that a backup ran** in the last day (`admin backups`, in the server's container).
 6. **Deploy** the resource in Coolify. People's pages stay open, and save again when the server is back.
-7. **Check it:** `/api/health`, `/sync/health` and `/powersync/probes/liveness` answer, you can sign in, and a page you type in says **Saved**.
+7. **Check it:** `/api/health`, `/api/health/sync`, `/sync/health` and `/powersync/probes/liveness` answer, you can sign in, and a page you type in says **Saved**.
 
 Coolify builds the images again for production, so their system packages can be newer than the ones staging ran.
 
@@ -81,12 +81,24 @@ What doesn't work, or costs something:
 
 ## Watch it from outside
 
-The server emails about backups, but can't say that it is down itself. Have an uptime service ask these every few minutes and email when one doesn't answer 200:
+The server emails about backups and about sync that has stopped, but can't say that it is down itself. Have an uptime service ask these every few minutes and email when one doesn't answer 200:
 
 | Address | Says that |
 | --- | --- |
 | `https://app.example.com/api/health` | the API is up, and its database answers |
 | `https://app.example.com/sync/health` | the page service is up, and its database answers |
 | `https://app.example.com/powersync/probes/liveness` | the service that syncs databases and the page list is up |
+| `https://app.example.com/api/health/sync` | changes to databases and the page list really reach people |
 
-They don't see everything: a full disk, or syncing that has fallen behind, can still answer 200. None of them needs signing in or says anything about people or their work.
+They don't see everything: a full disk, or syncing that is behind but still moving, can answer 200. None of them needs signing in or says anything about people or their work.
+
+## When sync has stopped
+
+`/api/health/sync` answers 503, and the server emails `MAIL_ALERT_EMAIL` (or `BACKUP_ALERT_EMAIL`), when PowerSync hasn't moved for five minutes ([decision 0186](../docs/decisions/0186-watching-that-sync-moves.md)). People's own changes are saved, but nobody sees new ones to the page list, databases or comments. The liveness probe can stay green all the while.
+
+1. **Look at the `powersync` service's log** in Coolify. If it says that it is making a new copy (an initial replication), let it finish. If not, **restart the service.** It goes on from where it stopped, and devices catch up by themselves. It can take a minute or two to start moving.
+2. **Look again** at `/api/health/sync`: it should say `"sync":"moving"` within three minutes.
+3. **If it doesn't,** read the log again, and check that the database's disk isn't full: while PowerSync stands still, Postgres keeps the write-ahead log for it.
+4. **If it says `unwatched`,** the server has no `POWERSYNC_STORAGE_URL`. Both compose files set it.
+
+A new deployment says `starting` until its first copy is done, for an hour at most, counted from the server's last start. After an email that sync moves again, another stop within six hours is only shown at `/api/health/sync`: have the uptime service ask it.

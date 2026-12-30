@@ -16,8 +16,8 @@ export const databaseUrl = (env: NodeJS.ProcessEnv = process.env): string => env
  * emits an error, and Node ends the process for an error nobody listens to: a restart of Postgres would take the whole
  * service with it. The pool replaces such a connection, and a query on one still fails as any other does.
  */
-export function newPool(url = databaseUrl(), max = 8): pg.Pool {
-  const pool = new pg.Pool({ connectionString: url, max });
+export function newPool(url = databaseUrl(), max = 8, connectWithinMs = 0): pg.Pool {
+  const pool = new pg.Pool({ connectionString: url, max, connectionTimeoutMillis: connectWithinMs });
   const lost = (error: Error) => console.error(`database: a connection was lost: ${error.message}`);
   // The pool listens to its idle connections and passes on what they emit; one in use has only this.
   pool.on("error", lost);
