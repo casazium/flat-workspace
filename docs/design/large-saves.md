@@ -1,6 +1,6 @@
 # Plan: saves that stay fast in very large workspaces
 
-Status: approved 2026-12-29 with the recommended answers. The first pull request is built ([decision 0187](../decisions/0187-saves-read-only-what-they-need.md), with its timings); the second is next.
+Status: approved 2026-12-29 with the recommended answers. Both pull requests are built: [decision 0187](../decisions/0187-saves-read-only-what-they-need.md) and [decision 0190](../decisions/0190-changes-read-what-is-under-a-page.md), each with its timings.
 
 ## The problem
 
@@ -65,7 +65,7 @@ The people, shares and links of the workspace are read whole, as now: they are f
 2. **It fails if a save starts again that shouldn't.** Starting again always agrees with the full read, so without this the first test could pass and prove nothing.
 3. **The guard works, also late in a save.** Tests hide a needed page after an earlier change, after rows and notices were written, and after more than 64 changes, where the code keeps its pages differently. Each checks that the save starts again and leaves the same rows and notices as today.
 4. **The existing tests stay as they are,** the concurrent one included.
-5. **The number of queries stays fixed,** for 1 change and for 200.
+5. **The number of queries stays fixed,** for 1 change and for 200. (As built, a change that reaches the pages under one asks once more for each level of them: decision 0190.)
 6. **The timings above, before and after,** with stated numbers of shares, guests and links; also a new row in a database of 50,000, a renamed database, and a save that starts again. The target at 100,000: one title or cell in under 10 ms, and 20 people at once no more than twice as slow as at 1,000.
 
 ## Pull requests

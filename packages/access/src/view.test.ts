@@ -120,3 +120,17 @@ describe("edge cases: with some of the pages", () => {
     }
   });
 });
+
+describe("edge cases: with some of the pages, and all that is under one", () => {
+  it("gives what is under it as with all of them, before and after a move, and throws for one it wasn't told of", () => {
+    const ids = [...PAGE_IDS];
+    const part: World = { ...world, pages: PageMap.partial(ids.flatMap((id) => world.pages.get(id) ?? []), ids, ["a", "b", "c"]) };
+    const sorted = (view: ReturnType<typeof viewOf>) => ["a", "b", "c"].map((id) => [...view.children(id)].sort());
+    expect(sorted(viewOf(part))).toEqual(sorted(viewOf(world)));
+    expect(viewOf(world).children("a").length).toBeGreaterThan(0);
+    const change: Change = { kind: "movePage", id: "c", parentId: "a" };
+    const [next, whole] = [part, world].map((w) => viewAfter(viewOf(w), applyChange(w, "owner", change, "t"), change));
+    expect(sorted(next!)).toEqual(sorted(whole!));
+    for (const ask of [() => next!.children("d"), () => next!.sharedWith("g1", "w1")]) expect(ask).toThrow(NotRead);
+  });
+});

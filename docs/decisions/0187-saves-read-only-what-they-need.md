@@ -4,6 +4,7 @@
 - Date: 2026-12-29
 - Amends: [0020](0020-upload-in-memory.md) (its points 1 and 3)
 - Evidence: `apps/server/src/upload/part.test.ts`; `packages/access/src/pagemap.test.ts` and `view.test.ts`; the timings below
+- Amended by: [0190](0190-changes-read-what-is-under-a-page.md) (2026-12-30): point 2, and point 3 on the pages under one
 - Plan: [large-saves.md](../design/large-saves.md), approved 2026-12-29 with its recommended answers
 
 ## Context

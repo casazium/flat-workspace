@@ -3,7 +3,7 @@ import pg from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { applyUpload, type Applied, type Result } from "./apply.ts";
 import { parseUpload } from "./parse.ts";
-import { loadPart, type Part } from "./store.ts";
+import { loadPart, MAX_LEVELS, type Part } from "./store.ts";
 
 /**
  * An upload decided from the pages it needs gives what one decided from every page does (decision 0187). Two databases
@@ -15,7 +15,7 @@ import { loadPart, type Part } from "./store.ts";
  */
 
 /** What the planner is made to do: as it does, always read everything, or leave out a page, as a mistake in it would. */
-const plan = vi.hoisted(() => ({ all: false, hidden: null as string | null, uncounted: false, broken: null as Error | null }));
+const plan = vi.hoisted(() => ({ all: false, hidden: null as string | null, uncounted: false, shallow: false, unrelated: false, broken: null as Error | null }));
 vi.mock("./part.ts", async (original) => {
   const { partOf } = await original<typeof import("./part.ts")>();
   return {
@@ -27,7 +27,7 @@ vi.mock("./part.ts", async (original) => {
         return { ...part, get pages(): never { throw error; } };
       }
       const rows = new Map([...part.rows].map(([table, ids]) => [table, ids.filter((id) => id !== plan.hidden)] as const));
-      return { pages: part.pages.filter((id) => id !== plan.hidden), rows, databases: plan.uncounted ? [] : part.databases };
+      return { pages: part.pages.filter((id) => id !== plan.hidden), rows, databases: plan.uncounted ? [] : part.databases, under: plan.shallow ? [] : part.under, sections: part.sections && !plan.unrelated };
     },
   };
 });
@@ -42,7 +42,7 @@ afterAll(async () => {
 });
 const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
 afterEach(() => {
-  Object.assign(plan, { all: false, hidden: null, uncounted: false, broken: null });
+  Object.assign(plan, { all: false, hidden: null, uncounted: false, shallow: false, unrelated: false, broken: null });
   warned.mockClear();
 });
 
@@ -83,12 +83,12 @@ async function same(): Promise<void> {
 }
 
 /** Sends the same upload to both databases, and answers what the one that read a part did. */
-async function send(actor: string, ops: Raw[], { hidden = null as string | null, uncounted = false } = {}): Promise<Applied> {
+async function send(actor: string, ops: Raw[], { hidden = null as string | null, uncounted = false, shallow = false, unrelated = false, forGood = false } = {}): Promise<Applied> {
   const upload = parseUpload({ installId: `i_${actor}`, ops: ops.map(raw) });
-  Object.assign(plan, { all: false, hidden, uncounted });
-  const a = await applyUpload(little.pool, actor, upload, { now: NOW });
+  Object.assign(plan, { all: false, hidden, uncounted, shallow, unrelated });
+  const a = await applyUpload(little.pool, actor, upload, { now: NOW, forGood });
   Object.assign(plan, { all: true });
-  const b = await applyUpload(whole.pool, actor, upload, { now: NOW });
+  const b = await applyUpload(whole.pool, actor, upload, { now: NOW, forGood });
   expect(b.read).toBe("all");
   expect(a.results, JSON.stringify(ops)).toEqual(b.results);
   expect(a.rowWrites).toBe(b.rowWrites);
@@ -110,6 +110,7 @@ const star = (user: string, id: string): Raw => ({ op: "PUT", table: "favorite",
 const linkTo = (id: string, on: string): Raw => ({ op: "PUT", table: "page_link", id, data: { page_id: on, token_hash: id.replace(/\D/g, "").padStart(64, "0") } });
 const NAME = "p_name__________________";
 const REL = "p_rel___________________";
+const SUM = "p_sum___________________";
 const joins = (id: string, from: string, to: string, by = REL): Raw => ({ op: "PUT", table: "relation_edge", id, data: { property_id: by, from_row: from, to_row: to } });
 const property = (id: string, database: string, rest: Record<string, unknown>): Raw => ({
   op: "PUT",
@@ -147,6 +148,8 @@ beforeAll(async () => {
     page("d2", { parent_id: "b", kind: "database" }),
     property(NAME, "d1", { type: "text" }),
     property(REL, "d1", { type: "relation", targetDatabaseId: "d2" }),
+    property(SUM, "d1", { type: "formula" }),
+    { op: "PUT", table: "formula_definition", id: SUM, data: { database_id: "d1", language_version: 1, source: "1" } } as Raw,
     ...[1, 2, 3].flatMap((n) => [row(`x${n}`, "d1"), row(`y${n}`, "d2")]),
     ...["x1", "x2", "x3"].map((id): Raw => ({ op: "PUT", table: "row_values", id, data: { database_id: "d1", cells: "{}" } })),
     { op: "PUT", table: "database_view", id: "v1", data: { database_id: "d1", position: "a", view: view("v1", "d1") } } as Raw,
@@ -167,7 +170,7 @@ beforeAll(async () => {
   await same();
 });
 
-/** Pages of one test's own, called after it: `n` over `n1` over `n2`, databases `nd` and `ne` joined by a relation, two rows in each, a view of `ne`. */
+/** Pages of one test's own, called after it: `n` over `n1` over `n2`, databases `nd` (with a formula and text) and `ne` joined by a relation, two rows in each, a view of `ne`. */
 async function grove(n: string): Promise<void> {
   const rel = `p_${n}`.padEnd(24, "_");
   const { results } = await send("u_owner", [
@@ -178,7 +181,11 @@ async function grove(n: string): Promise<void> {
     page(`${n}d`, { parent_id: `${n}1`, kind: "database" }),
     page(`${n}e`, { parent_id: n, kind: "database" }),
     property(rel, `${n}d`, { type: "relation", targetDatabaseId: `${n}e` }),
+    property(`p_f${n}`.padEnd(24, "_"), `${n}d`, { type: "formula" }),
+    property(`p_t${n}`.padEnd(24, "_"), `${n}d`, { type: "text" }),
+    { op: "PUT", table: "formula_definition", id: `p_f${n}`.padEnd(24, "_"), data: { database_id: `${n}d`, language_version: 1, source: "1" } },
     ...[1, 2].flatMap((i) => [row(`${n}x${i}`, `${n}d`), row(`${n}y${i}`, `${n}e`)]),
+    { op: "PUT", table: "row_values", id: `${n}x1`, data: { database_id: `${n}d`, cells: "{}" } },
     { op: "PUT", table: "database_view", id: `${n}v`, data: { database_id: `${n}e`, position: "a", view: view(`${n}v`, `${n}e`) } },
     thread(`${n}t`, `${n}2`),
     comment(`${n}c`, `${n}t`),
@@ -187,101 +194,7 @@ async function grove(n: string): Promise<void> {
   expect(new Set(statuses(results))).toEqual(new Set(["applied"]));
 }
 
-/** A fixed pseudo-random sequence, so a failure can be replayed. */
-function random(seed: number): (n: number) => number {
-  let state = seed;
-  return (n) => {
-    state = (state * 1_103_515_245 + 12_345) % 2 ** 31;
-    return Math.floor((state / 2 ** 31) * n);
-  };
-}
-
 describe("positive", () => {
-  it("answers and stores the same for random uploads of every kind, from everyone, several changes in each", async () => {
-    const next = random(29);
-    const pick = <T,>(items: readonly T[]): T => items[next(items.length)]!;
-    const pages = ["a", "b", "c", "a1", "a2", "a3", "b1", "b2", "m", "m1", "d1", "d2", "x1", "y1", "far", "nowhere"];
-    const databases = ["d1", "d2", "d1", "d2", "a", "far", "nowhere"];
-    const rowIds = ["x1", "x2", "x3", "y1", "y2", "y3", "a", "nowhere"];
-    const threads = ["t1", "t2", "t3", "t_far", "t_none"];
-    const comments = ["c1", "c2", "c3", "c_far", "c_none"];
-    const [views, edges, links] = [["v1", "v2", "v_none"], ["e1", "e_none"], ["l_1", "l_2", "l_900", "l_none"]];
-    let made = 100;
-    const fresh = (prefix: string, into: string[]): string => {
-      const id = `${prefix}${++made}`;
-      into.push(id);
-      return id;
-    };
-    /** Each kind of change, for `me`; those that reach more than a few pages are read in whole. */
-    const kinds: Record<string, { whole?: true; make: (me: string) => Raw }> = {
-      rename: { make: () => rename(pick([...pages, ...rowIds]), `t${next(99)}`) },
-      order: { make: () => ({ op: "PATCH", table: "page", id: pick(pages), data: { sort_key: `k${next(99)}`, icon: "x" } }) },
-      guestRename: { make: (me) => ({ op: "PATCH", table: "guest_page", id: `${pick([me, me, "u_gina"])}:${pick(pages)}`, data: { title: `g${next(99)}` } }) },
-      page: { make: () => page(next(8) === 0 ? pick(pages) : fresh("n", pages), { parent_id: pick([null, ...pages]), scope: pick(["workspace", "workspace", "private"]) }) },
-      guestPage: { make: (me) => ({ op: "PUT", table: "guest_page", id: `${me}:${fresh("n", pages)}`, data: { workspace_id: WS, parent_id: pick(pages), sort_key: "g" } }) },
-      database: { make: () => page(fresh("d", databases), { parent_id: pick([null, "a", "b1", "m"]), kind: "database", scope: pick(["workspace", "workspace", "private"]) }) },
-      row: { make: () => row(fresh("r", rowIds), pick(databases)) },
-      cells: { make: () => cells(pick(rowIds), { [NAME]: pick(["one", "two", 5]) }) },
-      newCells: { make: () => ({ op: "PUT", table: "row_values", id: pick(rowIds), data: { database_id: pick(databases), cells: "{}" } }) },
-      view: {
-        make: () => {
-          const database = pick(databases);
-          const id = fresh("v", views);
-          return { op: "PUT", table: "database_view", id, data: { database_id: database, position: "b", view: view(id, database) } };
-        },
-      },
-      viewPlace: { make: () => ({ op: "PATCH", table: "database_view", id: pick(views), data: { position: `p${next(9)}` } }) },
-      viewGone: { make: () => ({ op: "DELETE", table: "database_view", id: pick(views) }) },
-      edge: { make: () => joins(fresh("e", edges), pick(rowIds), pick(rowIds)) },
-      edgeGone: { make: () => ({ op: "DELETE", table: "relation_edge", id: pick(edges) }) },
-      thread: { make: () => thread(fresh("t", threads), pick(pages)) },
-      resolve: { make: () => ({ op: "PATCH", table: "comment_thread", id: pick(threads), data: { resolved_at: pick([null, "2026-12-29T12:00:00Z"]) } }) },
-      threadGone: { make: () => ({ op: "DELETE", table: "comment_thread", id: pick(threads) }) },
-      comment: { make: () => comment(fresh("c", comments), pick(threads), says("Hi", pick(Object.keys(PEOPLE)))) },
-      commentEdit: { make: () => ({ op: "PATCH", table: "comment", id: pick(comments), data: { body: says("Edited", pick(Object.keys(PEOPLE))) } }) },
-      commentGone: { make: () => ({ op: "DELETE", table: "comment", id: pick(comments) }) },
-      star: { make: (me) => star(pick([me, me, me, "u_mem"]), pick(pages)) },
-      starMove: { make: (me) => ({ op: "PATCH", table: "favorite", id: `${me}:${pick(pages)}`, data: { sort_key: "a5" } }) },
-      starGone: { make: (me) => ({ op: "DELETE", table: "favorite", id: `${me}:${pick(pages)}` }) },
-      link: { make: () => linkTo(`l_${++made}`, pick(pages)) },
-      linkGone: { make: () => ({ op: "PATCH", table: "page_link", id: pick(links), data: { revoked_at: "2026-12-29T12:00:00Z" } }) },
-      linksSwitch: { make: () => ({ op: "PATCH", table: "workspace", id: WS, data: { links_enabled: pick([0, 1, 1]) } }) },
-      name: { make: () => ({ op: "PATCH", table: "workspace", id: pick([WS, OTHER]), data: { name: `w${next(9)}` } }) },
-      move: { whole: true, make: () => ({ op: "PATCH", table: "page", id: pick(pages), data: { parent_id: pick([null, ...pages]) } }) },
-      trash: { whole: true, make: () => ({ op: "PATCH", table: "page", id: pick(["c", "a3", "b2", "x3", "y3"]), data: { trashed_at: next(3) === 0 ? "x" : null } }) },
-      share: { whole: true, make: () => share(pick(["u_gina", "u_gus"]), pick(pages), pick(["view", "comment", "edit"])) },
-      unshare: { whole: true, make: () => ({ op: "DELETE", table: "page_share", id: `${pick(["u_gina", "u_gus"])}:${pick(pages)}` }) },
-      section: { whole: true, make: () => ({ op: "PATCH", table: "page", id: pick(pages), data: { scope: pick(["workspace", "private"]) } }) },
-      gone: { whole: true, make: () => ({ op: "DELETE", table: "page", id: pick(["x3", "y3", "nowhere"]) }) },
-      property: { whole: true, make: () => property(`p_${++made}`.padEnd(24, "_"), pick(databases), { type: "number", format: "plain" }) },
-      formula: { whole: true, make: () => ({ op: "PATCH", table: "formula_definition", id: NAME, data: { source: "1" } }) },
-      role: { whole: true, make: () => ({ op: "PATCH", table: "workspace_member", id: `u_gina:${WS}`, data: { role: pick(["guest", "guest", "member"]) } }) },
-    };
-    const partly = Object.keys(kinds).filter((k) => kinds[k]!.whole !== true);
-    const seen = new Map<string, Set<string>>(Object.keys(kinds).map((k) => [k, new Set()]));
-    const reads = { part: 0, all: 0 };
-    for (let i = 0; i < 700; i++) {
-      const me = pick(["u_owner", "u_owner", "u_admin", "u_mem", "u_mem", "u_gina", "u_gus"]);
-      const from = next(3) === 0 ? Object.keys(kinds) : partly;
-      // The first uploads take each kind in turn, so that none is left to chance.
-      const chosen = [...(i < 2 * from.length ? [from[i % from.length]!] : []), ...Array.from({ length: next(5) }, () => pick(from)), pick(from)];
-      const { results, read } = await send(me, chosen.map((k) => kinds[k]!.make(me)));
-      const whole = chosen.some((k) => kinds[k]!.whole === true);
-      expect(read, chosen.join()).toBe(whole ? "all" : "part");
-      reads[whole ? "all" : "part"]++;
-      if (!whole) results.forEach((r, at) => seen.get(chosen[at]!)!.add(r.status));
-      else chosen.forEach((k) => kinds[k]!.whole === true && seen.get(k)!.add("sent"));
-      if (i % 50 === 49) await same();
-    }
-    await same();
-    expect(warned).not.toHaveBeenCalled();
-    expect(Math.min(reads.part, reads.all)).toBeGreaterThan(80);
-    // Each kind was both done and refused, but for the two nobody is refused.
-    const lacking = partly.filter((k) => !seen.get(k)!.has("applied") || (![...seen.get(k)!].some((s) => s.startsWith("rejected")) && !["starGone", "starMove"].includes(k)));
-    expect(lacking.map((k) => [k, ...seen.get(k)!])).toEqual([]);
-    for (const k of Object.keys(kinds)) expect(seen.get(k)!.size, k).toBeGreaterThan(0);
-  }, 120_000);
-
   it("reads a few pages for what people save all day", async () => {
     await grove("q");
     const saves: Array<[string, Raw[]]> = [
@@ -296,6 +209,73 @@ describe("positive", () => {
       const { read, results } = await send(me, ops);
       expect([read, ...statuses(results)]).toEqual(["part", ...ops.map(() => "applied")]);
     }
+    await same();
+  });
+});
+
+/** What of these is in the trash, shared with u_gina, or gone, as stored where a part was read. */
+const state = async (ids: string[]): Promise<Record<string, string>> => {
+  const { rows } = await little.pool.query<{ id: string; at: string }>(
+    `SELECT i.id, CASE WHEN p.id IS NULL THEN 'gone' ELSE concat_ws(' ', p.scope, CASE WHEN p.trashed_at IS NOT NULL THEN 'trashed' END, (SELECT level FROM app.guest_page g WHERE g.page_id = p.id AND g.user_id = 'u_gina')) END AS at
+     FROM unnest($1::text[]) i(id) LEFT JOIN app.page p ON p.id = i.id`,
+    [ids],
+  );
+  return Object.fromEntries(rows.map((r) => [r.id, r.at]));
+};
+const everyone = (ids: string[], at: string) => Object.fromEntries(ids.map((id) => [id, at]));
+const patch = (id: string, data: Record<string, unknown>): Raw => ({ op: "PATCH", table: "page", id, data });
+
+describe("positive: changes to all that is under a page", () => {
+  it("trashes, restores, shares, moves and deletes everything under a page, pages inside a table's row too", async () => {
+    await grove("z");
+    // In the row: a page, with one in it. `z1` is shared with u_gina, and `z` isn't.
+    await send("u_owner", [page("zin", { parent_id: "zx1" }), page("zin2", { parent_id: "zin" })]);
+    const pages = ["z1", "z2", "zd", "zin", "zin2"];
+    const steps: Array<[string, Raw[], string, string]> = [
+      ["trashed", [patch("z1", { trashed_at: "x" })], "workspace trashed edit", "workspace trashed"],
+      ["restored", [patch("z1", { trashed_at: null })], "workspace edit", "workspace"],
+      ["shared", [share("u_gina", "z1", "view")], "workspace view", "workspace"],
+      ["moved", [patch("z1", { parent_id: "b" })], "workspace view", "workspace"],
+      ["not shared", [{ op: "DELETE", table: "page_share", id: "u_gina:z1" }], "workspace", "workspace"],
+      ["trashed with what is above it", [patch("z1", { parent_id: "z" }), patch("z", { trashed_at: "x" })], "workspace trashed", "workspace trashed"],
+      ["deleted", [{ op: "DELETE", table: "page", id: "z" }], "gone", "gone"],
+    ];
+    for (const [what, ops, at, rowAt] of steps) {
+      const { read, results } = await send("u_owner", ops, { forGood: true });
+      expect([what, read, ...statuses(results)]).toEqual([what, "part", ...ops.map(() => "applied")]);
+      expect([what, await state(pages)]).toEqual([what, everyone(pages, at)]);
+      expect([what, await state(["zx1", "zx2"])]).toEqual([what, everyone(["zx1", "zx2"], rowAt)]);
+      await same();
+    }
+  });
+
+  it("takes a page into and out of Private with its tables, and their relations to each other", async () => {
+    await grove("s");
+    await send("u_owner", [{ op: "DELETE", table: "page_share", id: "u_gina:s1" }]);
+    for (const scope of ["private", "workspace"]) {
+      const { read, results } = await send("u_owner", [patch("s", { scope })]);
+      expect([read, ...statuses(results)]).toEqual(["part", "applied"]);
+      expect(await state(["s", "s1", "s2", "sd", "se", "sx1", "sy2"])).toEqual(everyone(["s", "s1", "s2", "sd", "se", "sx1", "sy2"], scope));
+      await same();
+    }
+  });
+
+  it("decides several of them in one upload, each from what those before it left", async () => {
+    await grove("k");
+    const { read, results } = await send("u_owner", [
+      patch("k2", { parent_id: "c" }),
+      page("knew", { parent_id: "k2" }),
+      patch("k1", { trashed_at: "x" }),
+      patch("k1", { trashed_at: null }),
+      patch("k2", { parent_id: "k1" }),
+      patch("k1", { parent_id: "knew" }),
+      share("u_gus", "k2", "view"),
+      patch("k", { trashed_at: "x" }),
+    ]);
+    expect(read).toBe("part");
+    // The last move but one would put a page under itself, by way of a page made and one moved since.
+    expect(statuses(results)).toEqual([...Array(5).fill("applied"), "rejected:cycle", "applied", "applied"]);
+    expect(await state(["k", "k1", "k2", "knew", "kd", "ke"])).toEqual({ ...everyone(["k", "ke"], "workspace trashed"), ...everyone(["k1", "k2", "knew", "kd"], "workspace trashed edit") });
     await same();
   });
 });
@@ -329,6 +309,55 @@ describe("negative", () => {
     // The log says what kind of change it was, and names nothing.
     expect(warned.mock.calls[0]![0]).toMatch(/\(PUT page\)$/);
     expect(warned.mock.calls[0]![0]).not.toMatch(/\b(gy3|ge|w_part|u_owner)\b/);
+  });
+
+  it("starts again with everything when what is under a page wasn't read, whatever change reaches it, and stores the same", async () => {
+    await grove("u");
+    const cases: Array<[string, Raw[], object]> = [
+      ["trash", [patch("u1", { trashed_at: "x" })], { shallow: true }],
+      ["restore", [patch("u1", { trashed_at: null })], { shallow: true }],
+      ["move", [patch("u1", { parent_id: "c" })], { shallow: true }],
+      ["a new parent", [patch("u1", { parent_id: "u" })], { hidden: "u" }],
+      ["share", [share("u_gus", "u1", "view")], { shallow: true }],
+      ["stop sharing", [{ op: "DELETE", table: "page_share", id: "u_gus:u1" }, { op: "DELETE", table: "page_share", id: "u_gina:u1" }], { shallow: true }],
+      ["the related database", [patch("u1", { scope: "private", parent_id: null })], { unrelated: true }],
+      ["another section", [patch("u", { scope: "private" })], { shallow: true }],
+      ["a relation's other database", [property("p_other".padEnd(24, "_"), "d1", { type: "relation", targetDatabaseId: "d2" })], { hidden: "d2" }],
+      ["trash first", [patch("u1", { trashed_at: "x" })], { shallow: true }],
+      ["delete", [{ op: "DELETE", table: "page", id: "u1" }], { shallow: true }],
+    ];
+    for (const [what, ops, left] of cases) {
+      warned.mockClear();
+      const { read, results } = await send("u_owner", ops, { ...left, forGood: true });
+      // One table alone can't go to another section from the one it is related to: that is what reading it is for.
+      const refused = what === "the related database";
+      expect([what, read, ...statuses(results)]).toEqual([what, "part, then all", ...ops.map(() => (refused ? "rejected:invalid" : "applied"))]);
+      expect(warned).toHaveBeenCalledTimes(1);
+      await same();
+    }
+  });
+
+  it("refuses to split related tables between sections, from either side, a relation in the trash included", async () => {
+    await grove("j");
+    await send("u_owner", [{ op: "DELETE", table: "page_share", id: "u_gina:j1" }]);
+    for (const id of ["j1", "je"]) {
+      const { read, results } = await send("u_owner", [patch(id, { scope: "private", parent_id: null })]);
+      expect([id, read, results[0]!.status]).toEqual([id, "part", "rejected:invalid"]);
+      expect(results[0]!.reason).toMatch(/relation/);
+    }
+    // Named apart in one upload, neither may go first.
+    expect(statuses((await send("u_owner", [patch("jd", { scope: "private", parent_id: null }), patch("je", { scope: "private", parent_id: null })])).results)).toEqual(["rejected:invalid", "rejected:invalid"]);
+    await same();
+  });
+
+  it("answers for a property no one could read as it does with everything read, and keeps what was sent beside it", async () => {
+    const id = "p_odd".padEnd(24, "_");
+    for (const written of ["{", "null", "7", "[]", undefined, { targetDatabaseId: 5 }, { targetDatabaseId: "a\u0000b" }, JSON.stringify({ id, name: "Odd", version: 0, deletedAt: null, type: "relation", targetDatabaseId: "nowhere" }), JSON.stringify({ id, name: "Odd", version: 0, deletedAt: null, type: "relation", targetDatabaseId: "far" })]) {
+      const { read, results } = await send("u_owner", [rename("c", "Beside"), { op: "PUT", table: "database_property", id, data: { database_id: "d1", position: "a", ...(written === undefined ? {} : { property: written }) } }]);
+      expect([read, results[0]!.status]).toEqual(["part", "applied"]);
+      expect(results[1]!.status).toMatch(/^rejected:/);
+    }
+    await same();
   });
 
   it("takes back what it wrote and told people before it found a page missing", async () => {
@@ -374,7 +403,7 @@ describe("negative", () => {
   it("doesn't read a page of another workspace, named or above one that is", async () => {
     const client = await little.pool.connect();
     try {
-      const { world } = await loadPart(client, [WS], { pages: ["far", "a", "nowhere"], rows: new Map([["comment", ["c_far"]]]), databases: [] });
+      const { world } = await loadPart(client, [WS], { pages: ["far", "a", "nowhere"], rows: new Map([["comment", ["c_far"]]]), databases: [], under: ["far"], sections: true });
       expect([world.pages.get("far"), world.pages.get("nowhere"), world.pages.get("a")?.workspaceId]).toEqual([undefined, undefined, WS]);
     } finally {
       client.release();
@@ -403,9 +432,45 @@ describe("edge cases", () => {
     const { read, results } = await send("u_owner", [row("full1", "full"), row("a", "full"), row("full2", "full"), row("full3", "full")]);
     expect(read).toBe("part");
     expect(statuses(results)).toEqual(["applied", "rejected:invalid", "applied", "rejected:too_large"]);
-    for (const db of both) await db.pool.query("DELETE FROM app.page WHERE id = 'full'");
+    // Full now: a row can be made in the place of one deleted in the same upload, and no more than that.
+    const swapped = await send("u_owner", [row("full4", "full"), { op: "DELETE", table: "page", id: "f1" }, row("full5", "full"), row("full6", "full")], { forGood: true });
+    expect(swapped.read).toBe("part");
+    expect(statuses(swapped.results)).toEqual(["rejected:too_large", "applied", "applied", "rejected:too_large"]);
+    await Promise.all(both.map((db) => db.pool.query("DELETE FROM app.page WHERE id = 'full'")));
     await same();
   }, 60_000);
+
+  it("reaches pages a hundred deep, and reads everything rather than ask level after level past the most", async () => {
+    await send("u_owner", Array.from({ length: 100 }, (_, i) => page(`deep${i}`, { parent_id: i === 0 ? null : `deep${i - 1}` })));
+    expect(await send("u_owner", [share("u_gina", "deep0", "view"), patch("deep0", { trashed_at: "x" })])).toMatchObject({ read: "part", results: [{ status: "applied" }, { status: "applied" }] });
+    expect(await state(["deep99"])).toEqual({ deep99: "workspace trashed view" });
+    // From the second page down there are MAX_LEVELS pages, each asked for those under it; from the first, one more.
+    await send("u_owner", Array.from({ length: MAX_LEVELS + 1 }, (_, i) => page(`down${i}`, { parent_id: i === 0 ? null : `down${i - 1}` })));
+    expect((await send("u_owner", [patch("down1", { trashed_at: "x" })])).read).toBe("part");
+    expect((await send("u_owner", [share("u_gina", "down0", "view")])).read).toBe("part, then all");
+    expect(await state([`down${MAX_LEVELS}`])).toEqual({ [`down${MAX_LEVELS}`]: "workspace trashed view" });
+    await same();
+  });
+
+  it("asks the database as many questions for two hundred changes as for one", async () => {
+    await send("u_owner", Array.from({ length: 200 }, (_, i) => page(`ask${i}`)));
+    const asked = async (ops: Raw[]): Promise<number> => {
+      let n = 0;
+      plan.all = false;
+      const client = await little.pool.connect();
+      const counted = { query: (text: string, values?: unknown[]) => (n++, client.query(text, values)) } as unknown as pg.ClientBase;
+      try {
+        const part = (await import("./part.ts")).partOf("u_owner", parseUpload({ installId: "i_ask", ops: ops.map(raw) }))!;
+        await loadPart(counted, [WS], part);
+        return n;
+      } finally {
+        client.release();
+      }
+    };
+    const one = await asked([patch("ask0", { trashed_at: "x" })]);
+    expect(one).toBeLessThan(12);
+    expect(await asked(Array.from({ length: 200 }, (_, i) => patch(`ask${i}`, { trashed_at: "x" })))).toBe(one);
+  });
 
   it("decides an upload that names no page without reading any", async () => {
     expect(await send("u_owner", [{ op: "PATCH", table: "workspace", id: WS, data: { name: "Named" } }])).toMatchObject({ read: "part", results: [{ status: "applied" }] });
@@ -413,7 +478,8 @@ describe("edge cases", () => {
   });
 
   it("decides one upload over two workspaces, and doesn't let a page of one go under a page of the other", async () => {
-    const { read, results } = await send("u_mem", [rename("far", "Both"), page("both1"), page("both2", { workspace_id: OTHER, parent_id: "far" }), page("both3", { parent_id: "far" }), page("both4", { workspace_id: OTHER, parent_id: "both1" })]);
+    await send("u_far", [page("far9", { workspace_id: OTHER })]);
+    const { read, results } = await send("u_mem", [rename("far9", "Both"), page("both1"), page("both2", { workspace_id: OTHER, parent_id: "far9" }), page("both3", { parent_id: "far9" }), page("both4", { workspace_id: OTHER, parent_id: "both1" })]);
     expect(read).toBe("part");
     expect(statuses(results).map((s) => s === "applied")).toEqual([true, true, true, false, false]);
     await same();
@@ -428,12 +494,177 @@ describe("edge cases", () => {
     await same();
   });
 
-  it("reads everything when whoever calls asks about the pages first", async () => {
+  it("reads what is under a page for whoever asks about it first, when that is the page being deleted", async () => {
+    await send("u_owner", [page("q9"), page("q91", { parent_id: "q9" }), patch("q9", { trashed_at: "x" })]);
+    const found: number[] = [];
+    const upload = parseUpload({ installId: "i_first", ops: [raw({ op: "DELETE", table: "page", id: "q9" })] });
+    for (const db of both) {
+      plan.all = db === whole;
+      const { read } = await applyUpload(db.pool, "u_owner", upload, { now: NOW, forGood: true, first: (view) => void found.push(view.children("q9").length) });
+      expect(read).toBe(plan.all ? "all" : "part");
+    }
+    expect(found).toEqual([1, 1]);
+    await same();
+  });
+
+  it("reads everything when whoever calls asks first about pages the upload names nothing of", async () => {
     let asked = 0;
     const upload = parseUpload({ installId: "i_first", ops: [raw(rename("a", "First"))] });
-    const { read } = await applyUpload(little.pool, "u_owner", upload, { now: NOW, first: (view) => void (asked += view.children("a").length) });
-    expect([read, asked > 0]).toEqual(["all", true]);
+    const { read } = await applyUpload(little.pool, "u_owner", upload, { now: NOW, first: (view) => void (asked = view.children("a").length) });
+    expect([read, asked > 0]).toEqual(["part, then all", true]);
     await applyUpload(whole.pool, "u_owner", upload, { now: NOW });
     await same();
   });
+});
+
+/** A fixed pseudo-random sequence, so a failure can be replayed. */
+function random(seed: number): (n: number) => number {
+  let state = seed;
+  return (n) => {
+    state = (state * 1_103_515_245 + 12_345) % 2 ** 31;
+    return Math.floor((state / 2 ** 31) * n);
+  };
+}
+
+/** Last, as it leaves little where it was: it moves, trashes and deletes the pages the tests above use. */
+describe("positive: at random", () => {
+  it("answers and stores the same for random uploads of every kind, from everyone, several changes in each", async () => {
+    const next = random(29);
+    /** One of these, as often as not one of the last few: what was planted lately is still where it can be changed. */
+    const pick = <T,>(items: readonly T[]): T => items[items.length > 12 && next(2) === 0 ? items.length - 1 - next(8) : next(items.length)]!;
+    const pages = ["a", "b", "c", "a1", "a2", "a3", "b1", "b2", "m", "m1", "d1", "d2", "x1", "y1", "far", "nowhere"];
+    const databases = ["d1", "d2", "d1", "d2", "a", "far", "nowhere"];
+    const rowIds = ["x1", "x2", "x3", "y1", "y2", "y3", "a", "nowhere"];
+    const threads = ["t1", "t2", "t3", "t_far", "t_none"];
+    const comments = ["c1", "c2", "c3", "c_far", "c_none"];
+    const [views, edges, links] = [["v1", "v2", "v_none"], ["e1", "e_none"], ["l_1", "l_2", "l_900", "l_none"]];
+    // What is stored now, for the changes that chance alone would seldom get right.
+    let now = { trashed: ["nowhere"], relations: [{ id: REL, target: "d2" }], formulas: [{ id: SUM, rev: 0 }] };
+    const look = async () => {
+      const { rows } = await whole.pool.query<typeof now>(
+        `SELECT ARRAY(SELECT id FROM app.page WHERE trashed_at IS NOT NULL AND id <> ALL($1) ORDER BY id) AS trashed,
+           (SELECT jsonb_agg(jsonb_build_object('id', id, 'target', property->>'targetDatabaseId') ORDER BY created) FROM (SELECT id, property, row_number() OVER (ORDER BY updated_at, id) AS created FROM app.database_property WHERE property->>'type' = 'relation') p) AS relations,
+           (SELECT jsonb_agg(jsonb_build_object('id', id, 'rev', rev) ORDER BY updated_at) FROM app.formula_definition) AS formulas`,
+        [["a", "b", "c", "a1", "a2", "a3", "b1", "b2", "m", "m1", "d1", "d2", "x1", "x2", "y1", "y2", "far"]],
+      );
+      now = rows[0]!;
+    };
+    const groves: string[] = [];
+    const plant = async (n: string) => {
+      await grove(n);
+      groves.push(n);
+      pages.push(n, `${n}1`, `${n}2`, `${n}d`, `${n}e`);
+      databases.push(`${n}d`, `${n}e`, `${n}d`, `${n}e`);
+      rowIds.push(...[1, 2].flatMap((i) => [`${n}x${i}`, `${n}y${i}`]));
+      threads.push(`${n}t`);
+      comments.push(`${n}c`);
+      views.push(`${n}v`);
+    };
+    let made = 100;
+    const fresh = (prefix: string, into: string[]): string => {
+      const id = `${prefix}${++made}`;
+      into.push(id);
+      return id;
+    };
+    /** Each kind of change, for `me`; a change of role is the one read in whole. */
+    const kinds: Record<string, { whole?: true; make: (me: string) => Raw }> = {
+      rename: { make: () => rename(pick([...pages, ...rowIds]), `t${next(99)}`) },
+      order: { make: () => ({ op: "PATCH", table: "page", id: pick(pages), data: { sort_key: `k${next(99)}`, icon: "x" } }) },
+      guestRename: { make: (me) => ({ op: "PATCH", table: "guest_page", id: `${pick([me, me, "u_gina"])}:${pick(pages)}`, data: { title: `g${next(99)}` } }) },
+      page: { make: () => page(next(8) === 0 ? pick(pages) : fresh("n", pages), { parent_id: pick([null, ...pages]), scope: pick(["workspace", "workspace", "private"]) }) },
+      guestPage: { make: (me) => ({ op: "PUT", table: "guest_page", id: `${me}:${fresh("n", pages)}`, data: { workspace_id: WS, parent_id: pick(pages), sort_key: "g" } }) },
+      database: { make: () => page(fresh("d", databases), { parent_id: pick([null, "a", "b1", "m"]), kind: "database", scope: pick(["workspace", "workspace", "private"]) }) },
+      row: { make: () => row(fresh("r", rowIds), pick(databases)) },
+      cells: {
+        make: () => {
+          const n = groves.at(-1)!;
+          return next(2) === 0 ? cells(`${n}x1`, { [`p_t${n}`.padEnd(24, "_")]: pick(["one", "two", 5]) }) : cells(pick(rowIds), { [NAME]: "three" });
+        },
+      },
+      newCells: { make: () => ({ op: "PUT", table: "row_values", id: pick(rowIds), data: { database_id: pick(databases), cells: "{}" } }) },
+      view: {
+        make: () => {
+          const database = pick(databases);
+          const id = fresh("v", views);
+          return { op: "PUT", table: "database_view", id, data: { database_id: database, position: "b", view: view(id, database) } };
+        },
+      },
+      viewPlace: { make: () => ({ op: "PATCH", table: "database_view", id: pick(views), data: { position: `p${next(9)}` } }) },
+      viewGone: { make: () => ({ op: "DELETE", table: "database_view", id: pick(views) }) },
+      edge: {
+        make: () => {
+          // The newest planted: its first table's row to its second's, as often as any two rows.
+          const [n, i] = [groves.at(-1)!, next(2) + 1];
+          return next(2) === 0 ? joins(fresh("e", edges), `${n}x${i}`, `${n}y${next(2) + 1}`, `p_${n}`.padEnd(24, "_")) : joins(fresh("e", edges), pick(rowIds), pick(rowIds));
+        },
+      },
+      edgeGone: { make: () => ({ op: "DELETE", table: "relation_edge", id: pick(edges) }) },
+      thread: { make: () => thread(fresh("t", threads), pick(pages)) },
+      resolve: { make: () => ({ op: "PATCH", table: "comment_thread", id: pick(threads), data: { resolved_at: pick([null, "2026-12-29T12:00:00Z"]) } }) },
+      threadGone: { make: () => ({ op: "DELETE", table: "comment_thread", id: pick([`${groves.at(-1)}t`, pick(threads)]) }) },
+      comment: { make: () => comment(fresh("c", comments), pick(threads), says("Hi", pick(Object.keys(PEOPLE)))) },
+      commentEdit: { make: () => ({ op: "PATCH", table: "comment", id: pick(comments), data: { body: says("Edited", pick(Object.keys(PEOPLE))) } }) },
+      commentGone: { make: () => ({ op: "DELETE", table: "comment", id: pick(comments) }) },
+      star: { make: (me) => star(pick([me, me, me, "u_mem"]), pick(pages)) },
+      starMove: { make: (me) => ({ op: "PATCH", table: "favorite", id: `${me}:${pick(pages)}`, data: { sort_key: "a5" } }) },
+      starGone: { make: (me) => ({ op: "DELETE", table: "favorite", id: `${me}:${pick(pages)}` }) },
+      link: { make: () => linkTo(`l_${++made}`, pick(pages)) },
+      linkGone: { make: () => ({ op: "PATCH", table: "page_link", id: pick(links), data: { revoked_at: "2026-12-29T12:00:00Z" } }) },
+      linksSwitch: { make: () => ({ op: "PATCH", table: "workspace", id: WS, data: { links_enabled: pick([0, 1, 1]) } }) },
+      name: { make: () => ({ op: "PATCH", table: "workspace", id: pick([WS, OTHER]), data: { name: `w${next(9)}` } }) },
+      move: { make: () => ({ op: "PATCH", table: "page", id: pick(pages), data: { parent_id: pick([null, ...pages]) } }) },
+      // Twice as often restored as trashed, so that most of the pages stay where the other kinds can reach them.
+      trash: { make: () => ({ op: "PATCH", table: "page", id: pick([...pages, ...rowIds]), data: { trashed_at: next(3) === 0 ? "x" : null } }) },
+      guestTrash: { make: (me) => ({ op: "PATCH", table: "guest_page", id: `${me}:${pick(pages)}`, data: { trashed_at: next(3) === 0 ? "x" : null } }) },
+      share: { make: () => share(pick(["u_gina", "u_gus"]), pick(pages), pick(["view", "comment", "edit"])) },
+      unshare: { make: () => ({ op: "DELETE", table: "page_share", id: `${pick(["u_gina", "u_gus"])}:${pick(pages)}` }) },
+      section: { make: () => ({ op: "PATCH", table: "page", id: pick([...pages, "d1", "d2"]), data: { scope: pick(["workspace", "workspace", "private"]), ...(next(2) === 0 ? {} : { parent_id: pick([null, ...pages]) }) } }) },
+      // Only what the test made is deleted for good, with whatever was moved under it; it has to be in the trash already.
+      gone: { make: () => ({ op: "DELETE", table: "page", id: pick([...now.trashed, "a", "nowhere"]) }) },
+      property: { make: () => property(fresh("p_", []).padEnd(24, "_"), pick(databases), { type: "number", format: "plain" }) },
+      relation: {
+        make: () => property(`p_${++made}`.padEnd(24, "_"), pick(databases), { type: "relation", targetDatabaseId: pick(databases) }),
+      },
+      relationGone: {
+        make: () => {
+          const { id, target } = pick(now.relations);
+          const deletedAt = pick([null, "2026-12-29T12:00:00Z"]);
+          return { op: "PATCH", table: "database_property", id, data: { property: JSON.stringify({ id, name: "Again", version: 1, deletedAt, type: "relation", targetDatabaseId: pick([target, target, pick(databases)]) }) } };
+        },
+      },
+      formula: { 
+        make: () => {
+          const { id, rev } = pick(now.formulas);
+          return { op: "PATCH", table: "formula_definition", id: pick([id, id, NAME]), data: { source: `${next(9)}` }, meta: { baseRev: pick([rev, rev, 99]) } };
+        },
+      },
+      role: { whole: true, make: () => ({ op: "PATCH", table: "workspace_member", id: `u_gina:${WS}`, data: { role: pick(["guest", "guest", "member"]) } }) },
+    };
+    const partly = Object.keys(kinds).filter((k) => kinds[k]!.whole !== true);
+    const seen = new Map<string, Set<string>>(Object.keys(kinds).map((k) => [k, new Set()]));
+    const reads = { part: 0, all: 0 };
+    for (let i = 0; i < 600; i++) {
+      if (i % 40 === 0) await plant(`h${i}_`);
+      await look();
+      const me = pick(["u_owner", "u_owner", "u_admin", "u_mem", "u_mem", "u_gina", "u_gus"]);
+      const from = next(5) === 0 ? Object.keys(kinds) : partly;
+      // The first uploads take each kind in turn, so that none is left to chance.
+      const chosen = [...(i < 2 * from.length ? [from[i % from.length]!] : []), ...Array.from({ length: next(5) }, () => pick(from)), pick(from)];
+      const { results, read } = await send(me, chosen.map((k) => kinds[k]!.make(me)), { forGood: true });
+      const whole = chosen.some((k) => kinds[k]!.whole === true);
+      expect(read, chosen.join()).toBe(whole ? "all" : "part");
+      reads[whole ? "all" : "part"]++;
+      if (!whole) results.forEach((r, at) => seen.get(chosen[at]!)!.add(r.status));
+      else chosen.forEach((k) => kinds[k]!.whole === true && seen.get(k)!.add("sent"));
+      if (i % 50 === 49) await same();
+    }
+    await same();
+    expect(warned).not.toHaveBeenCalled();
+    expect(reads.part).toBeGreaterThan(450);
+    expect(reads.all).toBeGreaterThan(10);
+    // Each kind was both done and refused, but for the two nobody is refused.
+    const lacking = partly.filter((k) => !seen.get(k)!.has("applied") || (![...seen.get(k)!].some((s) => s.startsWith("rejected")) && !["starGone", "starMove"].includes(k)));
+    expect(lacking.map((k) => [k, ...seen.get(k)!])).toEqual([]);
+    for (const k of Object.keys(kinds)) expect(seen.get(k)!.size, k).toBeGreaterThan(0);
+  }, 120_000);
 });

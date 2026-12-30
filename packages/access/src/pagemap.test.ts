@@ -188,3 +188,58 @@ describe("edge cases: a partial map", () => {
     missing(() => PageMap.partial([], []).size);
   });
 });
+
+/** A page under another. */
+const child = (id: string, parentId: string | null): Page => ({ ...page(id, id), parentId });
+/** "a" with "b" and "c" under it, all read; "p" above "a" and "q" beside it read by themselves; "none" looked for and absent (decision 0190). */
+const family = () => PageMap.partial([child("p", null), child("a", "p"), child("b", "a"), child("c", "a"), child("q", null)], ["p", "a", "b", "c", "q", "none"], ["a", "b", "c"]);
+const under = (pages: ReadonlyMap<string, Page>, id: string) => [...PageMap.childrenIn(pages)!(id)].sort();
+
+describe("positive: the pages under one, in a partial map", () => {
+  it("answers where all of them were read, and for a page that doesn't exist", () => {
+    expect(["a", "b", "c", "none"].map((id) => under(family(), id))).toEqual([["b", "c"], [], [], []]);
+  });
+
+  it("follows pages moved, made and deleted since", () => {
+    const at = PageMap.of(family(), new Map<string, Page | null>([["q", child("q", "b")], ["c", null], ["none", child("none", "a")]]));
+    expect(["a", "b", "none"].map((id) => under(at, id))).toEqual([["b", "none"], ["q"], []]);
+  });
+
+  it("says nothing of a map that holds every page, which has its own index", () => {
+    expect([PageMap.childrenIn(mapOf("a")), PageMap.childrenIn(PageMap.of(mapOf("a"), editsOf([["b", "B"]])))]).toEqual([null, null]);
+  });
+});
+
+describe("negative: the pages under one, in a partial map", () => {
+  it("throws where not all of them were read, even when some are known", () => {
+    for (const id of ["p", "q", "never"]) missing(() => under(family(), id));
+    // "b" is under "q" now, beside whatever else is: still not known.
+    missing(() => under(PageMap.of(family(), new Map([["b", child("b", "q")]])), "q"));
+  });
+
+  it("throws for a page moved in whose own were not read", () => {
+    const at = PageMap.of(family(), new Map([["q", child("q", "a")]]));
+    expect(under(at, "a")).toEqual(["b", "c", "q"]);
+    missing(() => under(at, "q"));
+  });
+});
+
+describe("edge cases: the pages under one, in a partial map", () => {
+  it("keeps what it knows, and doesn't, through more changes than are kept apart", () => {
+    let at: ReadonlyMap<string, Page> = family();
+    for (let i = 0; i < 300; i++) at = PageMap.of(at, new Map([["b", { ...child("b", "a"), title: `${i}` }], ["none", i % 2 === 0 ? child("none", "b") : null]]));
+    expect(["a", "b", "none"].map((id) => under(at, id))).toEqual([["b", "c"], [], []]);
+    missing(() => under(at, "p"));
+  });
+
+  it("knows a page deleted, and made again, has none left from before", () => {
+    const gone = PageMap.of(family(), new Map([["a", null], ["b", null], ["c", null]]));
+    expect(under(gone, "a")).toEqual([]);
+    expect(under(PageMap.of(gone, new Map([["a", child("a", null)]])), "a")).toEqual([]);
+  });
+
+  it("answers for none when none were read with theirs", () => {
+    missing(() => under(some(), "a"));
+    expect(under(some(), "none")).toEqual([]);
+  });
+});

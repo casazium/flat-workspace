@@ -57,11 +57,12 @@ const push = <K, V>(map: Map<K, V[]>, key: K, value: V): void => {
 
 /**
  * An AccessView over a world, with its indexes built once. Where the world holds only some of the pages (PageMap's
- * partial maps), it throws NotRead for a page that wasn't looked for, for the pages under one, and for the pages shared
- * with someone: it can't know them all. People, shares and links are always all there.
+ * partial maps), it throws NotRead for a page that wasn't looked for, for the pages under one whose children weren't all
+ * read, and for the pages shared with someone: it can't know them all. People, shares and links are always all there.
  */
 export function viewOf(world: World): AccessView {
-  const partial = PageMap.isPartial(world.pages);
+  const under = PageMap.childrenIn(world.pages);
+  const partial = under !== null;
   const children = new Map<string, string[]>();
   if (!partial) for (const p of world.pages.values()) if (p.parentId !== null) push(children, p.parentId, p.id);
   const members = new Map<string, Member[]>();
@@ -80,15 +81,15 @@ export function viewOf(world: World): AccessView {
   }
   const links = new Map<string, Link[]>();
   for (const l of world.links.values()) push(links, l.pageId, l);
-  const unread = (what: string): never => {
-    throw new NotRead(`${what} were asked for, and only some pages were read`);
-  };
   return {
     page: (id) => world.pages.get(id),
-    children: partial ? () => unread("the pages under one") : (id) => children.get(id) ?? [],
+    children: under ?? ((id) => children.get(id) ?? []),
     members: (workspaceId) => members.get(workspaceId) ?? [],
     sharesOn: (pageId) => shares.get(pageId) ?? [],
-    sharedWith: partial ? () => unread("the pages shared with someone") : (userId, workspaceId) => byUser.get(`${userId}\u0000${workspaceId}`) ?? [],
+    sharedWith: (userId, workspaceId) => {
+      if (partial) throw new NotRead("the pages shared with someone were asked for, and only some pages were read");
+      return byUser.get(`${userId}\u0000${workspaceId}`) ?? [];
+    },
     link: (id) => world.links.get(id),
     linksOn: (pageId) => links.get(pageId) ?? [],
     linksEnabled: (workspaceId) => !world.linksOff.has(workspaceId),
