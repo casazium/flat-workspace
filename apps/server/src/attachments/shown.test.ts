@@ -133,13 +133,13 @@ describe("positive", () => {
   });
 
   it("looks by itself soon after a page goes, and says nothing of it", async () => {
-    const { a, id } = await copied();
+    const { a, b, id } = await copied();
     const said: string[] = [];
     const looks = startLooks({ pool, log: (m) => said.push(m) }, 20);
     try {
       await trash(a);
-      await vi.waitFor(async () => expect(await get(user(ben), id)).toBe(200), 5_000);
-      expect(await lookRow()).toMatchObject({ asked: null });
+      await vi.waitFor(async () => expect(await shownOn(id)).toEqual([b]), 5_000); // Not by opening it: a try as the look ends asks for another.
+      expect([(await lookRow())?.asked, await get(user(ben), id)]).toEqual([null, 200]);
     } finally {
       await looks.stop();
     }
