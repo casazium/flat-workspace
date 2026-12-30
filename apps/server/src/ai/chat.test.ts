@@ -2639,6 +2639,8 @@ describe("an answer that thinks aloud", () => {
 
 describe("how to tell of a card (decision 0189)", () => {
   const told = () => resultsSent().map((r) => r.content);
+  /** The words, as they stand in what a tool gives back: its quotes are escaped there. */
+  const SAID = JSON.stringify(SAY_PROPOSED).slice(1, -1);
 
   it("positive: it is said beside every kind of card", async () => {
     const pageId = await page(owner, "One");
@@ -2649,7 +2651,7 @@ describe("how to tell of a card (decision 0189)", () => {
     const events = lines(await member.call("POST", "/api/ai/chat", { chatId: chatId(), pageId, messages: [{ role: "user", text: "Do all of it" }] }, { "x-chat-shows": "database" }));
     expect(of(events, "proposal")).toHaveLength(4);
     expect(told()).toHaveLength(4);
-    for (const content of told()) expect(content).toContain(SAY_PROPOSED);
+    for (const content of told()) expect(content).toContain(SAID);
     // Where a title was corrected, too.
     expect(RENAME_SETTLED).toContain(SAY_PROPOSED);
   });
@@ -2660,7 +2662,7 @@ describe("how to tell of a card (decision 0189)", () => {
     const events = lines(await member.call("POST", "/api/ai/chat", { chatId: chatId(), pageId, messages: [{ role: "user", text: "Add a line" }] }));
     expect(of(events, "proposal")).toEqual([]);
     expect(told()).toHaveLength(2);
-    for (const content of told()) expect(content).not.toContain(SAY_PROPOSED);
+    for (const content of told()) expect(content).not.toMatch(/I've proposed|Press Apply/);
   });
 
   it("edge case: a page claimed in a list, or a row's value, with no card is put right once", async () => {
@@ -2671,6 +2673,30 @@ describe("how to tell of a card (decision 0189)", () => {
       expect(of(events, "restart"), claim).toHaveLength(1);
       expect(asked, claim).toHaveLength(2);
       expect(asked[1]!.turns.at(-1), claim).toEqual(CLAIMED_TURN);
+    }
+  });
+
+  it("edge case: it gives the words to use, in any language, and none that would say it's done (decision 0191)", () => {
+    expect(SAY_PROPOSED).toContain(`"I've proposed"`);
+    // Their language is asked for before any English words are given.
+    expect(SAY_PROPOSED.indexOf("the language they wrote in")).toBeGreaterThan(-1);
+    expect(SAY_PROPOSED.indexOf("the language they wrote in")).toBeLessThan(SAY_PROPOSED.indexOf("I've proposed"));
+    expect(SAY_PROPOSED).toContain(`"Press Apply to make the change."`);
+    // What would be read as a claim, were it said back, isn't in it.
+    expect(SAY_PROPOSED).not.toMatch(/\b(?:created|added|updated|changed|renamed|done|now in)\b/i);
+  });
+
+  it("edge case: an answer that begins as it's told stands with its card, and is put right without one", async () => {
+    const pageId = await page(owner, "One");
+    const answer = "I've proposed setting the tone of the page. Press Apply to make the change.";
+    for (const carded of [true, false]) {
+      script = [...(carded ? [use(call("append_to_page", { pageId, markdown: "Two" }))] : []), say(answer), say("Which page?")];
+      asked.length = 0;
+      const events = lines(await member.call("POST", "/api/ai/chat", { chatId: chatId(), pageId, messages: [{ role: "user", text: "Set the tone" }] }));
+      expect(of(events, "restart"), String(carded)).toHaveLength(carded ? 0 : 1);
+      expect(of(events, "proposal"), String(carded)).toHaveLength(carded ? 1 : 0);
+      expect(asked, String(carded)).toHaveLength(2);
+      if (!carded) expect(asked[1]!.turns.at(-1)).toEqual(CLAIMED_TURN);
     }
   });
 });

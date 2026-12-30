@@ -62,8 +62,12 @@ export const WRITTEN_AFTER = "this model wrote out a step instead of taking it, 
 export const STOPPED_AFTER = "What it proposed can still be applied; anything else you asked for may be missing";
 /** What the model reads when it cut a row's title short (decision 0181). */
 export const CUT_SHORT = "Nothing was proposed: the title looks cut short, and the row would be named so. Call this again with the whole title, or without a title to leave the row's as it is. If those dots are part of its name, call this again just as it was.";
-/** How to tell of a card (decision 0189): said here, beside the card, as small models forget what the instructions say of it. */
-export const SAY_PROPOSED = "In your answer say that it's proposed and waits for them to press Apply, not that it's created, added, updated or done.";
+/**
+ * How to tell of a card (decision 0189): said here, beside the card, as small models forget what the instructions say of
+ * it. It gives the words to use, and none that aren't to be: told not to say "created", they said it. The person's
+ * language comes first, or the English words draw the whole answer into English (decision 0191).
+ */
+export const SAY_PROPOSED = `When all they asked for is proposed, answer in the language they wrote in. In English: begin with "I've proposed", say in a few words what, and end with "Press Apply to make the change." In any other language: say the same wholly in that language, and leave only the button's name, Apply, in English.`;
 /** What the model reads beside a new title it proposed; the system prompt says when to correct one (decision 0133). */
 export const RENAME_PROPOSED = `Shown to the person as a card offering exactly the title in card.to. Nothing has changed yet: they apply it or discard it after your answer. If card.to is right, don't propose it again. ${SAY_PROPOSED}`;
 /** The same, once the title was corrected. */

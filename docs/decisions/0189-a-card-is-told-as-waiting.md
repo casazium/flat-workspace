@@ -41,6 +41,6 @@ Earlier, 3 of 14 answers to a rename had not said it. The wider reading of claim
 ## Consequences
 
 - A text someone asks for, such as an email that says "I've marked the task as Done", can be read as a claim. The model is asked once more and may give it again.
-- An answer may still say "I've created the page" and, in the next sentence, that it waits for Apply.
+- An answer may still say "I've created the page" and, in the next sentence, that it waits for Apply. [0191](0191-the-words-to-tell-of-a-card.md) changes the note for this.
 - A table proposed with too few rows is shown only if the model doesn't make it again, and the model isn't told of that card.
 - It is a request to the model, not a guarantee. The card stays what counts.

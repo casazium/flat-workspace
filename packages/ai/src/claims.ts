@@ -30,6 +30,8 @@ const CLAIMS = [
   // "I updated the priority of every task to High"; "I've marked it as Done".
   any(`\\bI(?:'ve| have)? ${HOW}(?:${VALUED}) (?:the|all|every|each|its|their|this|that|your) (?:[^\\s,]+ ){0,2}?(?:${FIELD})\\b.* (?:to|as) `),
   any(`\\bI(?:'ve| have)? ${HOW}marked .{1,100}? as (?:done|complete|completed|finished)\\b`),
+  // "I've proposed setting it to High": how each answer with a card is told to begin, whatever it is of (decision 0191).
+  any(`\\bI(?:'ve| have) ${HOW}proposed\\b`),
 ];
 const PASSIVE = [
   // "A new row was added"; "the title has been changed". Not "3 rows that were added".
