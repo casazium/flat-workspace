@@ -40,6 +40,7 @@ import { given } from "./given.ts";
 import { atTop, idsIn, namesTop, onlyOutline, timesNamed, wantsBlank, wantsOnce, rowsLeft, rowsLeftTurn, withIds, type RowChange, type RowList } from "./meant.ts";
 import { CHAT_TOOLS, OLDER_CHAT_TOOLS, WRITE_NAMES } from "../agent/specs.ts";
 import type { AiConfig } from "../config.ts";
+import { PRODUCT_NAME } from "../product.ts";
 import { AiRefusal, chargeReserved, settle } from "./meter.ts";
 import { messageFor, noticeFor, refusalFor, reserveFor } from "./route.ts";
 import { modelOf, providerOf, readSettings, unavailable, type AiSettings, type ProviderDeps } from "./settings.ts";
@@ -551,7 +552,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
   type Answering = { caller: Caller; settings: AiSettings; provider: NonNullable<ReturnType<typeof providerOf>>; turns: Turn[]; /** The person's message, as they wrote it. */ said: string; /** All they wrote in this conversation. */ asks: string; /** Whether an earlier answer's proposal was applied or still can be: "I added it" may be of that one. */ stands: boolean; /** Whether their tab can show a new database's card. */ databases: boolean; /** Whether it can apply a page inside one that is itself only proposed. */ families: boolean; /** How their tables write numbers. */ numbers: NumberStyle | null; /** Their day. */ today: string };
 
   async function answer(request: FastifyRequest, reply: FastifyReply, { caller, settings, provider, turns, said, asks, stands, databases, families, numbers, today }: Answering): Promise<void> {
-    const system = `${chatPrompt({ databases, families })}\n${todayLine(today)}`;
+    const system = `${chatPrompt({ app: PRODUCT_NAME, databases, families })}\n${todayLine(today)}`;
     const stopped = (code: string, why: string, advice = "ask again, perhaps for less at once"): ChatEvent => ({ type: "error", code, message: offers() ? `${why}. ${STOPPED_AFTER}` : `${why}: ${advice}` });
     const tooSlow = () => stopped("time", `the answer took longer than ${settings.mode === "endpoint" ? "ten" : "three"} minutes`, /\b(?:tables?|databases?|rows?|columns?)\b/i.test(said) ? "ask again, perhaps for fewer rows or columns" : undefined);
     const offered = databases ? CHAT_TOOLS : OLDER_CHAT_TOOLS;

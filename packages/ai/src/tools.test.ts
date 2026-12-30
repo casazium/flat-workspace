@@ -3,7 +3,7 @@ import { anthropicProvider, BINDING_BETA, callsOf, FALLBACK_BETA, messageOf, rep
 import { AiError } from "./errors.ts";
 import { fakeFetch, sse } from "./fake-fetch.ts";
 import { finishOf, looksLikeCall, MAX_CALLS, messagesOf, openAiProvider } from "./openai.ts";
-import { bytesOf, CHAT_SYSTEM_PROMPT, chatTurn, MAX_MESSAGE, type OpenPage, PromptError } from "./prompts.ts";
+import { bytesOf, chatPrompt, chatTurn, MAX_MESSAGE, type OpenPage, PromptError } from "./prompts.ts";
 import { scriptedProvider, standinProvider } from "./standin.ts";
 import type { StreamEvent, StreamRequest, ToolSpec, Turn } from "./types.ts";
 
@@ -13,7 +13,7 @@ const TOOLS: ToolSpec[] = [{ name: "get_page", description: "Reads a page.", sch
 
 const request = (over: Partial<StreamRequest> = {}): StreamRequest => ({
   model: "claude-opus-5-5",
-  system: CHAT_SYSTEM_PROMPT,
+  system: chatPrompt({ app: "Acme", databases: true, families: true }),
   turns: [{ role: "user", text: "What does the plan say?" }],
   maxTokens: 8000,
   effort: "medium",
