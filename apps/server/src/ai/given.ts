@@ -79,6 +79,8 @@ function condition(one: unknown): unknown {
  */
 const LIKELY = new RegExp(
   [
+    // At the start of the text, before a heading, bold words, an item or a sentence. Not a folder's name.
+    /^\s*(?:\\n)+(?![^\s\\]*\\(?!(?:r\\)?n(?:[^\p{Ll}]|$)))(?=#{1,6} \S|\*\*\S|[-*+] \[[ xX]\] |(?:(?:[-*+>•]|\d{1,3}[.)]) )?["'“‘„«(¿¡]*\p{Lu}|[*_]\p{Lu}|\[[^\]\\]{1,200}\]\(|\p{Extended_Pictographic})/u,
     // An empty line after a word or a mark that ends something. Scripts without spaces say "\n\n" in a sentence just so.
     /(?:(?![\p{Ps}\p{Pi}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\\/"'])[\p{L}\p{N}\p{P}\p{Extended_Pictographic}]|[\p{L}\p{P}]["'])\\n\\n(?=[^\s\\/(])/u,
     /[.!?] \\n\\n ?(?=\p{Lu})/u,
@@ -96,7 +98,7 @@ const LIKELY = new RegExp(
 /** Code in a line, which says what it says; or a break, with the tabs that set in the line after it. */
 const CODE_OR_BREAK = /(?<!`)(`{1,2})(?!`)[^`\n]+\1(?!`)|(?<!\\)(\\+)(?:r\2n|n)((?:\\t)*)/g;
 /** Names in formulas that start as a break does; and those that a word after a break may be too. */
-const FORMULA = /^(?:abla|earrow|eqq?|geq|leq|otin|subseteq|supseteq|vdash|warrow)(?!\p{L})/u;
+const FORMULA = /^(?:abla|earrow|eqq?|geq|leq|otin|subseteq|supseteq|vdash|warrow|(?:Left|Right|Leftright)arrow|V[Dd]ash)(?!\p{L})/u;
 const FORMULA_OR_WORD = /^(?:cong|e|eg|ot|u)(?!\p{L})/u;
 /** As much of a line as is looked at for what a break in it belongs to. */
 const LOOK_BACK = 200;
@@ -121,6 +123,8 @@ function quoteAfter(open: string | null, text: string, from: number, to: number)
 function meantAsWritten(line: string, after: string): boolean {
   // "The \n character", and not the spaces that end a line or start one.
   if (/ $/.test(line) && /^ \S/.test(after)) return true;
+  // "Split at \n, then": no line starts with a mark that goes on or ends.
+  if (/^[,;.:)\]](?=\s|\\|$)/.test(after)) return true;
   if (FORMULA.test(after) || (FORMULA_OR_WORD.test(after) && (/[\s({=^_]$/.test(line) || line.split("$").length % 2 === 0))) return true;
   const word = line.slice(line.lastIndexOf(" ") + 1);
   // `s/a\nb/c/`, and a folder on a drive or a server, whose names may have spaces.

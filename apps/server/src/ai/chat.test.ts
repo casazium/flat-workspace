@@ -2730,3 +2730,31 @@ describe("what this app is called (decision 0193)", () => {
     expect(first()).toEqual([TOLD, TOLD]);
   });
 });
+
+describe("a text that starts with a line break written out (decision 0178)", () => {
+  const card = async (markdown: string) => {
+    const pageId = await page(member, "We move in May.", { title: "Office move" });
+    script = [use(call("append_to_page", { pageId, markdown })), say("I've proposed it.")];
+    return { pageId, card: cardsOf(await ask(member, "Add a line that says it's final"))[0]! };
+  };
+
+  it("positive: neither the card nor the page shows it", async () => {
+    const { pageId, card: offered } = await card(String.raw`\nThis page is final.`);
+    expect(JSON.stringify(offered.preview)).not.toContain(String.raw`\\n`);
+    expect((await member.call("POST", "/api/ai/apply", { chatId: chatId(), tool: offered.tool, input: offered.input, idempotencyKey: key() })).statusCode).toBe(200);
+    const made = await read(member, pageId);
+    expect(made.blocks).toHaveLength(2);
+    expect(made.markdown.trim()).toBe("We move in May.\n\nThis page is final.");
+  });
+
+  it("negative: one that the text is about stays on the card", async () => {
+    const { card: offered } = await card(String.raw`\n is a line break.`);
+    expect(offered.input).toMatchObject({ markdown: String.raw`\n is a line break.` });
+    expect(JSON.stringify(offered.preview)).toContain(String.raw`\\n is a line break.`);
+  });
+
+  it("edge case: where the text both starts with one and tells of one, only the first is made real", async () => {
+    const { card: offered } = await card(String.raw`\nSplit it at \n, then trim.`);
+    expect(offered.input).toMatchObject({ markdown: "\nSplit it at \\n, then trim." });
+  });
+});
