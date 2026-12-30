@@ -142,6 +142,7 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
   - [ ] PR 2: trash, restore, delete, share, move and relation properties
 - [x] **Chat knows the app** ([decision 0184](decisions/0184-chat-knows-the-app.md)): asked how something is done, what it can do or who it is, chat looks it up instead of describing buttons that aren't here.
 - [x] **Each thing once, and filled in** ([decision 0185](decisions/0185-each-thing-once-and-filled-in.md)): chat makes no row, table or page twice, and asks for an empty outline filled in.
+- [x] **Answers in plain words** ([decision 0188](decisions/0188-answers-in-plain-words.md)): chat no longer shows the names of its tools, ids, or what the model was only thinking.
 - [x] **Rows by name in chat** ([decision 0181](decisions/0181-rows-by-name.md)): chat reads and writes a table's values by name, and the server finds the rows that fit.
 - [x] **A page on moving from Obsidian** at `/from-obsidian` ([decision 0166](decisions/0166-a-page-on-moving-from-obsidian.md)). Read what it says of Obsidian against Obsidian's own pages at least twice a year; last read December 2026
 - [x] **A click on New isn't lost as a workspace opens** ([decision 0165](decisions/0165-a-list-that-holds-still.md)): the page list moved down under the press. Nor does an item that arrives in a menu move the others from under a pointer

@@ -460,4 +460,13 @@ test.describe("a page and the pages inside it, in one answer (decision 0173)", (
     await expect(card(owner.page, "Dogs")).toContainText("Applied.", { timeout: 30_000 });
     expect(await family(workspaceId)).toEqual([{ title: "Dogs", parent: null, scope: "private" }]);
   });
+
+  test("a model that thinks aloud is only heard when it answers", async ({ browser }) => {
+    const { invite } = newWorkspace(false, "E2E Studio", "owner");
+    const owner = await signIn(browser, invite, "Olu");
+    await planWith(owner.page, "launch on monday");
+    await say(owner.page, "What is written about refunds? [[aloud]]");
+    await expect(chat(owner.page).locator(".chat-text")).toHaveText("Refunds take 14 days.", { timeout: 30_000 });
+    await expect(chat(owner.page).getByRole("alert")).toHaveCount(0);
+  });
 });

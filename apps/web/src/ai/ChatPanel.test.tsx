@@ -1988,3 +1988,42 @@ describe("an answer asked for again twice (decision 0182)", () => {
     }
   });
 });
+
+describe("tools named in an answer (decision 0188)", () => {
+  it("go, but not where the person asked about tools", async () => {
+    for (const [asked, shown] of [["How many tasks has Dana?", "Dana has 5 tasks."], ["Which tools can my AI app use?", "Dana has 5 tasks (get_rows)."]] as const) {
+      const t = setup();
+      t.send(asked);
+      t.line({ type: "text", text: "Dana has 5 tasks (get_rows)." });
+      t.line({ type: "done", stop: "end" });
+      await t.end();
+      expect(document.querySelector(".chat-answer .chat-text")!.textContent, asked).toBe(shown);
+      cleanup();
+    }
+  });
+
+  it("negative: nor where they asked about tools earlier in the conversation", async () => {
+    const t = setup();
+    for (const [asked, text] of [["What can my AI app do over MCP?", "It can read."], ["How do I count rows with it?", "Count them using summarize_rows."]] as const) {
+      t.send(asked);
+      t.line({ type: "text", text });
+      t.line({ type: "done", stop: "end" });
+      await t.end();
+    }
+    expect([...document.querySelectorAll(".chat-answer .chat-text")].at(-1)!.textContent).toBe("Count them using summarize_rows.");
+  });
+
+  it("edge case: thoughts taken back before a step leave what was said in earlier rounds", async () => {
+    const t = setup();
+    t.send("how long do refunds take?");
+    t.line({ type: "text", text: "I'll look." });
+    t.line({ type: "step", tool: "search" });
+    t.line({ type: "text", text: "The user asks about refunds." });
+    t.line({ type: "restart" });
+    t.line({ type: "step", tool: "get_page" });
+    t.line({ type: "text", text: "They take 14 days." });
+    t.line({ type: "done", stop: "end" });
+    await t.end();
+    expect(document.querySelector(".chat-answer .chat-text")!.textContent).toBe("I'll look.\n\nThey take 14 days.");
+  });
+});

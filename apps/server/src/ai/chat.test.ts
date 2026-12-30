@@ -1,4 +1,4 @@
-import { AiError, BLANK_TURN, CLAIMED_TURN, CHAT_SYSTEM_PROMPT, dayOf, PROMISED_TURN, todayLine, MAX_EARLIER, scriptedProvider, type Provider, type Step, type StreamRequest, type ToolCall, type Turn, GARBLED_CALL_TURN, WRITTEN_CALL_TURN, thisDatabase, THIS_PAGE } from "@workspace/ai";
+import { AiError, ALOUD_TURN, BLANK_TURN, CLAIMED_TURN, CHAT_SYSTEM_PROMPT, dayOf, PROMISED_TURN, todayLine, MAX_EARLIER, scriptedProvider, type Provider, type Step, type StreamRequest, type ToolCall, type Turn, GARBLED_CALL_TURN, WRITTEN_CALL_TURN, thisDatabase, THIS_PAGE } from "@workspace/ai";
 import { TERMS_VERSION } from "@workspace/schema/terms";
 import { testDatabase } from "@workspace/db/testing";
 import { memberAccess } from "@workspace/sync/access";
@@ -1984,6 +1984,16 @@ describe("finishing what was asked", () => {
     expect(events.at(-1)).toMatchObject({ type: "done", stop: "end" });
   });
 
+  it("positive: told which rows are left, its thoughts in between go", async () => {
+    const { dbId, ids } = await table(["Task 1", "Task 2", "Task 3"]);
+    script = [list(dbId), mark(ids[0]!, ids[1]!), say("We need to call update_row again."), mark(ids[2]!), say("All three.")];
+    const events = lines(await ask(member, "Mark all the tasks as done"));
+    expect(cards(events)).toHaveLength(3);
+    expect(notes()).toHaveLength(1);
+    expect((notes()[0] as { text: string }).text).toContain("Task 3");
+    expect(kinds(events).slice(kinds(events).indexOf("text"))).toEqual(["text", "restart", "step", "step", "proposal", "text", "done"]);
+  });
+
   it("negative: the same change to a row makes no second card, and another one does", async () => {
     const { ids } = await table(["Task 1"]);
     script = [mark(ids[0]!), mark(ids[0]!), use(call("update_row", { rowId: ids[0], title: "Task one", cells: { Status: "Done" } })), say("Proposed.")];
@@ -2474,5 +2484,155 @@ describe("pages for a list of subjects", () => {
   it("edge case: they are asked for once, though none comes", async () => {
     script = [use(make("Home")), say("Done."), say("Really done.")];
     expect(await made(wiki)).toEqual(["Home"]);
+  });
+});
+
+/** An answer without the model's inner workings (decision 0188). */
+describe("an answer that thinks aloud", () => {
+  const THOUGHT = "The user asks about refunds. We could call list_pages again. ";
+  /** What the person is left with, as the tab puts it together. */
+  const seen = (res: LightMyRequestResponse) => {
+    let text = "", round = 0, between = false;
+    let first: string | null = null;
+    for (const e of lines(res)) {
+      if (e.type === "text") (text += e["text"] as string), (between = false);
+      else {
+        if (!between && e.type !== "restart") round = text.length;
+        between = true;
+        if (e.type !== "restart") continue;
+        if (e["claim"] === "again") first ??= text.slice(0, round);
+        text = e["claim"] === "back" && first !== null ? first : text.slice(0, round);
+      }
+    }
+    return text;
+  };
+  const chat = (text = "What is our refund policy?", over: Record<string, unknown> = {}) => ask(member, text, over);
+
+  it("positive: thoughts in place of an answer are taken back, and the model is told once to answer", async () => {
+    script = [use(call("search", { query: "refund" })), say(THOUGHT), say("Refunds take 14 days.")];
+    const res = await chat();
+    expect(seen(res)).toBe("Refunds take 14 days.");
+    expect(asked.at(-1)!.turns.slice(-2)).toEqual([{ role: "assistant", text: "(Thoughts, left out.)" }, ALOUD_TURN]);
+    expect(lines(res).at(-1)).toEqual({ type: "done", stop: "end" });
+  });
+
+  it("positive: thoughts or a tool's input written before a call go, and the model isn't asked again for them", async () => {
+    for (const before of [THOUGHT, '{"query":"refund"}']) {
+      script = [() => [{ text: before }, { stop: "end", usage: USAGE, calls: [call("search", { query: "refund" })] }], say("Refunds take 14 days.")];
+      asked.length = 0;
+      expect(seen(await chat()), before).toBe("Refunds take 14 days.");
+      expect(asked, before).toHaveLength(2);
+    }
+  });
+
+  it("positive: what was proposed before the thoughts stays", async () => {
+    script = [use(call("create_page", { title: "Ideas", markdown: "" })), say("We need to finish. No create_page again: it has a card."), say("The page is ready to add.")];
+    const res = await chat("create an empty page called Ideas");
+    expect(of(res && lines(res), "proposal")).toHaveLength(1);
+    expect(seen(res)).toBe("The page is ready to add.");
+  });
+
+  it("negative: words before a call stay when they are for the person, and so does an answer that only sounds like it", async () => {
+    script = [() => [{ text: "I'll look at the policy first. " }, { stop: "end", usage: USAGE, calls: [call("search", { query: "refund" })] }], say("Refunds take 14 days.")];
+    expect(seen(await chat())).toBe("I'll look at the policy first. Refunds take 14 days.");
+    script = [say("We need to answer within 14 days.")];
+    asked.length = 0;
+    expect(seen(await chat())).toBe("We need to answer within 14 days.");
+    expect(asked).toHaveLength(1);
+  });
+
+  it("negative: a word the person used makes no thought of an answer", async () => {
+    script = [say("The user wants to reset a password without help.")];
+    asked.length = 0;
+    expect(seen(await chat("Write a user story for our login page"))).toBe("The user wants to reset a password without help.");
+    expect(asked).toHaveLength(1);
+  });
+
+  it("negative: words for the person before a call stay, though they start as thoughts do", async () => {
+    const summary = "The user says exports fail on Safari and wants a refund.";
+    script = [() => [{ text: summary }, { stop: "end", usage: USAGE, calls: [call("search", { query: "refund" })] }], say("I found one page.")];
+    expect(seen(await chat("Summarize the support ticket and look for refunds"))).toBe(`${summary}I found one page.`);
+  });
+
+  it("negative: thoughts of something for Private aren't gone on with, in the person's words or its own", async () => {
+    for (const [asks, thought] of [
+      ["Write down for my eyes: pay talk, I want a raise", "The user wants notes on pay. We should call create_page."],
+      ["Create a page about the raise", "We should call create_page with private: true."],
+    ] as const) {
+      script = [say(thought), use(call("create_page", { title: "Pay", markdown: "I want a raise.\n\nSoon." })), say("Proposed.")];
+      asked.length = 0;
+      const events = lines(await chat(asks));
+      expect(asked, asks).toHaveLength(1);
+      expect(of(events, "proposal"), asks).toEqual([]);
+      // They may be an answer after all: nothing is lost.
+      expect(events.map((e) => e["text"] ?? e.type), asks).toEqual([thought, "done"]);
+    }
+  });
+
+  it("negative: asked again to answer a question that may be of something private, it can only read", async () => {
+    script = [say("We need to call create_page. It is for them only."), use(call("create_page", { title: "Raise", markdown: "Ask in March.\n\nBe clear." })), say("Ask in March.")];
+    asked.length = 0;
+    const res = await chat("How do I ask for a raise?");
+    expect(of(lines(res), "proposal")).toEqual([]);
+    expect(seen(res)).toBe("Ask in March.");
+    const names = asked.map((r) => r.tools!.map((t) => t.name));
+    expect(names[0]).toContain("create_page");
+    expect(names[1]).toContain("search");
+    expect(names[1]!.filter((n) => /^(?:create|update|append|rename)/.test(n))).toEqual([]);
+  });
+
+  it("negative: not told so where the answer was cut off, or something was meant for Private", async () => {
+    script = [() => [{ text: THOUGHT }, { stop: "limit", usage: USAGE }]];
+    asked.length = 0;
+    expect(lines(await chat()).at(-1)).toEqual({ type: "done", stop: "limit" });
+    expect(asked).toHaveLength(1);
+    await pool.query("INSERT INTO app.ai_setting (workspace_id, mode, model, endpoint_url, updated_by) VALUES ($1, 'endpoint', 'small', 'https://ai.example.test/v1', $2)", [WS, owner.id]);
+    script = [use(call("create_page", { title: "Pay", markdown: "Mine", private: true })), say("We should finish. No create_page again.")];
+    asked.length = 0;
+    await chat("Make a private page about my pay");
+    expect(asked).toHaveLength(2);
+  });
+
+  it("negative: nor where a page of this answer was made Private, though the person's words don't ask for it", async () => {
+    const markdown = "How the kitchen is to be built, week by week, and by whom.\n\nAnd what it costs.";
+    script = [use(call("create_page", { title: "Kitchen", markdown, private: true })), say(THOUGHT), use(call("create_page", { title: "Costs", markdown }))];
+    asked.length = 0;
+    expect(of(lines(await chat("Create a page about the kitchen")), "proposal")).toHaveLength(1);
+    expect(asked).toHaveLength(2);
+  });
+
+  it("edge case: thinking aloud a second time ends the answer, with no third try", async () => {
+    const promise = "We need to call create_page now. I'll create the page.";
+    for (const [first, second] of [[THOUGHT, THOUGHT], [promise, promise], [THOUGHT, ""], ["", promise]] as const) {
+      script = [say(first), say(second), say("Never asked for.")];
+      asked.length = 0;
+      const res = await chat("Create a page about the kitchen");
+      expect(asked, `${first} / ${second}`).toHaveLength(2);
+      // Written twice, it may be the answer: only one without a word is said to be missing.
+      expect(seen(res), `${first} / ${second}`).toBe(second);
+      expect(lines(res).at(-1)).toEqual(second === "" ? { type: "error", code: "blank", message: BLANK_AGAIN } : { type: "done", stop: "end" });
+    }
+  });
+
+  it("edge case: with no tool calls left, it isn't told to go on", async () => {
+    script = [use(...Array.from({ length: MAX_CALLS }, () => call("search", { query: "x" }))), say(THOUGHT), say("Never asked for.")];
+    asked.length = 0;
+    expect(seen(await chat())).toBe(THOUGHT);
+    expect(asked).toHaveLength(2);
+  });
+
+  it("edge case: where pages were left out, it is told of those, and its thoughts go", async () => {
+    await pool.query("INSERT INTO app.ai_setting (workspace_id, mode, model, endpoint_url, updated_by) VALUES ($1, 'endpoint', 'small', 'https://ai.example.test/v1', $2)", [WS, owner.id]);
+    const text = "Everything a newcomer has to know. ".repeat(6).trim();
+    const make = (title: string) => call("create_page", { title, markdown: text });
+    script = [use(make("Home"), make("Architecture")), say("We need to call create_page for the rest."), use(make("Coding standards"), make("On-call")), say("All four.")];
+    const res = await member.call("POST", "/api/ai/chat", { chatId: chatId(), pageId: null, messages: [{ role: "user", text: "Set up a wiki for a new software team: a home page and pages for architecture, coding standards and on-call." }] }, { "x-chat-shows": "database, family" });
+    expect(seen(res)).toBe("All four.");
+    expect(of(lines(res), "proposal")).toHaveLength(4);
+  });
+
+  it("edge case: an answer that claimed a change comes back whole when the second try only thinks", async () => {
+    script = [say("I added the row."), say("The user says nothing was added. Need to call create_row.")];
+    expect(seen(await chat("Add a row for Ann"))).toBe("I added the row.");
   });
 });

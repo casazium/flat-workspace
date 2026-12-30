@@ -162,6 +162,12 @@ export const BLANK_TURN: UserTurn = {
   text: "(From the app, not the person: your answer ended without a word, so the person may not have what they asked for. Finish it now. If something they asked for is still missing, go on with it by calling the tools; don't propose again what you already proposed. Otherwise answer in plain words from what you found, and if you didn't find it, say so. Write nothing about this note.)",
 };
 
+/** What the model is told, once in an answer, when it wrote its thoughts in place of one (decision 0188). The person never sees it. */
+export const ALOUD_TURN: UserTurn = {
+  role: "user",
+  text: "(From the app, not the person: you wrote what you were thinking, with words about your tools, so it wasn't shown to them as your answer. Finish now. If something they asked for is still missing, go on with it by calling the tools; don't propose again what you already proposed. Otherwise answer them in plain words, in their language, from what you found. Write nothing about this note.)",
+};
+
 /** At most this many characters from the person in one message. */
 export const MAX_MESSAGE = 20_000;
 

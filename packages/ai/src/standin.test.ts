@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AiError } from "./errors.ts";
-import { BLANK_TURN, CLAIMED_TURN, chatTurn, inlineTurn, type OpenPage, SYSTEM_PROMPT, WRITTEN_CALL_TURN } from "./prompts.ts";
+import { thinksAloud } from "./aloud.ts";
+import { ALOUD_TURN, BLANK_TURN, CLAIMED_TURN, chatTurn, inlineTurn, type OpenPage, SYSTEM_PROMPT, WRITTEN_CALL_TURN } from "./prompts.ts";
 import { chunks, scriptedProvider, standinProvider } from "./standin.ts";
 import type { StreamEvent, StreamRequest } from "./types.ts";
 
@@ -228,3 +229,20 @@ describe("positive: a page and those inside it", () => {
 function opened(id: string | null): OpenPage | null {
   return id === null ? null : { id, kind: "page" };
 }
+
+describe("the marker for a model that thinks aloud", () => {
+  const TOOLS = [{ name: "list_pages", description: "x", schema: {} }];
+  const words = async (...after: StreamRequest["turns"]) => {
+    const { events } = await run(standinProvider().stream({ ...request("x"), tools: TOOLS, turns: [chatTurn("[[aloud]]", null), ...after] }));
+    return { text: events.map((e) => (e.type === "text" ? e.text : "")).join(""), calls: events.filter((e) => e.type === "tools").length };
+  };
+  const looked = { role: "tool", results: [{ callId: "c", content: "{}", error: false }] } as const;
+
+  it("thinks before its call and in place of an answer, which it gives once told", async () => {
+    const [first, second, last] = await Promise.all([words(), words(looked), words(looked, { role: "assistant", text: "x" }, ALOUD_TURN)]);
+    expect(first.calls).toBe(1);
+    expect(second.calls).toBe(0);
+    for (const { text } of [first, second]) expect(thinksAloud(text, TOOLS, "[[aloud]]")).toBe(true);
+    expect(last).toEqual({ text: "Refunds take 14 days.", calls: 0 });
+  });
+});
