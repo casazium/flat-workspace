@@ -23,6 +23,14 @@ The full plan is in [docs/research/proposal-v3.md](docs/research/proposal-v3.md)
 - Prefer small pull requests that each leave the repo buildable and tested.
 - Don't copy another product's name, branding or proprietary assets.
 
+## Keep the option of cells
+
+We are not building cells: separate copies of the system, each holding some workspaces ([decision 0192](docs/decisions/0192-keep-the-option-of-cells.md)). New work keeps them possible:
+
+- A new table that holds workspace data has its own `workspace_id`, `NOT NULL` and never changed. Any other new table goes on the exception list in `packages/db/src/workspace-tables.test.ts`, with a reason.
+- No query, job, constraint or foreign key needs rows from two workspaces. A feature that must gets a decision record and lives in the one place that record names. Server-wide totals can be added up from several databases.
+- Workspace tables may reference `auth."user"(id)` and nothing else in `auth`, and say what happens when the account is deleted. Workspace queries don't join `auth`.
+
 ## License policy
 
 - Allow: MIT, MIT-0, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, 0BSD, PostgreSQL, Unlicense, CC0-1.0, BlueOak-1.0.0.
