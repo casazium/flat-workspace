@@ -205,7 +205,7 @@ describe("edge cases: line breaks written out", () => {
       });
       return Math.min(...times);
     };
-    for (const piece of ["\\", "`", "\\n", "# ", "`a", "\\\\n\\t", "a\\n\\n", ". ", "\\r", "# a ", "' ", '"a.\\nB" ', "C:\\n", "$\\n", "'s/", "s/", "\\n ", ".\\n[", "a\\nu "]) {
+    for (const piece of ["\\", "`", "\\n", "# ", "`a", "\\\\n\\t", "a\\n\\n", ". ", "\\r", "# a ", "' ", '"a.\\nB" ', "C:\\n", "$\\n", "'s/", "s/", "\\n ", ".\\n[", "a\\nu ", "\\nA ", "\\n[a"]) {
       const texts = (length: number) => {
         const long = piece.repeat(Math.floor(length / piece.length));
         return [`${long} x.\\n\\nB`, `One.\\n\\n${long}`, `${long}\\n`, `# a${long}\\n\\nB`, `$${long}`];
@@ -368,6 +368,17 @@ describe("a line break written out at the start of a text", () => {
     [String.raw`\n✅ done`, "\n✅ done"],
     [String.raw`\nThis is final.\nand closed`, "\nThis is final.\nand closed"],
     [String.raw`\nPrint \n between.`, "\nPrint \\n between."],
+    [String.raw`\nSplit on \n, then trim (\n) and use \n.`, "\nSplit on \\n, then trim (\\n) and use \\n."],
+    [String.raw`\nDashboard is ready.`, "\nDashboard is ready."],
+    [String.raw`\nRightarrows point.`, "\nRightarrows point."],
+    [String.raw`\nThen $A \nRightarrow B$ and $C \nVdash D$ hold.`, "\nThen $A \\nRightarrow B$ and $C \\nVdash D$ hold."],
+    [String.raw`\nSummary\nWe start in May`, "\nSummary\nWe start in May"],
+    [String.raw`\n**Final**\n`, "\n**Final**\n"],
+    [String.raw`\nDana\r\n`, "\nDana\n"],
+    [String.raw`\n[The plan](https://a.test) is final.`, "\n[The plan](https://a.test) is final."],
+    [String.raw`\n*Final* text`, "\n*Final* text"],
+    [String.raw`\n(Final)`, "\n(Final)"],
+    [String.raw`\n¿Qué?`, "\n¿Qué?"],
   ])("positive: is a real one: %s", (written, meant) => {
     for (const tool of ["append_to_page", "update_page", "create_page"]) expect(read(written, tool)).toBe(meant);
   });
@@ -381,6 +392,8 @@ describe("a line break written out at the start of a text", () => {
     ["another such formula", String.raw`\nVdash B`],
     ["a folder", String.raw`\nNew\Files has it`],
     ["a folder on a server", String.raw`\\nTom\Files has it`],
+    ["a folder whose next name starts with n", String.raw`\nTom\notes has it`],
+    ["a pattern", String.raw`\n[A-Z]+ matches`],
     ["a sentence without spaces", String.raw`\n是换行符。`],
     ["code", "`\\nThis` prints a line"],
     ["quotes", String.raw`"\nThis" prints a line`],

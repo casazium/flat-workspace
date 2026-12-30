@@ -2747,8 +2747,14 @@ describe("a text that starts with a line break written out (decision 0178)", () 
     expect(made.markdown.trim()).toBe("We move in May.\n\nThis page is final.");
   });
 
-  it("negative and edge case: one that the text is about stays on the card", async () => {
+  it("negative: one that the text is about stays on the card", async () => {
     const { card: offered } = await card(String.raw`\n is a line break.`);
     expect(offered.input).toMatchObject({ markdown: String.raw`\n is a line break.` });
+    expect(JSON.stringify(offered.preview)).toContain(String.raw`\\n is a line break.`);
+  });
+
+  it("edge case: where the text both starts with one and tells of one, only the first is made real", async () => {
+    const { card: offered } = await card(String.raw`\nSplit it at \n, then trim.`);
+    expect(offered.input).toMatchObject({ markdown: "\nSplit it at \\n, then trim." });
   });
 });
