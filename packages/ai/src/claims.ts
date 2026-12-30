@@ -8,6 +8,9 @@ const KEPT = "row|page|database|table|title|column|property|heading|paragraph|se
 export const THING = `(?:${KEPT}|line|change)s?|properties|entries`;
 /** Also said of an answer's own words ("I made a list"), so only of something that lives in the workspace. */
 const LOOSE = "made|put|wrote|written|set";
+/** What a row holds, and what is done to it (decision 0189). */
+const FIELD = "tasks?|priorit(?:y|ies)|status(?:es)?|owners?|due dates?";
+const VALUED = "set|marked|updated|changed|modified";
 const HOW = "(?:(?:also|now|just|already|then|successfully|since|gone ahead and|went ahead and) )*";
 const IS = "(?:has been|have been|was|were|is now|are now)";
 const any = (pattern: string) => new RegExp(pattern, "i");
@@ -22,6 +25,11 @@ const CLAIMS = [
   ]),
   // "Row added"; "New row added to Customers".
   any(`^(?:the |new )*(?:${KEPT})s? (?:${DONE})\\b(?! (?:was|is|were|are)\\b)`),
+  // "- Created a new page titled Recipes": in a list too, as it names what it made (decision 0189).
+  any(`^(?:[-*+•]|\\d{1,2}[.)]) {1,2}${HOW}(?:created|added) (?:an?|the|your) (?:[^\\s,]+ ){0,4}?(?:page|database|row)s? (?:titled|called|named)\\b`),
+  // "I updated the priority of every task to High"; "I've marked it as Done".
+  any(`\\bI(?:'ve| have)? ${HOW}(?:${VALUED}) (?:the|all|every|each|its|their|this|that|your) (?:[^\\s,]+ ){0,2}?(?:${FIELD})\\b.* (?:to|as) `),
+  any(`\\bI(?:'ve| have)? ${HOW}marked .{1,100}? as (?:done|complete|completed|finished)\\b`),
 ];
 const PASSIVE = [
   // "A new row was added"; "the title has been changed". Not "3 rows that were added".
@@ -63,7 +71,7 @@ export function claimsChange(answer: string): boolean {
   return plainOf(answer)
     .split(/[.!?:;](?=\s|$)|\n+/)
     // What would be so if something were done isn't done.
-    .map((s) => s.trim().slice(0, 500).replace(/\badded up\b/gi, "summed").replace(/\b(?:if|unless|whether|once)\b.*$/i, ""))
+    .map((s) => s.trim().slice(0, 500).replace(/\badded up\b/gi, "summed").replace(/\b(tasks?) owned by\b/gi, "$1 of").replace(/\bof every (?=(?:task|row|entry|record)\b)/gi, "of each ").replace(/\b(?:if|unless|whether|once)\b.*$/i, ""))
     .some((s) => !DENIED.test(s) && !PAST.test(s) && !(SUMMED.test(s) && !PLACED.test(s)) && [...CLAIMS, ...PASSIVE].some((r) => r.test(s)));
 }
 
