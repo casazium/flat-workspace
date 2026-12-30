@@ -417,7 +417,8 @@ test.describe("a new database", () => {
     await expect(editor(owner.page)).toContainText("launch on monday", { timeout: 30_000 });
     const before = await pages(workspaceId);
     await say(owner.page, "A table of people [[table]]");
-    await expect(chat(owner.page).locator(".chat-text").last()).toContainText("I proposed a change", { timeout: 30_000 });
+    // The line under an answer that is done and has no card. Not its words: a claim with no card is taken back at once.
+    await expect(chat(owner.page).locator(".chat-nothing")).toBeVisible({ timeout: 30_000 });
     await expect(chat(owner.page).getByRole("region", { name: /^Proposed/ })).toHaveCount(0);
     expect(await pages(workspaceId)).toBe(before);
   });

@@ -122,6 +122,7 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
 - [x] **Chat can make a database** ([the plan](design/chat-databases.md), approved 2026-12-25; [decision 0158](decisions/0158-databases-from-chat.md)): the model writes the table as CSV, a card shows it, and Apply makes it whole.
 - [x] **Chat works out totals over a whole table** ([decision 0163](decisions/0163-totals-from-chat.md)): it had added up the first 50 rows of 100 and called them all. Lines between a table's rows show under every column again.
 - [x] **Chat, search and exports stay quick right after a big import** ([decision 0168](decisions/0168-reading-right-after-an-import.md)): for a minute or so they could take most of a minute, or give up
+- [x] **No stray stars in chat's answers** ([decision 0194](decisions/0194-italics-and-lists-in-answers.md)): `*words*` are italic, and a list's stars are dashes
 - [x] **Chat's narrow spaces can be seen** ([decision 0144](decisions/0144-ids-in-answers.md)): "is 5,628,000", not "is5,628,000"
 - [x] **Chat writes totals as the table does** ([decision 0169](decisions/0169-totals-written-as-the-table-writes-them.md)): 5,628,000, not 5 628 000
 - [x] **Chat is put right when it says it changed something and didn't** ([decision 0170](decisions/0170-an-answer-that-claims-a-change.md)); a plain question no longer ends with a note about changes
