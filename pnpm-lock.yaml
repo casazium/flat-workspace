@@ -7,6 +7,13 @@ settings:
 overrides:
   cross-spawn@<7.1.1: ^7.1.1
 
+packageExtensionsChecksum: sha256-76UGf1qGVY7wyXy/8h7b7Tu2wPIqEVow6CBgSl3E63M=
+
+patchedDependencies:
+  crossws@0.4.17:
+    hash: 640b570e4f10137623377f8538e603834f1fdcacdfabdc4be9646f7a2c5cb1aa
+    path: patches/crossws@0.4.17.patch
+
 importers:
 
   .:
@@ -2930,13 +2937,15 @@ snapshots:
     dependencies:
       '@hocuspocus/common': 4.9.0
       async-mutex: 0.5.0
-      crossws: 0.4.17
+      crossws: 0.4.17(patch_hash=640b570e4f10137623377f8538e603834f1fdcacdfabdc4be9646f7a2c5cb1aa)
       kleur: 4.1.5
       lib0: 0.2.120
       y-protocols: 1.0.7(yjs@13.6.33)
       yjs: 13.6.33
     transitivePeerDependencies:
+      - bufferutil
       - srvx
+      - utf-8-validate
 
   '@isaacs/cliui@8.0.2':
     dependencies:
@@ -3529,7 +3538,12 @@ snapshots:
       shebang-command: 2.0.0
       which: 2.0.2
 
-  crossws@0.4.17: {}
+  crossws@0.4.17(patch_hash=640b570e4f10137623377f8538e603834f1fdcacdfabdc4be9646f7a2c5cb1aa):
+    dependencies:
+      ws: 8.23.2
+    transitivePeerDependencies:
+      - bufferutil
+      - utf-8-validate
 
   csstype@3.2.4: {}
 

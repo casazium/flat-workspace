@@ -9,3 +9,12 @@ packages:
 overrides:
   # GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f (Windows command injection); MIT, as before
   cross-spawn@<7.1.1: ^7.1.1
+
+# crossws, which the page-body service's WebSockets run on, has a copy of ws built in that no update or scan reaches. It
+# uses the ws in the lockfile instead (decision 0195). A new crossws fails the install until this is looked at again.
+patchedDependencies:
+  crossws@0.4.17: patches/crossws@0.4.17.patch
+packageExtensions:
+  crossws@0.4.17:
+    dependencies:
+      ws: ^8.23.2

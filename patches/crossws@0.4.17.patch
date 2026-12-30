@@ -1,0 +1,20 @@
+diff --git a/dist/_chunks/node.mjs b/dist/_chunks/node.mjs
+--- a/dist/_chunks/node.mjs
++++ b/dist/_chunks/node.mjs
+@@ -1,4 +1,5 @@
+-import { import_websocket_server } from "./libs/ws.mjs";
++import * as ws from "ws";
++const import_websocket_server = { default: ws.WebSocketServer };
+ import { AdapterHookable, adapterUtils, getPeers, toBufferLike } from "./adapter.mjs";
+ import { Message, Peer } from "./peer.mjs";
+ import { WSError } from "./error.mjs";
+diff --git a/dist/websocket/node.mjs b/dist/websocket/node.mjs
+--- a/dist/websocket/node.mjs
++++ b/dist/websocket/node.mjs
+@@ -1,4 +1,5 @@
+-import { import_websocket } from "../_chunks/libs/ws.mjs";
++import * as ws from "ws";
++const import_websocket = { default: ws.WebSocket };
+ const _global = globalThis.WebSocket;
+ const NodeWebSocket = _global ? new Proxy(_global, { construct(target, args) {
+ 	const url = args[0];
