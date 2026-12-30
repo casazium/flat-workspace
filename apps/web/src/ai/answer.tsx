@@ -3,8 +3,8 @@ import { Fragment, type ReactNode } from "react";
 /**
  * A chat answer's words as the panel shows them (decision 0144). The model works with ids and may write them, and may
  * mark a name bold though it is asked not to. Pages are shown by title, as links in the app; a proposal's id, which
- * means nothing to a person, is left out; and bold is bold. Everything else stays as written, as text: no Markdown is
- * rendered, so nothing in an answer becomes an image, a link to elsewhere or a script (decision 0082).
+ * means nothing to a person, is left out; bold is bold, italics are italic, and a list's stars are dashes (decision
+ * 0194). Everything else stays as written, as text: no other Markdown is rendered, so nothing in an answer becomes an image, a link to elsewhere or a script (decision 0082).
  */
 export type AnswerView = {
   /** A page's title now; undefined for one the app doesn't know. */
@@ -27,12 +27,15 @@ const ONLY_PROPOSAL = new RegExp(`^\`?${PROPOSAL}\`?$`, "i");
 const SPACE = String.raw`[^\S\n]`;
 /** What may stand before an id in its brackets: "(page ID: p_…)". */
 const LABEL = String.raw`(?:(?:page|row|database|proposal|proposed)${SPACE}+)?(?:id\b:?${SPACE}*)?`;
-/** In order: a block of code, a page link, bold, code, an id in brackets, a proposal's id, a page's id. */
+/** Italics hold no bold; a star in a line of code inside them is the code's. */
+const ITALIC = String.raw`\*(?=[^\s*])((?:[^*${"`"}\n]|${"`"}[^${"`"}\n]{1,200}${"`"}){0,1000}?[^\s*])\*(?!\*)`;
+/** In order: a block of code, a page link, bold, italics, code, an id in brackets, a proposal's id, a page's id. */
 const PART = new RegExp(
   [
     "```[^]*?(?:```|$)",
     String.raw`\[([^\]\n]{1,500})\]\((?:fw-page:((?:[^()\n]|\([^()\n]{0,100}\)){1,200})|(p_[\w-]{1,64}))\)`,
     String.raw`\*\*(?=[^\s*])([^\n]{0,1000}?[^\s*])\*\*(?!\*)`,
+    ITALIC,
     "`(?!(?:pr?_|fw-page:)[\\w-]+`)[^`\\n]+`",
     String.raw`${SPACE}?[(（]${LABEL}${"`?"}(?:fw-page:)?(${PROPOSAL}|p_[\w-]{1,64})${"`?"}[)）]`,
     String.raw`${"`?"}(${PROPOSAL})${"`?"}`,
@@ -45,8 +48,8 @@ const isMade = (id: string) => /^p_[\w-]{16,}$/.test(id) && /[A-Z0-9]/.test(id);
 /** What an id isn't part of: a word, a path or an address goes on. */
 const JOINED = /[\w/\\=#?&.@%-]/;
 
-/** Whether two stars at `at` can start bold: not in a sum, a path, or a pattern for files, as `**` + `/*.ts` is. */
-const startsBold = (text: string, at: number) => !/[\w/\\*)\]`.=]/.test(text[at - 1] ?? " ") && !/^(?:[\s/\\*]|\.[a-z])/.test(text.slice(at + 2, at + 4));
+/** Whether the `stars` at `at` can start bold (two) or italics (one): not in a sum, a path, or a pattern for files, as `**` + `/*.ts` is. */
+const starts = (text: string, at: number, stars: number) => !/[\w/\\*)\]`.=]/.test(text[at - 1] ?? " ") && !/^(?:[\s/\\*]|\.[a-z])/.test(text.slice(at + stars, at + stars + 2));
 
 /** The words without an id, a link or a mark that is still being written at their end. */
 function settled(text: string): string {
@@ -56,13 +59,16 @@ function settled(text: string): string {
     .replace(/\[[^\]\n]{1,500}\](?:\((?:fw-page:[^)\n]{0,200}|[fp][\w:-]*)?)?$/, "")
     .replace(UNFINISHED, "$1")
     .replace(/\*+$/, (marks, i: number, all: string) => (/\S/.test(all[i - 1] ?? " ") ? marks : ""))
-    .replace(/([^*])\*$/, "$1");
+    .replace(/([^*])\*$/, "$1")
+    .replace(/(^|\n)[^\S\n]*\*[^\S\n]*$/, "$1");
   const whole = text.slice(0, at) + tail;
-  // Bold from its first mark, not only once the last one comes.
+  // Bold, or italic, from its first mark, not only once the last one comes.
   const from = whole.lastIndexOf("\n") + 1;
   const line = whole.slice(from).replace(/`[^`]*`/g, (code) => " ".repeat(code.length));
   const open = line.lastIndexOf("**");
-  return line.split("**").length % 2 === 0 && open + 2 < line.length && startsBold(whole, from + open) ? `${whole.trimEnd()}**` : whole;
+  if (line.split("**").length % 2 === 0) return open + 2 < line.length && starts(whole, from + open, 2) ? `${whole.trimEnd()}**` : whole;
+  const one = line.replaceAll("**", "  ").lastIndexOf("*");
+  return one >= 0 && one + 1 < line.length && starts(whole, from + one, 1) ? `${whole.trimEnd()}*` : whole;
 }
 const UNFINISHED = new RegExp(String.raw`(^|[\s"“'*:(（])(?:${SPACE}*[(（]${LABEL})?${"`?"}(?:fw-[page]{0,4}|fw-page:(?:p[\w-]*)?|pr?_[\w-]*)${"`?"}$`, "i");
 
@@ -148,8 +154,12 @@ function untechnical(text: string, view: AnswerView): string {
   return out + tidy(known.slice(from));
 }
 
+/** A list whose lines start with stars, with the dashes the others have. A block of code stays as written. */
+const LISTED = /```[^]*?(?:```|(?![^]))|^([^\S\n]*)\*(?=[^\S\n]+\S)/gm;
+const dashed = (text: string): string => text.replace(LISTED, (found, indent: string | undefined) => (indent === undefined ? found : `${indent}-`));
+
 export function answerText(text: string, view: AnswerView): ReactNode[] {
-  const wide = untechnical(widened(text), view);
+  const wide = dashed(untechnical(widened(text), view));
   return parts(view.writing === true ? settled(wide) : wide, view);
 }
 
@@ -196,7 +206,9 @@ function parts(text: string, view: AnswerView): ReactNode[] {
     last = start + id[2]!.length;
   };
   for (let m = re.exec(text); m !== null; m = re.exec(text)) {
-    const [whole, label, marked, plain, strong, bracketed, proposal, bare] = m;
+    const [whole, label, marked, plain, bold, italic, bracketed, proposal, bare] = m;
+    const strong = bold ?? italic;
+    const stars = bold !== undefined ? 2 : 1;
     const at = m.index;
     const joined = JOINED.test(text[at - 1] ?? " ");
     const linked = marked ?? plain;
@@ -206,13 +218,13 @@ function parts(text: string, view: AnswerView): ReactNode[] {
     const other = cardId !== undefined && /^pr_\d{1,2}$/i.test(cardId) && view.hasCard?.(cardId.toLowerCase()) !== true;
     let from = at;
     if (linked !== undefined) {
-      const words = label!.replaceAll("**", "");
+      const words = label!.replaceAll("**", "").replace(/^\*([^*]+)\*$/, "$1");
       // A page that is only proposed, by its title or its card's id: there is nothing to open yet. An imported page's id
       // has no underscore.
       if (marked !== undefined && named(marked) === undefined && !/^p(?:_[\w-]{1,62}|[\w-]{22})$/.test(marked)) shown = /^`?pr?_[\w-]+`?$/.test(words) ? ["the card below"] : [<Fragment key={at}>{parts(words, view)}</Fragment>];
       else if (marked !== undefined || named(linked) !== undefined || isMade(linked)) shown = [link(at, linked, /^`?p_[\w-]+`?$/.test(words) ? (named(linked) ?? "page") : words)];
     } else if (strong !== undefined) {
-      if (startsBold(text, at) && !/[\w*/]/.test(text[at + whole.length] ?? " ")) shown = [<strong key={at}>{parts(strong, view)}</strong>];
+      if (starts(text, at, stars) && !/[\w*/]/.test(text[at + whole.length] ?? " ")) shown = [bold !== undefined ? <strong key={at}>{parts(strong, view)}</strong> : <em key={at}>{parts(strong, view)}</em>];
       if (shown !== null && ONLY_PROPOSAL.test(strong) && !other) {
         if (saidBefore(at) > 0) [shown, from] = [[], at - saidBefore(at)];
         else beforeId(at);
@@ -245,7 +257,7 @@ function parts(text: string, view: AnswerView): ReactNode[] {
     if (shown === null) {
       // Not what it looked like: as written, though what is in it may be. Code is as written throughout.
       if (whole.startsWith("`") && bare === undefined && proposal === undefined) continue;
-      re.lastIndex = at + (strong !== undefined ? 2 : 1);
+      re.lastIndex = at + stars;
       continue;
     }
     if (from > last) out.push(text.slice(last, from));

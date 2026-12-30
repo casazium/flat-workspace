@@ -37,7 +37,7 @@ describe("positive", () => {
   it("shows ids however they are written", () => {
     for (const id of ["p_1", "`p_1`", "fw-page:p_1", "[p_1](fw-page:p_1)", "**p_1**"]) expect(words(`Open ${id}, please`)).toBe("Open Plan, please");
     for (const id of ["(p_1)", "(`p_1`)", "(ID: p_1)", "(page id: p_1)", "(page p_1)", "(fw-page:p_1)"]) expect(words(`Open it ${id}.`)).toBe("Open it (Plan).");
-    expect(words("打开（p_1）。Page:p_1, *p_1*, [the plan](p_1)")).toBe("打开（Plan）。Page:Plan, *Plan*, the plan");
+    expect(words("打开（p_1）。Page:p_1, *p_1*, [the plan](p_1)")).toBe("打开（Plan）。Page:Plan, Plan, the plan");
     for (const id of [` ${PROPOSAL}`, ` \`${PROPOSAL}\``, ` (ID: ${PROPOSAL})`, ` (proposal ${PROPOSAL})`]) expect(words(`The proposal${id} waits`)).toBe("The proposal waits");
   });
 
@@ -54,7 +54,7 @@ describe("positive", () => {
 
 describe("negative", () => {
   it("renders nothing else: other addresses, images, HTML, headings and code stay as text", () => {
-    for (const text of ["[x](https://x.test)", "![x](https://x.test/a.png)", "<img src=x onerror=alert(1)>", "[x](javascript:alert(1))", "# Heading", "*one*", "`**kept**`", "a `code` b", "```\nf(**x**)\np_1\n```", "```\nnever closed **x**"]) {
+    for (const text of ["[x](https://x.test)", "![x](https://x.test/a.png)", "<img src=x onerror=alert(1)>", "[x](javascript:alert(1))", "# Heading", "~~one~~", "_one_", "`**kept**`", "a `code` b", "```\nf(**x**)\np_1\n```", "```\nnever closed **x**"]) {
       const { container } = render(<p>{answerText(text, { titleOf: () => undefined, pageHref: (id) => id, open: () => {} })}</p>);
       expect(container.firstElementChild!.childElementCount).toBe(0);
       expect(container.textContent).toBe(text);
@@ -368,6 +368,70 @@ describe("an answer without tool names and ids", () => {
     const at = performance.now();
     said(`${"the page id for ".repeat(3_000)}${" with id".repeat(3_000)}${"(get_rows, ".repeat(3_000)}`);
     said(`${"p_a-".repeat(25_000)}!`, true);
+    expect(performance.now() - at).toBeLessThan(2_000);
+  });
+});
+
+/** Models mark names with one star, too, and start a list's lines with one (decision 0194). */
+describe("italics and lists of stars", () => {
+  it("positive: shows a name between single stars in italics", () => {
+    expect(shown("Added to the *Customers* database.").html).toBe("Added to the <em>Customers</em> database.");
+    expect(shown("Press *Apply*, then see *Bob's Page*.").html).toBe("Press <em>Apply</em>, then see <em>Bob's Page</em>.");
+    expect(shown("**Two** and *three*").html).toBe("<strong>Two</strong> and <em>three</em>");
+  });
+
+  it("positive: shows pages by title inside italics, and leaves out a proposal's id", () => {
+    expect(shown("See *[Plan](fw-page:p_1)* and *p_1*.").html).toBe(`See <em>${link("p_1", "Plan")}</em> and <em>${link("p_1", "Plan")}</em>.`);
+    expect(words(`The proposal *${PROPOSAL}* waits`)).toBe("The proposal waits");
+    expect(shown("[*Plan*](fw-page:p_1) and [2 * 3](fw-page:p_1)").html).toBe(`${link("p_1", "Plan")} and ${link("p_1", "2 * 3")}`);
+  });
+
+  it("positive: starts a list's lines with dashes, also those inside another", () => {
+    expect(shown("Two:\n* One\n   * *Inner*\n* Two").html).toBe("Two:\n- One\n   - <em>Inner</em>\n- Two");
+  });
+
+  it("negative: leaves stars that aren't italics", () => {
+    for (const text of ["2 * 3 * 4", "2*3*4", "a*b* c", "*n*2 ways", "*.ts and *.js", "src/*/a/*", "*/5 * * * *", "Price* and cost*", "f(*args, *more)", "SELECT * FROM t", "*one\ntwo*", "x = *p, *q", "\\*not\\*", "* a*b"]) {
+      expect(shown(text).html, text).toBe(text.replace(/^\* /, "- "));
+      cleanup();
+    }
+  });
+
+  it("negative: leaves stars in code, in a line or a block", () => {
+    for (const text of ["Use `*` or `*a*` here", "```\n* one\n*two*\n```", "```\n* one"]) {
+      expect(shown(text).html, text).toBe(text);
+      cleanup();
+    }
+    expect(shown("*the `a*b` one*").html).toBe("<em>the `a*b` one</em>");
+  });
+
+  it("edge case: italic from its first mark while it is being written, and no star shows on the way", () => {
+    const whole = "In *big plan* here\n* one";
+    for (let i = 0; i <= whole.length; i++) {
+      const { words: so, html } = shown(whole.slice(0, i), true);
+      expect(so, String(i)).not.toContain("*");
+      if (i > 4 && i < 14) expect(html, String(i)).toContain("<em>");
+      cleanup();
+    }
+    for (const text of ["2 * 3", "Price* is", "Use `*` for all", "*.ts matches"]) {
+      expect(shown(text, true).words).toBe(text);
+      cleanup();
+    }
+  });
+
+  it("edge case: italics inside bold, beside letters with no spaces between words, and a star alone at a line's start", () => {
+    expect(shown("**The *big* one**").html).toBe("<strong>The <em>big</em> one</strong>");
+    expect(shown("这是*重点*内容").html).toBe("这是<em>重点</em>内容");
+    for (const text of ["*", "*\n", "* ", "a\n*"]) {
+      expect(shown(text).html).toBe(text);
+      cleanup();
+    }
+  });
+
+  it("edge case: stays quick with a very long answer of stars", () => {
+    const at = performance.now();
+    for (const bit of ["*a ", "*a", "* a\n", "*`a", "*`a*` ", "* ", "\n *"]) answerText(bit.repeat(30_000), { titleOf: () => undefined, pageHref: (id) => id, open: () => {}, writing: true });
+    answerText(`*${"a".repeat(100_000)}`, { titleOf: () => undefined, pageHref: (id) => id, open: () => {} });
     expect(performance.now() - at).toBeLessThan(2_000);
   });
 });
