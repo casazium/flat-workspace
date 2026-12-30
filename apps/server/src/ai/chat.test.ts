@@ -2688,7 +2688,7 @@ describe("how to tell of a card (decision 0189)", () => {
 
   it("edge case: an answer that begins as it's told stands with its card, and is put right without one", async () => {
     const pageId = await page(owner, "One");
-    const answer = "I've proposed setting the tone of the page. Press Apply to make the change.";
+    const answer = "I've proposed setting the priority to High. Press Apply to make the change.";
     for (const carded of [true, false]) {
       script = [...(carded ? [use(call("append_to_page", { pageId, markdown: "Two" }))] : []), say(answer), say("Which page?")];
       asked.length = 0;
@@ -2698,5 +2698,9 @@ describe("how to tell of a card (decision 0189)", () => {
       expect(asked, String(carded)).toHaveLength(2);
       if (!carded) expect(asked[1]!.turns.at(-1)).toEqual(CLAIMED_TURN);
     }
+    // Told of again while an earlier card stands, it is true: nothing is taken back.
+    script = [say(answer), say("Which page?")];
+    const later = lines(await member.call("POST", "/api/ai/chat", { chatId: chatId(), pageId, messages: [{ role: "user", text: "What did you do?" }] }, { [STANDS_HEADER]: "yes" }));
+    expect(later.map((e) => e["text"] ?? e.type)).toEqual([answer, "done"]);
   });
 });

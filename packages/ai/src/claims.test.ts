@@ -176,7 +176,7 @@ describe("edge cases: a claim of what a row holds, or in a list (decision 0189)"
 
 /** How an answer with a card is told to begin: with no card, it is a claim whatever it is of (decision 0191). */
 describe("“I've proposed” with no card", () => {
-  it.each([["I've proposed setting the priority to High. Press Apply to make the change."], ["I’ve proposed three things."], ["I have also proposed it."], ["I've just proposed a chart of the figures."]])("positive: knows it: %s", (answer) => {
+  it.each([["I've proposed setting the priority to High. Press Apply to make the change."], ["I’ve proposed three things."], ["I have also proposed setting it to Low."], ["I've just proposed a chart of the figures."]])("positive: knows it: %s", (answer) => {
     expect(claimsChange(answer)).toBe(true);
   });
 
@@ -186,5 +186,10 @@ describe("“I've proposed” with no card", () => {
 
   it.each([["If I've proposed it twice, discard one."], ["The note says “I've proposed a new date”."], ["I've proposed it to Ann last week."]])("edge case: nor where it's only quoted, supposed or long past: %s", (answer) => {
     expect(claimsChange(answer)).toBe(false);
+  });
+
+  it("edge case: ideas told of so are taken for a claim, which costs one more try", () => {
+    expect(claimsChange("I have proposed three options below. Which do you like?")).toBe(true);
+    expect(claimsChange("Here are three options. Which do you like?")).toBe(false);
   });
 });

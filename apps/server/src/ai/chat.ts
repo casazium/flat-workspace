@@ -65,7 +65,8 @@ export const CUT_SHORT = "Nothing was proposed: the title looks cut short, and t
 /**
  * How to tell of a card (decision 0189): said here, beside the card, as small models forget what the instructions say of
  * it. It gives the words to use, and none that aren't to be: told not to say "created", they said it. The person's
- * language comes first, or the English words draw the whole answer into English (decision 0191).
+ * language comes first, or the English words draw the whole answer into English. Measured word for
+ * word: decision 0191 says what other wordings came to.
  */
 export const SAY_PROPOSED = `When all they asked for is proposed, answer in the language they wrote in. In English: begin with "I've proposed", say in a few words what, and end with "Press Apply to make the change." In any other language: say the same wholly in that language, and leave only the button's name, Apply, in English.`;
 /** What the model reads beside a new title it proposed; the system prompt says when to correct one (decision 0133). */
