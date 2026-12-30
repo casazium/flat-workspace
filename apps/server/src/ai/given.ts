@@ -79,6 +79,8 @@ function condition(one: unknown): unknown {
  */
 const LIKELY = new RegExp(
   [
+    // At the start of the text, before a heading, bold words, an item or a sentence. Not a folder's name, or a formula's.
+    /^\s*(?:\\n)+(?![^\s\\]*\\|(?:Left|Right|Leftright)arrow|V?[Dd]ash)(?=#{1,6} \S|\*\*\S|[-*+] \[[ xX]\] |(?:(?:[-*+>•]|\d{1,3}[.)]) )?["'“„«]?\p{Lu}|\p{Extended_Pictographic})/u,
     // An empty line after a word or a mark that ends something. Scripts without spaces say "\n\n" in a sentence just so.
     /(?:(?![\p{Ps}\p{Pi}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\\/"'])[\p{L}\p{N}\p{P}\p{Extended_Pictographic}]|[\p{L}\p{P}]["'])\\n\\n(?=[^\s\\/(])/u,
     /[.!?] \\n\\n ?(?=\p{Lu})/u,

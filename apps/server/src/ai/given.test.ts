@@ -348,3 +348,59 @@ describe("conditions on rows", () => {
     expect(where(one, "search")).toEqual(one);
   });
 });
+
+/** What a proposal on staging started with: "\nThis page is final." (decision 0178). */
+describe("a line break written out at the start of a text", () => {
+  const read = (markdown: string, tool = "append_to_page") => given(tool, { title: "T", markdown })["markdown"];
+
+  it.each([
+    [String.raw`\nThis page is final.`, "\nThis page is final."],
+    [String.raw`\n\nThis page is final.`, "\n\nThis page is final."],
+    [String.raw`\r\nThis page is final.\r\n`, "\nThis page is final.\n"],
+    [String.raw`\\nThis page is final.`, "\nThis page is final."],
+    [String.raw`  \nÉtat final`, "  \nÉtat final"],
+    [String.raw`\n# final`, "\n# final"],
+    [String.raw`\n**final**`, "\n**final**"],
+    [String.raw`\n- Final`, "\n- Final"],
+    [String.raw`\n- [ ] ask Dana`, "\n- [ ] ask Dana"],
+    [String.raw`\n1. Final`, "\n1. Final"],
+    [String.raw`\n“Final,” said Dana.`, "\n“Final,” said Dana."],
+    [String.raw`\n✅ done`, "\n✅ done"],
+    [String.raw`\nThis is final.\nand closed`, "\nThis is final.\nand closed"],
+    [String.raw`\nPrint \n between.`, "\nPrint \\n between."],
+  ])("positive: is a real one: %s", (written, meant) => {
+    for (const tool of ["append_to_page", "update_page", "create_page"]) expect(read(written, tool)).toBe(meant);
+  });
+
+  it.each([
+    ["what the text is about", String.raw`\n is a line break.`],
+    ["what the text is about, with a capital", String.raw`\n Makes a new line.`],
+    ["the sign for one, in a list of signs", String.raw`\n- a new line`],
+    ["a formula", String.raw`\neq means not equal`],
+    ["a formula with a capital", String.raw`\nRightarrow means that it doesn't follow`],
+    ["another such formula", String.raw`\nVdash B`],
+    ["a folder", String.raw`\nNew\Files has it`],
+    ["a folder on a server", String.raw`\\nTom\Files has it`],
+    ["a sentence without spaces", String.raw`\n是换行符。`],
+    ["code", "`\\nThis` prints a line"],
+    ["quotes", String.raw`"\nThis" prints a line`],
+    ["text that has real ones", "\\nThis\n\nis final."],
+  ])("negative: stays in %s", (_, markdown) => {
+    for (const tool of ["append_to_page", "create_page"]) expect(read(markdown, tool)).toBe(markdown);
+  });
+
+  it("edge cases: nothing after it, a small letter, and the same text read twice", () => {
+    for (const markdown of [String.raw`\n`, String.raw`\n\n`, String.raw`\nthis is final`]) expect(read(markdown)).toBe(markdown);
+    expect(read(String.raw`\nA`)).toBe("\nA");
+    const once = read(String.raw`\nPrint \n between.`) as string;
+    expect(read(once)).toBe(once);
+    // A new page's title said again goes, though a break came before it.
+    expect(given("create_page", { title: "Plan", markdown: String.raw`\n# Plan\nWe start` })["markdown"]).toBe("We start");
+  });
+
+  it("edge case: stays quick with very long text", () => {
+    const from = performance.now();
+    for (const long of ["\\n".repeat(100_000), " ".repeat(200_000), `\\nA${"a".repeat(200_000)}`, `\\n${"#".repeat(200_000)}`, `\\nA${"a".repeat(200_000)}\\`]) read(long);
+    expect(performance.now() - from).toBeLessThan(2_000);
+  });
+});
