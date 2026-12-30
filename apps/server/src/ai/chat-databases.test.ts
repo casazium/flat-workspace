@@ -862,7 +862,7 @@ describe("a small model's slips with pages inside a page (decision 0174; each se
   it("negative: one with other words is asked about once, and is a second card if it is made again", async () => {
     const other = () => use(newPage("LLMs", { markdown: "Due in April\n\nFor all" }));
     script = [use(newPage("LLMs", { markdown: "Due in March\n\nFor all" })), other(), other(), say("Two.")];
-    expect(cards(await ask(member, "Create a page titled LLMs", {}, FAMILY)).map((c) => (c.preview as unknown as { markdown: string }).markdown.slice(0, 12))).toEqual(["Due in March", "Due in April"]);
+    expect(cards(await ask(member, "Create two pages, both titled LLMs", {}, FAMILY)).map((c) => (c.preview as unknown as { markdown: string }).markdown.slice(0, 12))).toEqual(["Due in March", "Due in April"]);
     expect(notes().filter((n) => n.startsWith(PROPOSED_OTHERWISE))).toHaveLength(1);
     // A model that lost count goes on; two asked about in the same calls are both only asked about.
     script = [use(newPage("LLMs")), use(newPage("LLMs", { markdown: "A\n\nB" }), newPage("LLMs", { markdown: "C\n\nD" })), use(newPage("Cats")), say("Two.")];
@@ -1074,12 +1074,31 @@ describe("pages the person named that were left out (decision 0176; seen of gpt-
 
   it("negative: a new wording of a page there is a card for is asked about twice, and is then a card", async () => {
     const worded = (n: number) => use(newPage("Pets", { markdown: `Wording ${n}\n\nof it` }));
-    const made = async () => cards(await ask(member, "Create a page about pets", {}, FAMILY)).map((c) => /Wording \d/.exec((c.preview as unknown as { markdown: string }).markdown)?.[0]);
+    const made = async (text = "Create another page about pets") => cards(await ask(member, text, {}, FAMILY)).map((c) => /Wording \d/.exec((c.preview as unknown as { markdown: string }).markdown)?.[0]);
     script = [use(newPage("Pets")), worded(1), worded(2), say("One.")];
     expect(await made()).toEqual([undefined]);
     script = [use(newPage("Pets")), worded(1), worded(2), worded(3), worded(4), worded(4), say("Three.")];
     expect(await made()).toEqual([undefined, "Wording 3", "Wording 4"]);
     expect(resultsSent().filter((r) => r.content.startsWith(PROPOSED_OTHERWISE))).toHaveLength(3);
+    // Where the person surely wants one, no wording is a second card, unless it is far longer (decision 0185).
+    script = [use(newPage("Pets", { markdown: "A few words\n\nof it" })), worded(1), worded(2), worded(3), worded(4), say("One.")];
+    expect(await made("Create a page about pets")).toEqual([undefined]);
+    const long = () => use(newPage("Pets", { markdown: `Wording 5\n\n${"All about pets. ".repeat(20)}` }));
+    script = [use(newPage("Pets", { markdown: "A few words\n\nof it" })), long(), long(), say("Two.")];
+    expect(await made("Create a page about pets")).toEqual([undefined, "Wording 5"]);
+  });
+
+  it("negative: a call broken off within its no to Private isn't one for Private (decision 0185)", async () => {
+    const broken = (raw: string) => () => [{ stop: "garbled" as const, usage: USAGE, raw }];
+    for (const raw of ['{"title":"Cats","private":f', '{"title":"Cats","private":fals', '{"title":"Cats","private":??,"x', '{"title":"Cats","private":"f\\u']) {
+      script = [use(newPage("Pets")), broken(raw), use(newPage("Cats"), newPage("Dogs"), newPage("Birds")), say("Four.")];
+      expect(titles(await ask(member, PETS, {}, FAMILY)), raw).toEqual(["Pets", "Cats", "Dogs", "Birds"]);
+    }
+    // "For me only" begins as a no does; and what can't be read is a no only where nothing may be Private.
+    for (const [raw, text] of [['{"title":"Cats","private":"for me only"', PETS], ['{"title":"Cats","private":??,"x', "Create the pages: Cats, Dogs. Only for me"]] as const) {
+      script = [broken(raw), use(newPage("Cats")), say("None."), say("Never asked.")];
+      expect(titles(await notTold(text)), raw).toEqual([]);
+    }
   });
 
   it("negative: a change it proposed already isn't a second card when it goes on", async () => {

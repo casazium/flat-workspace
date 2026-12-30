@@ -2,7 +2,8 @@ import type { UserTurn } from "./types.ts";
 
 /**
  * The new pages a person names in their message (decision 0176): "add three child pages: Cats, Dogs, and Birds", in a
- * line or as a list under it. Read by patterns, in English, and only where the list comes right after "pages". It is
+ * line or as a list under it; or "pages for cats, dogs and birds". Read by patterns, in English, and only where the list
+ * comes right after "pages". It is
  * only used to ask a model once whether it left any out, so a wrong guess costs another try.
  */
 
@@ -16,6 +17,13 @@ const NOT = /\b(?:not|never|without|no)\b|n['’]t\b/i;
 /** Pages that something is to be made of, or done with. */
 const OTHERS = /\b(?:of|from|about|to|for|on|in|between|across|using|over|both|existing)(?: (?:the|these|those|my|our|following|new|two|three|\d+))* ?(?:[\w-]+ )?$/i;
 const PAGES = /\b(?:sub-?|child )?pages(?: (?:inside|in|under|within|below|beneath)(?: (?:it|that|this|them|there|(?:that|the|this) page))?)?(?: (?:called|named|titled))?[ \t]*:/gi;
+/** The same without a colon: two or more, of a few words each, or it is a sentence about pages. */
+const PAGES_FOR = /\b(?:sub-?|child )?pages (?:for|about|on|covering) (?=[^\n.!?:;]{0,300}(?:,| and ))/gi;
+const MOST_WORDS = 4;
+/** Such pages are to be made where a word for making comes right before, or another thing to make: "a home page and pages for". */
+const RIGHT_BEFORE = /(?:^|[,:]\s*|\b(?:add|create|make|write|propose|set up|build|generate|draft|need|want|and|with|me)\s+)(?:(?:some|new|separate|short|child|more|two|three|four|five|\d+)\s+)*$/i;
+/** What ends a list without being in it. */
+const AND_SO_ON = /^(?:etc|so on|more|others|the like)$/i;
 /** Something written, that the pages are parts of, or that lists them. */
 const WRITTEN = /\b(?:essay|article|story|report|summary|letter|lists?|table)\b/i;
 /** Where a list in a line ends and the sentence goes on: "Cats, Dogs, and write two paragraphs on each". */
@@ -49,6 +57,18 @@ export function pagesAsked(message: string): string[] {
       // What a page is about may follow its name, or stand in a list of its own under it.
       if (space === indent) names.push(bare(headOf(named)));
     }
+  }
+  for (const found of text.matchAll(PAGES_FOR)) {
+    // "Set up a wiki: a home page and pages for …" asks before its colon.
+    const before = text.slice(0, found.index).split(/[.!?\n]/).at(-1)!;
+    if (!MAKES.test(before) || NOT.test(before) || WRITTEN.test(before) || !RIGHT_BEFORE.test(before)) continue;
+    const line = /^[^\n]*/.exec(text.slice(found.index + found[0].length))![0].split(/[.!?:;](?:\s|$)/)[0]!;
+    // "Dogs with a short intro" is a page for dogs.
+    const parts = line.split(/,|\s+and\s+/i).map((part) => bare(part).replace(/^and\s+/i, "").replace(/\swith\s.*$/i, ""));
+    const ends = parts.findIndex((name) => GOES_ON.test(name));
+    const said = parts.slice(0, ends === -1 ? undefined : ends).filter((name) => name !== "" && !AND_SO_ON.test(name));
+    if (said.length < 2 || said.some((name) => name.split(/\s+/).length > MOST_WORDS)) continue;
+    names.push(...said);
   }
   const kept = names.filter((n) => n !== "" && n.length <= MOST_LETTERS);
   return [...new Map(kept.map((n) => [key(n), n])).values()].slice(0, MOST_NAMES);
