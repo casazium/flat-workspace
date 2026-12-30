@@ -391,8 +391,8 @@ describe("italics and lists of stars", () => {
   });
 
   it("negative: leaves stars that aren't italics", () => {
-    for (const text of ["2 * 3 * 4", "2*3*4", "a*b* c", "*n*2 ways", "*.ts and *.js", "src/*/a/*", "*/5 * * * *", "Price* and cost*", "f(*args, *more)", "SELECT * FROM t", "*one\ntwo*", "x = *p, *q", "\\*not\\*", "* a*b"]) {
-      expect(shown(text).html, text).toBe(text.replace(/^\* /, "- "));
+    for (const text of ["2 * 3 * 4", "2*3*4", "a*b* c", "*n*2 ways", "*.ts and *.js", "src/*/a/*", "*/5 * * * *", "Price* and cost*", "f(*args, *more)", "SELECT * FROM t", "*one\ntwo*", "x = *p, *q", "\\*not\\*", "* a*b", "Use COUNT(*) for rows and COUNT(*) again", "Items marked (*) are late; (*) means estimated", "Type \"*\" for any and \"*\" for all", "“*” or “*”", "Growth was 10%*, up from 8%*.", "5 €*, 6 €*", "Café*, Renée* and Zoë*", "价格*，成本*。", "*.TS, *.JS*", "* * * * *", "* * *"]) {
+      expect(shown(text).html, text).toBe(text.replace(/^\* a/, "- a"));
       cleanup();
     }
   });
@@ -403,6 +403,7 @@ describe("italics and lists of stars", () => {
       cleanup();
     }
     expect(shown("*the `a*b` one*").html).toBe("<em>the `a*b` one</em>");
+    expect(shown("*the rows of `a*b`*.").html).toBe("<em>the rows of `a*b`</em>.");
   });
 
   it("edge case: italic from its first mark while it is being written, and no star shows on the way", () => {
@@ -417,6 +418,34 @@ describe("italics and lists of stars", () => {
       expect(shown(text, true).words).toBe(text);
       cleanup();
     }
+  });
+
+  it("edge case: no star shows on the way in answers of many kinds, and none is added after italics that are done", () => {
+    for (const whole of ["*Done!*, next we go", "See *“Plan”*, then *Total %*; next", "这是*重点*内容，再看", "*Pages used: the rows of `Tasks`, `Costs` too.* Done", "**The *big* one** is **the *last***", "(*optional*) and *Plan*'s rows", "* **One** is *it*\n* Two"]) {
+      for (let i = 0; i <= whole.length; i++) {
+        expect(shown(whole.slice(0, i), true).words, JSON.stringify(whole.slice(0, i))).not.toContain("*");
+        cleanup();
+      }
+    }
+  });
+
+  it("edge case: a star that stands for itself stays, and a block of code is as written, while it is being written", () => {
+    for (const text of ["Use COUNT(*) for rows", "```\nint *p", "```\nf(**kw", "```\n* one"]) {
+      expect(shown(text, true).words).toBe(text);
+      cleanup();
+    }
+  });
+
+  it("edge case: what follows stars that aren't italics is still read, and a third star isn't lost", () => {
+    expect(shown("a*[Plan](fw-page:p_1)*").html).toBe(`a*${link("p_1", "Plan")}*`);
+    expect(shown("*a** b").html).toBe("*a** b");
+    expect(shown("**The *big***").html).toBe("<strong>The <em>big</em></strong>");
+  });
+
+  it("edge case: ids and tools between single stars are left out as those in bold are", () => {
+    const said = (text: string) => render(<p>{answerText(text, { titleOf: () => undefined, pageHref: (id) => id, open: () => {}, hasCard: () => true })}</p>).container.textContent;
+    expect(said("I made a page with ID *pr_1* for you.")).toBe("I made a page for you.");
+    expect(said("I counted them using *get_rows*.")).toBe("I counted them.");
   });
 
   it("edge case: italics inside bold, beside letters with no spaces between words, and a star alone at a line's start", () => {

@@ -4,7 +4,8 @@ import { Fragment, type ReactNode } from "react";
  * A chat answer's words as the panel shows them (decision 0144). The model works with ids and may write them, and may
  * mark a name bold though it is asked not to. Pages are shown by title, as links in the app; a proposal's id, which
  * means nothing to a person, is left out; bold is bold, italics are italic, and a list's stars are dashes (decision
- * 0194). Everything else stays as written, as text: no other Markdown is rendered, so nothing in an answer becomes an image, a link to elsewhere or a script (decision 0082).
+ * 0194). Everything else stays as written, as text: no other Markdown is rendered, so nothing in an answer becomes an
+ * image, a link to elsewhere or a script (decision 0082).
  */
 export type AnswerView = {
   /** A page's title now; undefined for one the app doesn't know. */
@@ -28,13 +29,13 @@ const SPACE = String.raw`[^\S\n]`;
 /** What may stand before an id in its brackets: "(page ID: p_…)". */
 const LABEL = String.raw`(?:(?:page|row|database|proposal|proposed)${SPACE}+)?(?:id\b:?${SPACE}*)?`;
 /** Italics hold no bold; a star in a line of code inside them is the code's. */
-const ITALIC = String.raw`\*(?=[^\s*])((?:[^*${"`"}\n]|${"`"}[^${"`"}\n]{1,200}${"`"}){0,1000}?[^\s*])\*(?!\*)`;
+const ITALIC = String.raw`\*(?=[^\s*])((?:[^*${"`"}\n]|${"`"}[^${"`"}\n]{1,200}${"`"}){0,1000}?(?:[^\s*${"`"}]|${"`"}[^${"`"}\n]{1,200}${"`"}))\*(?!\*)`;
 /** In order: a block of code, a page link, bold, italics, code, an id in brackets, a proposal's id, a page's id. */
 const PART = new RegExp(
   [
     "```[^]*?(?:```|$)",
     String.raw`\[([^\]\n]{1,500})\]\((?:fw-page:((?:[^()\n]|\([^()\n]{0,100}\)){1,200})|(p_[\w-]{1,64}))\)`,
-    String.raw`\*\*(?=[^\s*])([^\n]{0,1000}?[^\s*])\*\*(?!\*)`,
+    String.raw`\*\*(?=[^\s*])([^\n]{0,1000}?[^\s*]\*?)\*\*(?!\*)`,
     ITALIC,
     "`(?!(?:pr?_|fw-page:)[\\w-]+`)[^`\\n]+`",
     String.raw`${SPACE}?[(（]${LABEL}${"`?"}(?:fw-page:)?(${PROPOSAL}|p_[\w-]{1,64})${"`?"}[)）]`,
@@ -48,8 +49,17 @@ const isMade = (id: string) => /^p_[\w-]{16,}$/.test(id) && /[A-Z0-9]/.test(id);
 /** What an id isn't part of: a word, a path or an address goes on. */
 const JOINED = /[\w/\\=#?&.@%-]/;
 
-/** Whether the `stars` at `at` can start bold (two) or italics (one): not in a sum, a path, or a pattern for files, as `**` + `/*.ts` is. */
-const starts = (text: string, at: number, stars: number) => !/[\w/\\*)\]`.=]/.test(text[at - 1] ?? " ") && !/^(?:[\s/\\*]|\.[a-z])/.test(text.slice(at + stars, at + stars + 2));
+/** What comes just after one star that stands for itself: "COUNT(*)", "“*”", "10%*, up from 8%*". */
+const ALONE = /[)\]}”’»|,.;:!?、。，）]/;
+/**
+ * Whether the `stars` at `at` can start bold (two) or italics (one): not in a sum, a path, or a pattern for files, as
+ * `**` + `/*.ts` is.
+ */
+const starts = (text: string, at: number, stars: number) => {
+  const [before, after] = [text[at - 1] ?? " ", text[at + stars] ?? " "];
+  if (stars === 1 && (ALONE.test(after) || (/["']/.test(after) && after === before))) return false;
+  return !/[\w/\\*)\]`.=]/.test(before) && !/^(?:[\s/\\*]|\.[a-z])/.test(text.slice(at + stars, at + stars + 2));
+};
 
 /** The words without an id, a link or a mark that is still being written at their end. */
 function settled(text: string): string {
@@ -62,13 +72,22 @@ function settled(text: string): string {
     .replace(/([^*])\*$/, "$1")
     .replace(/(^|\n)[^\S\n]*\*[^\S\n]*$/, "$1");
   const whole = text.slice(0, at) + tail;
+  if (whole.split("```").length % 2 === 0) return whole;
   // Bold, or italic, from its first mark, not only once the last one comes.
   const from = whole.lastIndexOf("\n") + 1;
   const line = whole.slice(from).replace(/`[^`]*`/g, (code) => " ".repeat(code.length));
-  const open = line.lastIndexOf("**");
-  if (line.split("**").length % 2 === 0) return open + 2 < line.length && starts(whole, from + open, 2) ? `${whole.trimEnd()}**` : whole;
-  const one = line.replaceAll("**", "  ").lastIndexOf("*");
-  return one >= 0 && one + 1 < line.length && starts(whole, from + one, 1) ? `${whole.trimEnd()}*` : whole;
+  const canStart = (at: number, stars: number) => at >= 0 && at + stars < line.length && starts(whole, from + at, stars);
+  const two = line.split("**").length % 2 === 0 ? line.lastIndexOf("**") : -1;
+  const one = line
+    .replaceAll("**", "  ")
+    .replace(new RegExp(ITALIC, "g"), (found, _words, at: number) => (starts(whole, from + at, 1) ? " ".repeat(found.length) : found))
+    .lastIndexOf("*");
+  const [bold, italic] = [canStart(two, 2), canStart(one, 1) && one > two];
+  if (!bold && !italic) return whole;
+  // Code still open in italics is closed with them, or its star would be the code's.
+  const code = italic && line.lastIndexOf("`") > one ? "`" : "";
+  const words = code === "" ? whole.trimEnd() : whole.trimEnd().replace(/\s*`$/, "");
+  return `${words}${words.length > from + line.lastIndexOf("`") ? code : ""}${italic ? "*" : ""}${bold ? "**" : ""}`;
 }
 const UNFINISHED = new RegExp(String.raw`(^|[\s"“'*:(（])(?:${SPACE}*[(（]${LABEL})?${"`?"}(?:fw-[page]{0,4}|fw-page:(?:p[\w-]*)?|pr?_[\w-]*)${"`?"}$`, "i");
 
@@ -92,7 +111,7 @@ const HYPHENED = new RegExp(`\\b(?:pr_[0-9a-f]{8}(?:[${HYPHENS}-][0-9a-f]{4}){3}
 const HYPHENED_SO_FAR = new RegExp(`\\bpr?_[\\w${HYPHENS}-]+$`, "i");
 const plainHyphens = (id: string) => id.replace(new RegExp(`[${HYPHENS}]`, "g"), "-");
 /** Chat's tools, which a person doesn't know by name. */
-const marked = (names: string) => `(?:\\*\\*|\`)?(?:${names})(?:\\*\\*|\`)?(?![\\w-])`;
+const marked = (names: string) => `(?:\\*{1,2}|\`)?(?:${names})(?:\\*{1,2}|\`)?(?![\\w-])`;
 const NAMES = "list_pages|get_page|get_database|get_rows|summarize_rows|app_help|create_page|create_database|create_row|update_row|update_page|append_to_page|rename_page";
 const TOOL = marked(`search|${NAMES}`);
 /** "search" is a word too: "using get_rows, search found nothing". After another, it is a tool where nothing follows it. */
@@ -105,7 +124,7 @@ const TOOLS_USED = [
 ];
 const ABOUT_TOOLS = /\b(?:mcp|api|tools?)\b|\w_\w/i;
 /** A card's id where a sentence speaks of it as one, in the ways models do; and what is said in its place, "$3" being the id. */
-const CARD_ID = String.raw`((?:\*\*|${"`"})?${PROPOSAL}(?:\*\*|${"`"})?)`;
+const CARD_ID = String.raw`((?:\*{1,2}|${"`"})?${PROPOSAL}(?:\*{1,2}|${"`"})?)`;
 const THING = "(?:page|row|database|proposal|proposed)";
 const ID_WORDS: ReadonlyArray<readonly [RegExp, string]> = [
   // "a page with ID pr_1"; "proposed under the ID pr_1"; "buy cake – id pr_…". Not the first of several.
@@ -155,7 +174,7 @@ function untechnical(text: string, view: AnswerView): string {
 }
 
 /** A list whose lines start with stars, with the dashes the others have. A block of code stays as written. */
-const LISTED = /```[^]*?(?:```|(?![^]))|^([^\S\n]*)\*(?=[^\S\n]+\S)/gm;
+const LISTED = /```[^]*?(?:```|(?![^]))|^([^\S\n]*)\*(?=[^\S\n]+(?!\*(?:\s|$))\S)/gm;
 const dashed = (text: string): string => text.replace(LISTED, (found, indent: string | undefined) => (indent === undefined ? found : `${indent}-`));
 
 export function answerText(text: string, view: AnswerView): ReactNode[] {
