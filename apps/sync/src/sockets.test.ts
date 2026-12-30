@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import http from "node:http";
 import { findPackageJSON } from "node:module";
@@ -39,7 +40,7 @@ const frame = (kind: number, payload: Uint8Array, last = true) => Buffer.concat(
 /** An upgraded connection that has said nothing yet. */
 function connect(headers: Record<string, string> = {}): Promise<{ socket: Socket; answer: http.IncomingHttpHeaders }> {
   return new Promise((resolve, reject) => {
-    const request = http.request({ host: "127.0.0.1", port: server.port, headers: { Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==", "Sec-WebSocket-Version": "13", ...headers } });
+    const request = http.request({ host: "127.0.0.1", port: server.port, headers: { Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Key": randomBytes(16).toString("base64"), "Sec-WebSocket-Version": "13", ...headers } });
     request.on("error", reject);
     request.on("upgrade", (response, stream) => {
       const socket = stream as Socket;
