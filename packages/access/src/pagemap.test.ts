@@ -232,6 +232,15 @@ describe("edge cases: the pages under one, in a partial map", () => {
     missing(() => under(at, "p"));
   });
 
+  it("never takes a page changed for one whose own were read, however many changes later", () => {
+    let at: ReadonlyMap<string, Page> = family();
+    for (let i = 0; i < 300; i++) {
+      at = PageMap.of(at, new Map([["q", { ...child("q", "a"), title: `${i}` }], [`n${i}`, child(`n${i}`, null)]]));
+      missing(() => under(at, "q"));
+    }
+    expect(under(at, "a")).toEqual(["b", "c", "q"]);
+  });
+
   it("knows a page deleted, and made again, has none left from before", () => {
     const gone = PageMap.of(family(), new Map([["a", null], ["b", null], ["c", null]]));
     expect(under(gone, "a")).toEqual([]);
