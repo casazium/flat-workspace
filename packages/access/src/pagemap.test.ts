@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { PageMap } from "./pagemap.ts";
+import { NotRead, PageMap } from "./pagemap.ts";
 import type { Page } from "./types.ts";
 
 /**
@@ -133,5 +133,58 @@ describe("edge cases", () => {
     }, context);
     expect(seenThis).toEqual([context, context]);
     expect([...next.keys()]).toEqual(["ü", "🧪"]);
+  });
+});
+
+/** Some of a workspace's pages (decision 0187): "a" and "b" exist, "none" was looked for and doesn't. */
+const some = () => PageMap.partial([page("a", "a"), page("b", "b")], ["a", "b", "none"]);
+const missing = (read: () => unknown) => expect(read).toThrow(NotRead);
+
+describe("positive: a partial map", () => {
+  it("answers for the pages looked for, found or not, and for those set or deleted since", () => {
+    const at = PageMap.of(some(), editsOf([["n", "N"], ["b", null], ["a", "A"]]));
+    expect(["a", "b", "n", "none"].map((id) => at.get(id)?.title)).toEqual(["A", undefined, "N", undefined]);
+    expect(["a", "b", "n", "none"].map((id) => at.has(id))).toEqual([true, false, true, false]);
+    expect(PageMap.isPartial(at)).toBe(true);
+  });
+
+  it("is told from one that holds every page", () => {
+    expect([mapOf("a"), PageMap.of(mapOf("a"), editsOf([["b", "B"]]))].map((m) => PageMap.isPartial(m))).toEqual([false, false]);
+  });
+});
+
+describe("negative: a partial map", () => {
+  it("throws for a page nobody looked for, rather than say there is none", () => {
+    for (const at of [some(), PageMap.of(some(), editsOf([["n", "N"]]))]) {
+      missing(() => at.get("other"));
+      missing(() => at.has("other"));
+    }
+  });
+
+  it("throws for whatever needs every page", () => {
+    const at = some();
+    for (const read of [() => at.size, () => [...at], () => [...at.keys()], () => [...at.values()], () => at.entries(), () => at.forEach(() => {}), () => new Map(at)]) missing(read);
+  });
+});
+
+describe("edge cases: a partial map", () => {
+  it("still knows what it doesn't know after more changes than are kept apart, and after a page made and deleted", () => {
+    let at: ReadonlyMap<string, Page> = some();
+    for (let i = 0; i < 300; i++) at = PageMap.of(at, editsOf([[`n${i}`, `${i}`], ...(i === 0 ? [] : ([[`n${i - 1}`, null]] as Array<[string, null]>))]));
+    expect([at.get("n299")?.title, at.get("a")?.title, at.get("none")]).toEqual(["299", "a", undefined]);
+    // Those deleted along the way were known when they were deleted; one never seen isn't.
+    expect(Array.from({ length: 299 }, (_, i) => at.get(`n${i}`)).filter((p) => p !== undefined)).toEqual([]);
+    missing(() => at.get("n300"));
+    missing(() => at.size);
+  });
+
+  it("knows a page made and deleted within a few changes is gone", () => {
+    const at = PageMap.of(PageMap.of(some(), editsOf([["n", "N"]])), editsOf([["n", null]]));
+    expect(at.get("n")).toBeUndefined();
+  });
+
+  it("answers for nothing when nothing was looked for", () => {
+    missing(() => PageMap.partial([], []).get("a"));
+    missing(() => PageMap.partial([], []).size);
   });
 });

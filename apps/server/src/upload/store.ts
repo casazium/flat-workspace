@@ -1,11 +1,11 @@
-import { makeWorld, type GuestRow, type Link, type Member, type Page, type Share, type World } from "@workspace/access";
+import { makeWorld, PageMap, type GuestRow, type Link, type Member, type Page, type Share, type World } from "@workspace/access";
 import { notifyAccess } from "@workspace/db";
 import type pg from "pg";
 import type { CommentTable, DatabaseTable } from "./parse.ts";
 
 /**
- * The upload's reads and writes (M2 PR 8a). Under the workspaces' access locks, `loadWorld` reads everything access is
- * decided from in those workspaces, in a fixed number of queries; `apply.ts` runs every operation against it in memory
+ * The upload's reads and writes (M2 PR 8a). Under the workspaces' access locks, `loadPart` reads what an everyday upload
+ * is decided from, and `loadWorld` everything in those workspaces (decision 0187), each in a fixed number of queries; `apply.ts` runs every operation against it in memory
  * with `packages/access`; and `flush` writes the difference back in a fixed number of statements. So an upload's query
  * count doesn't grow with its operations (the plan's "round trips, not savepoints, are the cost").
  */
@@ -59,28 +59,87 @@ export async function lockWorkspaces(db: pg.ClientBase, workspaces: readonly str
   for (const id of workspaces) await db.query("SELECT pg_advisory_xact_lock(hashtextextended('fw_access:' || $1, 0))", [id]);
 }
 
-/** Every row access is decided from in these workspaces. */
 /** Plain pages carry no kind in `packages/access`, as before M3. */
 const withKind = ({ kind, ...page }: Page): Page => (kind === undefined || kind === "page" ? page : { ...page, kind });
 
+/** Every row access is decided from in these workspaces. */
 export async function loadWorld(db: pg.ClientBase, workspaces: readonly string[]): Promise<World> {
   if (workspaces.length === 0) return makeWorld();
-  const [pages, members, shares, links, linksOff] = await Promise.all([
-    db.query<Page>(`SELECT ${PAGE_COLUMNS} FROM app.page WHERE workspace_id = ANY($1)`, [workspaces]),
-    db.query<Member>(
-      `SELECT workspace_id AS "workspaceId", user_id AS "userId", role, removed_at IS NOT NULL AS removed FROM app.workspace_member WHERE workspace_id = ANY($1)`,
+  const [pages, rest] = await Promise.all([db.query<Page>(`SELECT ${PAGE_COLUMNS} FROM app.page WHERE workspace_id = ANY($1)`, [workspaces]), peopleOf(db, workspaces)]);
+  return makeWorld({ pages: pages.rows.map(withKind), ...rest });
+}
+
+/** What access is decided from beside the pages: few rows, however many pages there are. */
+async function peopleOf(db: pg.ClientBase, workspaces: readonly string[]) {
+  const [members, shares, links] = await Promise.all([
+    // With the workspace's switch for links: whoever uploads is a member, so each workspace has a row here.
+    db.query<Member & { linksEnabled: boolean }>(
+      `SELECT m.workspace_id AS "workspaceId", m.user_id AS "userId", m.role, m.removed_at IS NOT NULL AS removed, w.links_enabled AS "linksEnabled"
+       FROM app.workspace_member m JOIN app.workspace w ON w.id = m.workspace_id WHERE m.workspace_id = ANY($1)`,
       [workspaces],
     ),
-    db.query<Share>(`SELECT s.page_id AS "pageId", s.user_id AS "userId", s.level FROM app.page_share s JOIN app.page p ON p.id = s.page_id WHERE p.workspace_id = ANY($1)`, [
-      workspaces,
-    ]),
+    db.query<Share>(`SELECT page_id AS "pageId", user_id AS "userId", level FROM app.page_share WHERE workspace_id = ANY($1)`, [workspaces]),
     db.query<Link>(
       `SELECT id, page_id AS "pageId", workspace_id AS "workspaceId", created_by AS "createdBy", revoked_at IS NOT NULL AS revoked FROM app.page_link WHERE workspace_id = ANY($1)`,
       [workspaces],
     ),
-    db.query<{ id: string }>("SELECT id FROM app.workspace WHERE id = ANY($1) AND NOT links_enabled", [workspaces]),
   ]);
-  return makeWorld({ pages: pages.rows.map(withKind), members: members.rows, shares: shares.rows, links: links.rows, linksOff: linksOff.rows.map((r) => r.id) });
+  return {
+    members: members.rows.map(({ linksEnabled: _, ...m }): Member => m),
+    shares: shares.rows,
+    links: links.rows,
+    linksOff: [...new Set(members.rows.flatMap((m) => (m.linksEnabled ? [] : [m.workspaceId])))],
+  };
+}
+
+/** Where a stored row names the pages an operation on it is decided from. The names are written here, never the client's. */
+const PAGES_NAMED_BY = {
+  page_link: ["page_id"],
+  database_view: ["database_id"],
+  relation_edge: ["from_row", "to_row"],
+  comment_thread: ["page_id"],
+  comment: ["page_id"],
+} as const;
+export type NamesPages = keyof typeof PAGES_NAMED_BY;
+
+/** What an upload needs of a workspace's pages, when it needs only some (part.ts). */
+export type Part = {
+  /** Page ids, of pages that may not exist. */
+  readonly pages: readonly string[];
+  /** Stored rows that name pages, by table. */
+  readonly rows: ReadonlyMap<NamesPages, readonly string[]>;
+  /** Databases that get new rows, whose rows are counted. */
+  readonly databases: readonly string[];
+};
+
+/**
+ * What access is decided from for these pages (decision 0187): the pages named, those named by stored rows, and every
+ * page above one of them; with the people, shares and links of the whole workspace. The world says NotRead when it is
+ * asked for more. `rows`: how many rows each database holds, for the cap on them.
+ */
+export async function loadPart(db: pg.ClientBase, workspaces: readonly string[], part: Part): Promise<{ world: World; rows: Map<string, number> }> {
+  const tables = [...part.rows.keys()].sort();
+  const stored = tables.flatMap((t, i) => PAGES_NAMED_BY[t].map((column) => ` UNION SELECT ${column} FROM app.${t} WHERE id = ANY($${i + 3})`)).join("");
+  const [pages, rows, rest] = await Promise.all([
+    // Every id looked for comes back, with its page or without: one without doesn't exist in these workspaces.
+    db.query<Page & { asked: string }>(
+      `WITH RECURSIVE named(id) AS (SELECT unnest($2::text[])${stored}), up(id, parent) AS (
+         SELECT p.id, p.parent_id FROM named n JOIN app.page p ON p.id = n.id WHERE p.workspace_id = ANY($1)
+         UNION SELECT p.id, p.parent_id FROM up JOIN app.page p ON p.id = up.parent WHERE p.workspace_id = ANY($1)
+       )
+       SELECT a.asked, p.* FROM (SELECT id AS asked FROM named UNION SELECT id FROM up) a
+       LEFT JOIN LATERAL (SELECT ${PAGE_COLUMNS} FROM app.page WHERE app.page.id = a.asked AND workspace_id = ANY($1)) p ON true`,
+      [workspaces, part.pages, ...tables.map((t) => part.rows.get(t))],
+    ),
+    part.databases.length === 0
+      ? { rows: [] }
+      : db.query<{ id: string; n: number }>("SELECT parent_id AS id, count(*)::int AS n FROM app.page WHERE parent_id = ANY($1) AND workspace_id = ANY($2) GROUP BY parent_id", [part.databases, workspaces]),
+    peopleOf(db, workspaces),
+  ]);
+  const found = pages.rows.flatMap(({ asked: _, ...page }) => (page.id === null ? [] : [withKind(page)]));
+  const counts = new Map(part.databases.map((id) => [id, 0]));
+  for (const r of rows.rows) counts.set(r.id, r.n);
+  return { world: { ...makeWorld(rest), pages: PageMap.partial(found, pages.rows.map((r) => r.asked)) }, rows: counts };
 }
 
 /** Which of these link ids and token hashes are stored already, in any workspace. */

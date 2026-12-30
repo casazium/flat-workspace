@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-07
+- Amended by: [0187](0187-saves-read-only-what-they-need.md) (2026-12-29): most uploads read only the pages they need, and set one savepoint before deciding
 - Evidence: `apps/server/src/upload/` and its tests (M2 PR 8a); the timing below, from `apply.test.ts`; `spikes/row-sync/src/m2/apply.ts`, which this replaces
 
 ## Context

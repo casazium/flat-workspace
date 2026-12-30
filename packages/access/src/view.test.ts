@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyChange, type Change } from "./changes.ts";
 import { fixture } from "./fixture.ts";
+import { NotRead, PageMap } from "./pagemap.ts";
 import { viewAfter, viewOf, type AccessView, type World } from "./view.ts";
 
 /**
@@ -85,5 +86,37 @@ describe("edge cases", () => {
       expect(read(view)).toEqual(read(viewOf(next)));
     }
     expect(view.page("b")).toMatchObject({ title: "Three ✨", parentId: "d" });
+  });
+});
+
+/** The fixture's world with only these pages looked for (decision 0187). */
+const only = (...ids: string[]): World => ({ ...world, pages: PageMap.partial(ids.flatMap((id) => world.pages.get(id) ?? []), ids) });
+
+describe("positive: with some of the pages", () => {
+  it("answers as with all of them for the pages looked for, and for people, shares and links", () => {
+    const [part, whole] = [viewOf(only("a", "b", "missing")), viewOf(world)];
+    for (const id of ["a", "b", "missing"]) expect(part.page(id)).toEqual(whole.page(id));
+    for (const id of PAGE_IDS) expect([part.sharesOn(id), part.linksOn(id)]).toEqual([whole.sharesOn(id), whole.linksOn(id)]);
+    for (const w of ["w1", "w2"]) expect([part.members(w), part.linksEnabled(w)]).toEqual([whole.members(w), whole.linksEnabled(w)]);
+    for (const u of USERS) expect(part.workspaceCount(u)).toBe(whole.workspaceCount(u));
+    expect(world.shares.length).toBeGreaterThan(0);
+  });
+});
+
+describe("negative: with some of the pages", () => {
+  it("throws for a page not looked for, for the pages under one, and for those shared with someone", () => {
+    const part = viewOf(only("a", "b"));
+    for (const ask of [() => part.page("c"), () => part.children("a"), () => part.sharedWith("g1", "w1")]) expect(ask).toThrow(NotRead);
+  });
+});
+
+describe("edge cases: with some of the pages", () => {
+  it("still throws after a change that keeps the indexes and one that builds them again", () => {
+    for (const change of [{ kind: "updatePage", id: "b", title: "Two" }, { kind: "movePage", id: "b", parentId: null }] satisfies Change[]) {
+      const [from, view] = [only("a", "b"), viewOf(only("a", "b"))];
+      const next = viewAfter(view, applyChange(from, "owner", change, "t", view), change);
+      expect(next.page("b")).toBeDefined();
+      for (const ask of [() => next.page("c"), () => next.children("a"), () => next.sharedWith("g1", "w1")]) expect(ask).toThrow(NotRead);
+    }
   });
 });

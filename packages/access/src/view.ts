@@ -1,3 +1,4 @@
+import { NotRead, PageMap } from "./pagemap.ts";
 import type { Link, Member, Page, Role, Share } from "./types.ts";
 
 /**
@@ -54,10 +55,15 @@ const push = <K, V>(map: Map<K, V[]>, key: K, value: V): void => {
   else map.set(key, [value]);
 };
 
-/** An AccessView over a world, with its indexes built once. */
+/**
+ * An AccessView over a world, with its indexes built once. Where the world holds only some of the pages (PageMap's
+ * partial maps), it throws NotRead for a page that wasn't looked for, for the pages under one, and for the pages shared
+ * with someone: it can't know them all. People, shares and links are always all there.
+ */
 export function viewOf(world: World): AccessView {
+  const partial = PageMap.isPartial(world.pages);
   const children = new Map<string, string[]>();
-  for (const p of world.pages.values()) if (p.parentId !== null) push(children, p.parentId, p.id);
+  if (!partial) for (const p of world.pages.values()) if (p.parentId !== null) push(children, p.parentId, p.id);
   const members = new Map<string, Member[]>();
   const counts = new Map<string, number>();
   for (const m of world.members) {
@@ -68,17 +74,21 @@ export function viewOf(world: World): AccessView {
   const byUser = new Map<string, string[]>();
   for (const s of world.shares) {
     push(shares, s.pageId, s);
+    if (partial) continue;
     const page = world.pages.get(s.pageId);
     if (page) push(byUser, `${s.userId}\u0000${page.workspaceId}`, s.pageId);
   }
   const links = new Map<string, Link[]>();
   for (const l of world.links.values()) push(links, l.pageId, l);
+  const unread = (what: string): never => {
+    throw new NotRead(`${what} were asked for, and only some pages were read`);
+  };
   return {
     page: (id) => world.pages.get(id),
-    children: (id) => children.get(id) ?? [],
+    children: partial ? () => unread("the pages under one") : (id) => children.get(id) ?? [],
     members: (workspaceId) => members.get(workspaceId) ?? [],
     sharesOn: (pageId) => shares.get(pageId) ?? [],
-    sharedWith: (userId, workspaceId) => byUser.get(`${userId}\u0000${workspaceId}`) ?? [],
+    sharedWith: partial ? () => unread("the pages shared with someone") : (userId, workspaceId) => byUser.get(`${userId}\u0000${workspaceId}`) ?? [],
     link: (id) => world.links.get(id),
     linksOn: (pageId) => links.get(pageId) ?? [],
     linksEnabled: (workspaceId) => !world.linksOff.has(workspaceId),
