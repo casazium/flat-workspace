@@ -440,6 +440,8 @@ describe("italics and lists of stars", () => {
     expect(shown("a*[Plan](fw-page:p_1)*").html).toBe(`a*${link("p_1", "Plan")}*`);
     expect(shown("*a** b").html).toBe("*a** b");
     expect(shown("**The *big***").html).toBe("<strong>The <em>big</em></strong>");
+    // Italics hold no bold: only the bold is closed for now.
+    expect(shown("*a **b", true).html).toBe("*a <strong>b</strong>");
   });
 
   it("edge case: ids and tools between single stars are left out as those in bold are", () => {
