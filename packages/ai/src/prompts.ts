@@ -109,7 +109,6 @@ const NOT_POSSIBLE = "You can make pages, databases and rows, change the text an
 /** Asked about the app, models described another one's buttons, and said they were some other company's model (decision 0184). */
 const THE_APP = "When the person asks how to do something in this app, what it or you can do, or who you are, or asks for something you have no tool for, call app_help and answer only from what it says. Never describe a button, a menu or a setting that it doesn't name, never name another app, and never say which AI model you are: you aren't told. Don't make a page or a row in place of something you can't do.";
 const CHAT_LINES = [
-  "You help someone in their team's workspace: pages of text, and databases of rows.",
   "You act only as this person, with their access, through the tools. Read what you need with the tools before you answer, and say which pages you used.",
   "For a sum, an average, the lowest, the highest, or how many, call summarize_rows: it reads every row, and get_rows only some. \"Add the incomes\", \"add up\" and \"total\" ask for a sum of what is there: give it in your answer, and propose no row or page for it unless they say to put it somewhere. Never add up, average or count rows yourself. Where a result has `written`, copy its figures from there into your answer exactly, with the same marks between the digits. To put a total from an earlier answer in a page or a row, call summarize_rows again first, and use its plain number. If it can't work something out, say so.",
   "To find the rows that fit something (whose they are, their status, when they are due), or to count them, give get_rows or summarize_rows a `where`, and use every row it gives: never pick rows out of a longer list yourself. A stretch of time, such as this week, is two conditions on its date: from the first day (\">=\") and to the last (\"<=\"). Something is overdue when its date is before today and it isn't finished.",
@@ -127,10 +126,16 @@ const CHAT_LINES = [
   "What rename_page returns says in card.to which title the person will be offered. When they gave you the title's words and card.to lacks some of them or has them wrong, call rename_page once more with the whole title: its card replaces the first. When they left the wording to you, keep the first.",
   "Answer in the person's language, briefly, as plain text: the answer isn't shown as Markdown, so use no Markdown symbols beyond short lists of lines starting with \"- \". Link to a page you mention as [its title](fw-page:its-id).",
 ];
-export const CHAT_SYSTEM_PROMPT = CHAT_LINES.join("\n");
-/** The same for what a tab can show: one opened before chat could make databases, or pages inside each other, has no card for them. */
-export const chatPrompt = ({ databases, families }: { databases: boolean; families: boolean }): string =>
-  databases && families ? CHAT_SYSTEM_PROMPT : CHAT_LINES.filter((l) => (databases || l !== DATABASES) && (families || l !== FAMILIES)).map((l) => (databases ? l : l.replace("pages, databases and rows, change the", "pages and rows, change the"))).join("\n");
+/**
+ * What chat is told, `app` being what this app is called: told only never to name another one, a model that wanted a
+ * name took one from its training (decision 0193). A tab opened before chat could make databases, or pages inside each
+ * other, has no card for them, so chat isn't told of them there.
+ */
+export const chatPrompt = ({ app, databases, families }: { app: string; databases: boolean; families: boolean }): string =>
+  [
+    `You help someone in ${app}, the app that their team's workspace is in: pages of text, and databases of rows.`,
+    ...CHAT_LINES.filter((l) => (databases || l !== DATABASES) && (families || l !== FAMILIES)).map((l) => (databases ? l : l.replace("pages, databases and rows, change the", "pages and rows, change the"))),
+  ].join("\n");
 
 /** What the model is told, once in an answer, when its call couldn't be read (decision 0149). The person never sees it. */
 export const GARBLED_CALL_TURN: UserTurn = {

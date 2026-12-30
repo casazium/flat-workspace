@@ -141,6 +141,7 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
   - [x] PR 1: everyday saves read only the pages they need. One takes 5 ms with 100,000 rows, where it took 118 ms.
   - [x] PR 2: trash, restore, delete, share, move and properties read only what they change. Trashing a row among 100,000 takes 5 ms, where it took 121 ms. Changing someone's role still reads everything
 - [x] **Chat knows the app** ([decision 0184](decisions/0184-chat-knows-the-app.md)): asked how something is done, what it can do or who it is, chat looks it up instead of describing buttons that aren't here.
+- [x] **Chat knows the app's name** ([decision 0193](decisions/0193-chat-knows-the-apps-name.md)): it now and then called the app by another product's
 - [x] **Each thing once, and filled in** ([decision 0185](decisions/0185-each-thing-once-and-filled-in.md)): chat makes no row, table or page twice, and asks for an empty outline filled in.
 - [x] **Answers in plain words** ([decision 0188](decisions/0188-answers-in-plain-words.md)): chat no longer shows the names of its tools, ids, or what the model was only thinking.
 - [x] **Changes on a card are told as waiting** ([decision 0189](decisions/0189-a-card-is-told-as-waiting.md)): chat says that a change waits for Apply, not that it is made. It is given the words to say so ([decision 0191](decisions/0191-the-words-to-tell-of-a-card.md)), as it still said "I've created" first.

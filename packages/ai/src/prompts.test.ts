@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { ACTIONS, bytesOf, CHAT_SYSTEM_PROMPT, chatPrompt, CONTEXT_CHARS, inlineTurn, MAX_INSTRUCTION, MAX_LANGUAGE, MAX_SELECTION, MAX_TITLE, neutralize, PromptError, SYSTEM_PROMPT, type InlineInput } from "./prompts.ts";
+import { ACTIONS, bytesOf, chatPrompt, CONTEXT_CHARS, inlineTurn, MAX_INSTRUCTION, MAX_LANGUAGE, MAX_SELECTION, MAX_TITLE, neutralize, PromptError, SYSTEM_PROMPT, type InlineInput } from "./prompts.ts";
 
+/** All that chat is told, where a tab can show everything. */
+const CHAT_SYSTEM_PROMPT = chatPrompt({ app: "Acme", databases: true, families: true });
 const input = (over: Partial<InlineInput> = {}): InlineInput => ({ action: "improve", selection: "Teh quick fox.", title: "Notes", before: "Before.", after: "After.", ...over });
 
 describe("positive", () => {
@@ -98,8 +100,7 @@ describe("negative: chat's instructions", () => {
 
 describe("positive: chat's instructions for what a tab can show", () => {
   it("tell of pages inside each other and of databases only where the tab can show them", () => {
-    expect(chatPrompt({ databases: true, families: true })).toBe(CHAT_SYSTEM_PROMPT);
-    const [both, noFamilies, neither] = [[true, true], [true, false], [false, false]].map(([databases, families]) => chatPrompt({ databases: databases!, families: families! }));
+    const [both, noFamilies, neither] = [[true, true], [true, false], [false, false]].map(([databases, families]) => chatPrompt({ app: "Acme", databases: databases!, families: families! }));
     expect(both).toContain("`proposed` id");
     expect(noFamilies).not.toContain("`proposed` id");
     expect(noFamilies).toContain("create_database");
@@ -107,6 +108,28 @@ describe("positive: chat's instructions for what a tab can show", () => {
     expect(neither).toContain("You can make pages and rows, change");
   });
   it("say what chat has no way to do, to every tab", () => {
-    for (const databases of [true, false]) expect(chatPrompt({ databases, families: false })).toContain("never offer to do it");
+    for (const databases of [true, false]) expect(chatPrompt({ app: "Acme", databases, families: false })).toContain("never offer to do it");
+  });
+});
+
+/** Told only never to name another app, a model that wanted a name took one from its training (decision 0193). */
+describe("what chat is told this app is called", () => {
+  const TABS = [[true, true], [true, false], [false, false], [false, true]].map(([databases, families]) => ({ databases: databases!, families: families! }));
+
+  it("positive: its name comes first, to every tab", () => {
+    for (const tab of TABS) expect(chatPrompt({ app: "Acme", ...tab }).split("\n")[0], JSON.stringify(tab)).toBe("You help someone in Acme, the app that their team's workspace is in: pages of text, and databases of rows.");
+  });
+
+  it("negative: it is still told never to name another, and the name changes nothing else", () => {
+    for (const tab of TABS) {
+      const [acme, other] = ["Acme", "Zenith"].map((app) => chatPrompt({ app, ...tab }));
+      expect(acme).toContain("never name another app");
+      expect(other).toBe(acme!.replace("Acme", "Zenith"));
+      expect(acme!.split("Acme")).toHaveLength(2);
+    }
+  });
+
+  it("edge case: a name with marks that mean something to a replacement stands as it is", () => {
+    for (const app of ["A$&B", "$1", "Ünï & Co. 🙂"]) expect(chatPrompt({ app, databases: false, families: false })).toContain(`in ${app}, the app`);
   });
 });

@@ -15,6 +15,7 @@ import { syncBodies } from "../imports/bodies.ts";
 import { createInvite } from "../invites.ts";
 import { memoryTransport } from "../mail.ts";
 import { ensureWorkspaceOn } from "../plans/testing.ts";
+import { PRODUCT_NAME } from "../product.ts";
 import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
 import { answerLimit, GARBLED_AFTER, NOT_ASKED_PRIVATE, nothingPrivate, ONE_COLUMN, OWN_ANSWER_MS, PROPOSE_FIRST, PROPOSED_ALREADY, PROPOSED_OTHERWISE, PRIVATE_OFF_TABLE, PRIVATE_ONLY, PRIVATE_TABLE_ONLY, sharesRows } from "./chat.ts";
@@ -346,12 +347,12 @@ describe("negative", () => {
       const events = lines(await ask(member, "a table", {}, headers));
       expect(of(events, "proposal")).toEqual([]);
       expect(said()).toEqual(['There is no tool called "create_database".']);
-      expect([asked.at(-1)!.system, asked.at(-1)!.tools]).toEqual([`${chatPrompt({ databases: false, families: false })}\n${todayLine(dayOf(undefined, new Date()))}`, OLDER_CHAT_TOOLS]);
+      expect([asked.at(-1)!.system, asked.at(-1)!.tools]).toEqual([`${chatPrompt({ app: PRODUCT_NAME, databases: false, families: false })}\n${todayLine(dayOf(undefined, new Date()))}`, OLDER_CHAT_TOOLS]);
       expect(`${asked.at(-1)!.system}${JSON.stringify(asked.at(-1)!.tools)}`).not.toContain("create_database");
     }
     script = [say("Hello.")];
     await ask(member, "hi", {}, { "x-chat-shows": "maps, database" });
-    expect([asked.at(-1)!.system, asked.at(-1)!.tools]).toEqual([`${chatPrompt({ databases: true, families: false })}\n${todayLine(dayOf(undefined, new Date()))}`, CHAT_TOOLS]);
+    expect([asked.at(-1)!.system, asked.at(-1)!.tools]).toEqual([`${chatPrompt({ app: PRODUCT_NAME, databases: true, families: false })}\n${todayLine(dayOf(undefined, new Date()))}`, CHAT_TOOLS]);
   });
 
   it("Apply refuses one without its hash, changed since it was shown, or damaged, and makes nothing", async () => {

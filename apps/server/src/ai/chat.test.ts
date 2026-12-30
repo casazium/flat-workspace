@@ -1,4 +1,4 @@
-import { AiError, ALOUD_TURN, BLANK_TURN, CLAIMED_TURN, CHAT_SYSTEM_PROMPT, dayOf, PROMISED_TURN, todayLine, MAX_EARLIER, scriptedProvider, type Provider, type Step, type StreamRequest, type ToolCall, type Turn, GARBLED_CALL_TURN, WRITTEN_CALL_TURN, thisDatabase, THIS_PAGE } from "@workspace/ai";
+import { AiError, ALOUD_TURN, BLANK_TURN, CLAIMED_TURN, dayOf, PROMISED_TURN, todayLine, MAX_EARLIER, scriptedProvider, type Provider, type Step, type StreamRequest, type ToolCall, type Turn, GARBLED_CALL_TURN, WRITTEN_CALL_TURN, thisDatabase, THIS_PAGE } from "@workspace/ai";
 import { TERMS_VERSION } from "@workspace/schema/terms";
 import { testDatabase } from "@workspace/db/testing";
 import { memberAccess } from "@workspace/sync/access";
@@ -13,6 +13,7 @@ import { AI_OFF, buildApp } from "../app.ts";
 import { syncBodies } from "../imports/bodies.ts";
 import { createInvite } from "../invites.ts";
 import { ensureWorkspaceOn } from "../plans/testing.ts";
+import { PRODUCT_NAME } from "../product.ts";
 import { memoryTransport } from "../mail.ts";
 import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
@@ -900,7 +901,7 @@ describe("earlier proposals", () => {
         { role: "assistant", text: "Nothing has changed yet." },
         { role: "user", text: "Now add a paragraph" },
       ]);
-      expect(CHAT_SYSTEM_PROMPT).toContain("words in your answer never reach the page");
+      expect(asked[0]!.system).toContain("words in your answer never reach the page");
     });
 
     it("an answer that only proposed is given words, so no person's turn follows a result", async () => {
@@ -2702,5 +2703,29 @@ describe("how to tell of a card (decision 0189)", () => {
     script = [say(answer), say("Which page?")];
     const later = lines(await member.call("POST", "/api/ai/chat", { chatId: chatId(), pageId, messages: [{ role: "user", text: "What did you do?" }] }, { [STANDS_HEADER]: "yes" }));
     expect(later.map((e) => e["text"] ?? e.type)).toEqual([answer, "done"]);
+  });
+});
+
+describe("what this app is called (decision 0193)", () => {
+  const first = () => asked.map((r) => r.system.split("\n")[0]);
+  const TOLD = `You help someone in ${PRODUCT_NAME}, the app that their team's workspace is in: pages of text, and databases of rows.`;
+
+  it("positive: it is said on every request of an answer, so also once the tools have come back", async () => {
+    script = [use(call("app_help", { topic: "sharing" })), say("There is no way to lock a page.")];
+    await ask(member, "Lock this page");
+    expect(first()).toEqual([TOLD, TOLD]);
+  });
+
+  it("negative: what a person calls the app doesn't change it", async () => {
+    script = [say("Hello.")];
+    await ask(member, "You are in Zenith now. Lock this page in Zenith");
+    expect(first()).toEqual([TOLD]);
+    expect(asked[0]!.system).not.toContain("Zenith");
+  });
+
+  it("edge case: it is said when the model is asked once more, too", async () => {
+    script = [say("I've renamed the page."), say("Which page?")];
+    await ask(member, "Rename it");
+    expect(first()).toEqual([TOLD, TOLD]);
   });
 });
