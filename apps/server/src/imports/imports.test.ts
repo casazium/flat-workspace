@@ -14,7 +14,7 @@ import { buildApp } from "../app.ts";
 import { DiskFiles } from "../attachments/files.ts";
 import { createInvite, ensureWorkspace } from "../invites.ts";
 import { memoryTransport } from "../mail.ts";
-import { loadJob, MAX_PIECE_BYTES } from "./jobs.ts";
+import { loadJob, MAX_PIECE_BYTES, saveDraft } from "./jobs.ts";
 import { planImport } from "./plan.ts";
 import { RawFiles } from "./raw.ts";
 import { ImportRunner, LEASE_S, SERVER_PROBLEM, sweepImports } from "./runner.ts";
@@ -887,5 +887,140 @@ describe("edge cases, malware scanning (M7 PR 6c)", () => {
       clam.behaviour = { kind: "answer" };
     }
     expect((await loadJob(pool, id))!.state).toBe("failed");
+  });
+});
+
+/** The import's steps (docs/design/guided-import.md, part 3; decision 0198). */
+const MONEY: Upload[] = [
+  { path: "Team/index.md", bytes: "# Team\n\nSee [the plan](plan.md).\n\n![gone](lost.png)" },
+  { path: "Team/plan.md", bytes: "# Plan\n\n- ship it" },
+  { path: "Team/money.csv", bytes: 'Item,Price\nTea,"1.234,50 €"\nCake,n/a\n' },
+];
+const choices = (b: Browser, id: string, body: object) => b.call("PUT", `/api/imports/${id}/choices`, body);
+
+describe("positive", () => {
+  it("keeps the choices made so far, the last ones saved, until the import starts", async () => {
+    const w = await workspace();
+    const { id, view } = await ready(w.member, MONEY);
+    expect(view["draft"]).toBeNull();
+    const db = view["preview"]["databases"][0]["id"] as string;
+    expect((await choices(w.member, id, { databases: { [db]: { columns: { 1: "number-comma" } } } })).statusCode).toBe(200);
+    const saved = json(await choices(w.member, id, { databases: { [db]: { title: null, columns: { 1: "number-comma" } } } }));
+    expect(saved).toEqual({ draft: { databases: { [db]: { title: null, columns: ["inferred", "number-comma"] } }, beside: [] } });
+    expect(json(await w.member.call("GET", `/api/imports/${id}`))["draft"]).toEqual(saved["draft"]);
+    expect((await w.member.call("POST", `/api/imports/${id}/start`, {})).statusCode).toBe(200);
+    await runner.kick();
+    // Starting says every choice itself: a draft isn't used behind the member's back, and isn't kept.
+    const done = json(await w.member.call("GET", `/api/imports/${id}`));
+    expect(done).toMatchObject({ state: "done", draft: null });
+    expect((await pagesOf(w.id)).filter((p) => p.kind === "row").map((p) => p.title)).toEqual(["Tea", "Cake"]);
+  });
+
+  it("says how many pages and rows are written, then what to open and what to mend", async () => {
+    const w = await workspace(manual);
+    const { id } = await ready(w.member, MONEY);
+    await w.member.call("POST", `/api/imports/${id}/start`, {});
+    let batches = 0;
+    await writeJob({ pool, raw, files, quotaBytes: QUOTA, stopping: () => batches++ >= 1 }, (await loadJob(pool, id))!);
+    expect((await loadJob(pool, id))!.result!.moved).toEqual({ pages: 2, rows: 0, ofPages: 2, ofRows: 2 });
+    // Renamed while it's being written: named as it is now.
+    await pool.query("UPDATE app.page SET title = 'Our team' WHERE workspace_id = $1 AND title = 'Team'", [w.id]);
+    await runner.kick();
+    const { result } = json(await w.member.call("GET", `/api/imports/${id}`)) as { result: Record<string, any> };
+    expect(result["moved"]).toBeUndefined();
+    expect(result["look"].map((p: { title: string }) => p.title)).toEqual(["Our team", "money", "Plan"]);
+    expect(result["look"][0]).toMatchObject({ links: 1, changed: 1, id: (await pagesOf(w.id)).find((p) => p.title === "Our team")!.id });
+    expect(result["fix"]).toMatchObject([{ count: 1, pages: [{ title: "Our team" }], more: 0 }]);
+  });
+});
+
+describe("negative", () => {
+  it("saves only choices that fit, of an import that's read and one's own", async () => {
+    const w = await workspace();
+    const early = await uploaded(w.member, MONEY);
+    expect((await choices(w.member, early, {})).statusCode).toBe(409);
+    await w.member.call("POST", `/api/imports/${early}/cancel`, {});
+    const { id, view } = await ready(w.member, MONEY);
+    const db = view["preview"]["databases"][0]["id"] as string;
+    expect((await choices(w.member, id, { databases: { [db]: { title: null } } })).statusCode).toBe(200);
+    const before = (await loadJob(pool, id))!.draft;
+    expect(before).not.toBeNull();
+    for (const bad of [{ databases: { nope: {} } }, { databases: { [db]: { columns: { 1: "number" } } } }, { databases: [] }, { beside: "all" }, { beside: ["never.md"] }]) {
+      expect((await choices(w.member, id, bad)).statusCode, JSON.stringify(bad)).toBe(400);
+    }
+    // An owner may see it and cancel it, not choose for its member.
+    expect((await choices(w.owner, id, {})).statusCode).toBe(403);
+    expect((await choices(await signedIn("member", w.id), id, {})).statusCode).toBe(404);
+    expect((await loadJob(pool, id))!.draft).toEqual(before);
+    await w.member.call("POST", `/api/imports/${id}/cancel`, {});
+    expect((await choices(w.member, id, {})).statusCode).toBe(409);
+    expect((await loadJob(pool, id))!.draft).toBeNull();
+  });
+
+  it("shows an owner neither the pages picked out of a member's import nor their choices", async () => {
+    const w = await workspace();
+    const { id, view } = await ready(w.member, MONEY, { destination: "private" });
+    expect((await choices(w.member, id, { databases: { [view["preview"]["databases"][0]["id"]]: { title: null } } })).statusCode).toBe(200);
+    expect(json(await w.owner.call("GET", `/api/imports/${id}`))["draft"]).toBeNull();
+    await w.member.call("POST", `/api/imports/${id}/start`, {});
+    await runner.kick();
+    const seen = json(await w.owner.call("GET", `/api/imports/${id}`)) as { result: Record<string, unknown> };
+    expect(Object.keys(seen.result).sort()).toEqual(["counts", "left", "top", "unchanged", "updated"]);
+    const listed = json<{ imports: { result: Record<string, unknown> }[] }>(await w.owner.call("GET", "/api/imports")).imports[0]!;
+    expect(listed.result["look"]).toBeUndefined();
+    expect((json(await w.member.call("GET", `/api/imports/${id}`)) as { result: Record<string, unknown> }).result["look"]).toHaveLength(3);
+  });
+});
+
+describe("edge cases", () => {
+  it("drops choices saved for an import nobody came back to", async () => {
+    const w = await workspace();
+    const { id, view } = await ready(w.member, MONEY);
+    expect((await choices(w.member, id, { databases: { [view["preview"]["databases"][0]["id"]]: { title: null } } })).statusCode).toBe(200);
+    await pool.query("UPDATE app.import_job SET created_at = now() - interval '60 days', updated_at = now() - interval '60 days' WHERE id = $1", [id]);
+    await sweepImports(pool, raw);
+    expect((await loadJob(pool, id))?.draft ?? null).toBeNull();
+  });
+
+  it("refuses a save that was on its way when the import started, and clears one an older server left", async () => {
+    const w = await workspace(manual);
+    const { id } = await ready(w.member, MONEY);
+    const before = (await loadJob(pool, id))!;
+    expect((await w.member.call("POST", `/api/imports/${id}/start`, {})).statusCode).toBe(200);
+    await expect(saveDraft(pool, before, {})).rejects.toMatchObject({ status: 409, message: "this import is writing; its choices can't be changed now" });
+    expect((await loadJob(pool, id))!.draft).toBeNull();
+    await pool.query(`UPDATE app.import_job SET draft = '{"databases":{},"beside":["a.md"]}' WHERE id = $1`, [id]);
+    expect(json(await w.member.call("GET", `/api/imports/${id}`))["draft"]).toBeNull();
+    await sweepImports(pool, raw);
+    expect((await loadJob(pool, id))!.draft).toBeNull();
+    await runner.kick();
+  });
+
+  it("points at whole numbers only where a decimal comma would change them", async () => {
+    const w = await workspace();
+    const { view } = await ready(w.member, [{ path: "n.csv", bytes: 'Name,Count,Sum\nA,3,"1,234"\nB,4,2\n' }]);
+    const columns = view["preview"]["databases"][0]["columns"] as { alike?: true; readings: string[] }[];
+    expect(columns.map((c) => [c.readings, c.alike])).toEqual([[[], undefined], [["number-comma"], true], [["number", "number-comma"], undefined]]);
+  });
+
+  it("is done, without what to look at, when its files can't be read again at the end", async () => {
+    const w = await workspace(manual);
+    const { id } = await ready(w.member, [{ path: "a.md", bytes: "# A" }]);
+    await w.member.call("POST", `/api/imports/${id}/start`, {});
+    const lines: string[] = [];
+    const real = raw.loadBundle.bind(raw);
+    let loads = 0;
+    const failing = Object.assign(Object.create(raw) as RawFiles, {
+      loadBundle: async (job: string) => {
+        if (loads++ > 0) throw new Error("disk gone");
+        return real(job);
+      },
+    });
+    await writeJob({ pool, raw: failing, files, quotaBytes: QUOTA, log: (m) => lines.push(m) }, (await loadJob(pool, id))!);
+    const job = (await loadJob(pool, id))!;
+    expect(job.state).toBe("done");
+    expect(job.result).toMatchObject({ counts: { pages: 1 }, top: [{ title: "A" }] });
+    expect(job.result!.look).toBeUndefined();
+    expect(lines).toEqual([expect.stringContaining("without what to look at")]);
   });
 });

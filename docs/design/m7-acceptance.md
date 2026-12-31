@@ -102,7 +102,7 @@ Result: open until the 8-day test is done on the phone itself.
 ## Moving partners over
 
 - **Comps with `admin plan`:** `apps/server/src/plans/plans.test.ts:321` `admin plan … team --comped-until` sets a comp and shows it; `:116` the operator's comp is on its plan for 12 months.
-- **The import check:** `apps/web/check/e2e/check.spec.ts:22` a picked ZIP is checked and its report shown, loading nothing but the page's own scripts; `apps/web/e2e/import.spec.ts:43` a member imports a ZIP into the workspace.
+- **The import check:** `apps/web/check/e2e/check.spec.ts:22` a picked ZIP is checked and its report shown, loading nothing but the page's own scripts; `apps/web/e2e/import.spec.ts:32` a member imports a ZIP into the workspace.
 - **The onboarding guide:** [onboarding.md](../partners/onboarding.md).
 
 ## Stripe in test mode, and the AI meter

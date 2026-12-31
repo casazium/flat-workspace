@@ -19,6 +19,8 @@ export type PreviewColumn = {
   candidates: string[];
   note?: string;
   readings?: ReadingKey[];
+  /** Whichever reading is chosen, the cells are the same (decision 0198). */
+  alike?: true;
   samples?: string[];
   /** On a re-import, the type the column already has in the workspace: it reads as before (decision 0063). */
   written?: string;
@@ -68,7 +70,16 @@ export type Result = {
   /** On a re-import: what it changed, and how much it found unchanged. */
   updated?: { pages: number; rows: number };
   unchanged?: number;
+  /** While it's written: how many pages and rows are, of how many (decision 0198). A server from before doesn't say. */
+  moved?: { pages: number; rows: number; ofPages: number; ofRows: number };
+  /** Once it's done: pages worth opening, and what to put right by hand. */
+  look?: Worth[];
+  fix?: Fix[];
 };
+export type Worth = Made & { links: number; tables: number; changed: number; rows: number };
+export type Fix = { label: string; plain: string | null; count: number; pages: Made[]; files: string[]; more: number };
+/** What the member chose so far, as the server keeps it until the import starts. */
+export type Draft = { databases: Record<string, DatabaseChoice>; beside: string[] };
 export type JobView = {
   id: string;
   mine: boolean;
@@ -80,6 +91,7 @@ export type JobView = {
   files: { count: number; bytes: number; received: number; incomplete: { path: string; size: number; received: number }[] };
   progress: { batches: number | null; done: number };
   preview: Preview | null;
+  draft?: Draft | null;
   result: Result | null;
   createdAt: string;
   finishedAt: string | null;
@@ -151,6 +163,8 @@ export function createImports(fetcher: typeof fetch = gatedFetch, workspace: () 
       return (await call<{ received: number }>("PUT", `${job(id)}/files?${query}`, piece, true)).received;
     },
     read: (id: string) => call<JobView>("POST", `${job(id)}/read`, {}),
+    /** Keeps the choices made so far, for the import to be started later or elsewhere. */
+    choose: async (id: string, databases: StartBody, beside: readonly string[]) => (await call<{ draft: Draft }>("PUT", `${job(id)}/choices`, { databases, beside })).draft,
     start: (id: string, databases: StartBody, beside: readonly string[] = []) => call<JobView>("POST", `${job(id)}/start`, beside.length === 0 ? { databases } : { databases, beside }),
     cancel: (id: string) => call<JobView>("POST", `${job(id)}/cancel`, {}),
     lookBack: (id: string) => call<Look>("GET", `${job(id)}/back`),

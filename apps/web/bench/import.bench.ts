@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import pg from "pg";
 import { editor, newPage, newWorkspace, signIn } from "../e2e/helpers.ts";
+import { hasRead, pickZip, startImport } from "../e2e/imports.ts";
 import { E2E_DATABASE_URL, E2E_STORAGE } from "../e2e/stack.ts";
 import { benchExport, FOLDERS, IMAGES, PAGES, ROWS, STATUSES } from "./import-export.ts";
 
@@ -159,11 +160,11 @@ test("an export of 1,000 pages, 200 images and a 10,000-row CSV imports in under
   const page = ada.page;
   const started = Date.now();
   await page.getByRole("navigation", { name: "Pages" }).getByRole("link", { name: "Import" }).click();
-  await page.getByTestId("import-files").setInputFiles({ name: "handbook.zip", mimeType: "application/zip", buffer: zip });
+  await pickZip(page, zip, "handbook.zip");
   await page.getByRole("button", { name: "Upload and read" }).click();
-  await expect(page.getByTestId("import-progress")).toHaveText(/^Read\./, { timeout: 120_000 });
+  await hasRead(page, 120_000);
   const read = Date.now() - started;
-  await page.getByRole("button", { name: "Start the import" }).click();
+  await startImport(page);
   const writing = Date.now();
   let finished = 0;
   const done = expect(page.getByTestId("import-made"))

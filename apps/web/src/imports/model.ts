@@ -1,5 +1,5 @@
 import { readCell, type ReadingKey } from "@workspace/import/screen";
-import type { BackCounts, ExportSummary, JobView, Look, PreviewColumn, PreviewDatabase, Reimport, Result, StartBody, StartChoices, TakenBack, Why } from "./client.ts";
+import type { BackCounts, Draft, ExportSummary, Fix, JobView, Look, PreviewColumn, PreviewDatabase, Reimport, Result, StartBody, StartChoices, TakenBack, Why, Worth } from "./client.ts";
 
 /**
  * What the import screen shows (M4 PR 3; decision 0062), worked out apart from React so each rule is tested on its
@@ -76,14 +76,26 @@ export function sampleAs(column: PreviewColumn, choice: string, cell: string): s
   return typeof read.value === "number" ? read.value.toLocaleString("en-US", { maximumFractionDigits: 20 }) : read.value;
 }
 
-/** Whether to point the member at a column: the readers weren't sure, or another reading fits it. */
-export const needsLook = (column: PreviewColumn): boolean => column.confidence !== "certain" || (column.readings ?? []).length > 0;
+/** Whether to point the member at a column: the readers weren't sure, or another reading fits it and makes something else of it. */
+export const needsLook = (column: PreviewColumn): boolean => column.confidence !== "certain" || ((column.readings ?? []).length > 0 && column.alike !== true);
 
-/** The choices as the screen starts them: the server's defaults, each column as found, a folder as the server offers it. */
-export function initialChoices(databases: readonly PreviewDatabase[]): StartChoices {
+/**
+ * Whether a table has something to decide: a folder that could be a database or pages, or a column to look at. The
+ * column its row titles come from is read as text either way.
+ */
+export function toDecide(d: PreviewDatabase): boolean {
+  if (d.refused !== null) return false;
+  if (d.folder === true && d.fixed !== true) return true;
+  if (d.choice.as === "pages") return false;
+  return d.columns.some((c) => c.written === undefined && needsLook(c) && (d.folder === true || c.index !== d.choice.title));
+}
+
+/** The choices as the screen starts them: those saved before, else the server's defaults, each column as found, a folder as the server offers it. */
+export function initialChoices(databases: readonly PreviewDatabase[], draft: Draft | null = null): StartChoices {
   return Object.fromEntries(
     databases
       .filter((d) => d.refused === null)
+      .map((d) => ({ ...d, choice: draft?.databases[d.id] ?? d.choice }))
       .map((d) => [
         d.id,
         {
@@ -145,11 +157,35 @@ export function exportLines(e: ExportSummary): string[] {
   return lines;
 }
 
+/** What a screen reader is told as an import moves on by itself. Its counts aren't: each second would be a new sentence. */
+export function saidLine(job: JobView): string {
+  if (!job.mine || job.takenBack != null) return "";
+  return { uploading: "", reading: "The files are being read.", ready: "The files are read.", writing: "The import has started.", done: "The import is done.", failed: "", cancelled: "" }[job.state];
+}
+
+/** Said of a step that's over, when Back leads to it. `where` is where the import goes, in words; `sending`: its files are on their way now. */
+export function pastLine(job: JobView, where: string, sending: boolean): string {
+  const name = `“${job.sourceKey}”`;
+  switch (job.state) {
+    case "uploading":
+      return `${name} will be put ${where}, and ${sending ? "its files are being uploaded" : "not all its files have arrived"}. To change where it goes, cancel it and start again.`;
+    case "reading":
+    case "ready":
+      return `${name} will be put ${where}, and its files are uploaded. To change either, cancel it and start again.`;
+    case "writing":
+      return `${name} is being put ${where}. What it was started with can't be changed now.`;
+    default:
+      return `${name} was put ${where}. That import is over; you can start another from its last step.`;
+  }
+}
+
 /** What a re-import changed, for the result; null for a first import. */
 export function updatedLine(result: Result): string | null {
   if (result.updated === undefined) return null;
   const { pages, rows } = result.updated;
   const parts = [pages > 0 ? count(pages, "page", "pages") : null, rows > 0 ? count(rows, "row", "rows") : null].filter((x) => x !== null);
+  // A first import: there was nothing to update.
+  if (parts.length === 0 && (result.unchanged ?? 0) === 0) return null;
   return `${parts.length === 0 ? "Updated nothing" : `Updated ${parts.join(" and ")}`}; ${(result.unchanged ?? 0).toLocaleString("en-US")} unchanged.`;
 }
 
@@ -159,13 +195,11 @@ export function progressLine(job: JobView): string {
     case "uploading":
       return `Uploaded ${bytes(job.files.received)} of ${bytes(job.files.bytes)}`;
     case "reading":
-      return "Reading your export…";
+      return "Reading your files…";
     case "ready":
-      return "Read. Check how it will look, then start the import.";
-    case "writing": {
-      const { batches, done } = job.progress;
-      return batches === null || batches === 0 ? "Writing…" : `Writing part ${Math.min(done + 1, batches).toLocaleString("en-US")} of ${batches.toLocaleString("en-US")}`;
-    }
+      return "Read, and waiting to be started.";
+    case "writing":
+      return movingLine(job);
     case "done":
       return "Imported.";
     case "failed":
@@ -174,6 +208,34 @@ export function progressLine(job: JobView): string {
       return "The import was cancelled.";
   }
 }
+
+/** How far an import is: "Moved 120 of 1,010 pages and 0 of 5,000 rows". */
+function movingLine({ progress, result }: JobView): string {
+  const { batches, done } = progress;
+  const moved = result?.moved;
+  if (moved !== undefined && moved.ofPages + moved.ofRows > 0) {
+    const of = (n: number, all: number, one: string, many: string) => (all === 0 ? null : `${n.toLocaleString("en-US")} of ${count(all, one, many)}`);
+    return `Moved ${[of(moved.pages, moved.ofPages, "page", "pages"), of(moved.rows, moved.ofRows, "row", "rows")].filter((x) => x !== null).join(" and ")}`;
+  }
+  // Nothing written yet, only records to bring up to date, or a server from before.
+  if (batches === null || batches === 0 || done === 0) return "Getting started…";
+  return `Moved part ${Math.min(done, batches).toLocaleString("en-US")} of ${batches.toLocaleString("en-US")}`;
+}
+
+/** Why a page is worth opening: "12 links to other pages, 2 tables". Empty when it's only one of a few. */
+export function worthLine(w: Worth): string {
+  return [
+    w.changed > 0 ? count(w.changed, "thing changed on the way", "things changed on the way") : null,
+    w.links > 0 ? count(w.links, "link to another page", "links to other pages") : null,
+    w.tables > 0 ? count(w.tables, "table", "tables") : null,
+    w.rows > 0 ? count(w.rows, "row", "rows") : null,
+  ]
+    .filter((x) => x !== null)
+    .join(", ");
+}
+
+/** What isn't named beside a thing to put right: "and 3 more", or "3 files" where none is named. */
+export const moreLine = (fix: Fix): string | null => (fix.more <= 0 ? null : fix.pages.length + fix.files.length > 0 ? `and ${fix.more.toLocaleString("en-US")} more` : count(fix.more, "file", "files"));
 
 /** The result's counts in a sentence: "3 pages, 1 database with 20 rows and 2 files". */
 export function madeLine(counts: { pages: number; databases: number; rows: number; attachments: number }): string {
@@ -238,3 +300,5 @@ export function destinationLine(job: Pick<JobView, "destination" | "parentId">, 
   const title = job.parentId === null ? undefined : titleOf(job.parentId);
   return title === undefined || title === "" ? "under a page" : `under “${title}”`;
 }
+
+export const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));

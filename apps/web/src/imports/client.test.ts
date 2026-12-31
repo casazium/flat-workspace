@@ -239,3 +239,12 @@ describe("edge cases", () => {
     expect(sent[0]!.headers["x-workspace-id"]).toBeUndefined();
   });
 });
+
+describe("positive", () => {
+  it("saves the choices made so far (decision 0198)", async () => {
+    const draft = { databases: { d1: { title: 0, columns: ["text"] } }, beside: ["a.md"] };
+    const { sent, fetcher } = server(() => ({ status: 200, body: { draft } }));
+    expect(await createImports(fetcher, () => "w_1").choose("j/1", { d1: { columns: { 0: "text" } } }, ["a.md"])).toEqual(draft);
+    expect(sent.map((s) => [s.method, s.url, JSON.parse(s.body as string)])).toEqual([["PUT", "/api/imports/j%2F1/choices", { databases: { d1: { columns: { 0: "text" } } }, beside: ["a.md"] }]]);
+  });
+});

@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { writeZip } from "@workspace/import/testing/zip";
 import { grid, one } from "./databases.ts";
 import { closeContexts, editor, newWorkspace, openScreen, openSidebar, signIn } from "./helpers.ts";
+import { importZip } from "./imports.ts";
 
 /**
  * The whole-workspace export on the whole stack (docs/design/workspace-export.md; decision 0120): a workspace with
@@ -24,14 +25,6 @@ const open = async (page: Page, name: "Import" | "Export") => {
   await openScreen(page, name);
   await page.getByRole("heading", { name, exact: true }).waitFor();
 };
-async function importZip(page: Page, zip: Buffer): Promise<void> {
-  await open(page, "Import");
-  await page.getByTestId("import-files").setInputFiles({ name: "team.zip", mimeType: "application/zip", buffer: zip });
-  await page.getByRole("button", { name: "Upload and read" }).click();
-  await expect(page.getByTestId("import-progress")).toHaveText(/^Read\./, { timeout: 60_000 });
-  await page.getByRole("button", { name: "Start the import" }).click();
-  await expect(page.getByTestId("import-made")).toBeVisible({ timeout: 60_000 });
-}
 /** Presses the screen's export button, waits, and downloads what it made. */
 async function exportZip(page: Page, button: string): Promise<{ name: string; zip: Buffer }> {
   await open(page, "Export");

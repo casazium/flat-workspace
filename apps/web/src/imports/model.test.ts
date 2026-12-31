@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { JobView, PreviewColumn, PreviewDatabase } from "./client.ts";
-import { bytes, canGo, columnOptions, destinationLine, exportLines, initialChoices, leftLabel, lookLines, madeLine, needsLook, progressLine, READING_LABELS, reimportLine, sampleAs, sourceKeyOf, startBody, takenLine, TYPE_LABELS, updatedLine, whyLabel } from "./model.ts";
+import { bytes, canGo, columnOptions, destinationLine, exportLines, initialChoices, leftLabel, lookLines, madeLine, messageOf, moreLine, needsLook, pastLine, progressLine, READING_LABELS, reimportLine, saidLine, sampleAs, sourceKeyOf, startBody, takenLine, toDecide, TYPE_LABELS, updatedLine, whyLabel, worthLine } from "./model.ts";
 
 /** What the import screen shows (M4 PR 3; decision 0062). */
 
@@ -73,9 +73,9 @@ describe("positive", () => {
 
   it("says where a job is, in each state", () => {
     expect(progressLine(job())).toBe("Uploaded 1.0 KB of 2.0 KB");
-    expect(progressLine(job({ state: "reading" }))).toBe("Reading your export…");
-    expect(progressLine(job({ state: "ready" }))).toMatch(/start the import/);
-    expect(progressLine(job({ state: "writing", progress: { batches: 12, done: 3 } }))).toBe("Writing part 4 of 12");
+    expect(progressLine(job({ state: "reading" }))).toBe("Reading your files…");
+    expect(progressLine(job({ state: "ready" }))).toBe("Read, and waiting to be started.");
+    expect(progressLine(job({ state: "writing", progress: { batches: 12, done: 3 } }))).toBe("Moved part 3 of 12");
     expect(progressLine(job({ state: "done" }))).toBe("Imported.");
     expect(progressLine(job({ state: "failed" }))).toBe("The import stopped.");
     expect(progressLine(job({ state: "cancelled" }))).toBe("The import was cancelled.");
@@ -203,11 +203,17 @@ describe("edge cases", () => {
   });
 
   it("shows the first and last parts of a write, and a write not yet counted", () => {
-    expect(progressLine(job({ state: "writing", progress: { batches: null, done: 0 } }))).toBe("Writing…");
-    expect(progressLine(job({ state: "writing", progress: { batches: 0, done: 0 } }))).toBe("Writing…");
-    expect(progressLine(job({ state: "writing", progress: { batches: 1, done: 0 } }))).toBe("Writing part 1 of 1");
-    expect(progressLine(job({ state: "writing", progress: { batches: 3, done: 3 } }))).toBe("Writing part 3 of 3");
-    expect(progressLine(job({ state: "writing", progress: { batches: 1200, done: 999 } }))).toBe("Writing part 1,000 of 1,200");
+    expect(progressLine(job({ state: "writing", progress: { batches: null, done: 0 } }))).toBe("Getting started…");
+    expect(progressLine(job({ state: "writing", progress: { batches: 0, done: 0 } }))).toBe("Getting started…");
+    expect(progressLine(job({ state: "writing", progress: { batches: 1, done: 0 } }))).toBe("Getting started…");
+    expect(progressLine(job({ state: "writing", progress: { batches: 3, done: 3 } }))).toBe("Moved part 3 of 3");
+    expect(progressLine(job({ state: "writing", progress: { batches: 1200, done: 999 } }))).toBe("Moved part 999 of 1,200");
+  });
+
+  it("says nothing of updates on a first import, whose server counts none of anything", () => {
+    const counts = { pages: 2, databases: 0, rows: 0, attachments: 0 };
+    expect(updatedLine({ counts, left: [], updated: { pages: 0, rows: 0 }, unchanged: 0 })).toBeNull();
+    expect(updatedLine({ counts, left: [], updated: { pages: 0, rows: 0 }, unchanged: 1 })).toBe("Updated nothing; 1 unchanged.");
   });
 
   it("counts nothing made", () => {
@@ -272,5 +278,92 @@ describe("edge cases", () => {
 
   it("has words for a reason a newer server gives", () => {
     expect(whyLabel("moons" as never)).toBe("it was changed");
+  });
+});
+
+describe("positive", () => {
+  const moved = (pages: number, rows: number, ofPages: number, ofRows: number) => job({ state: "writing", progress: { batches: 9, done: 2 }, result: { counts: { pages: 0, databases: 0, rows: 0, attachments: 0 }, left: [], moved: { pages, rows, ofPages, ofRows } } });
+
+  it("says how far an import is in pages and rows (decision 0198)", () => {
+    expect(progressLine(moved(120, 0, 1010, 5000))).toBe("Moved 120 of 1,010 pages and 0 of 5,000 rows");
+    expect(progressLine(moved(1, 0, 1, 0))).toBe("Moved 1 of 1 page");
+    expect(progressLine(moved(0, 1, 0, 3))).toBe("Moved 1 of 3 rows");
+  });
+
+  it("says why a page is worth opening", () => {
+    const w = { id: "p", title: "P", kind: "page" as const, links: 0, tables: 0, changed: 0, rows: 0 };
+    expect(worthLine({ ...w, links: 12, tables: 2, changed: 3 })).toBe("3 things changed on the way, 12 links to other pages, 2 tables");
+    expect(worthLine({ ...w, links: 1, tables: 1, changed: 1 })).toBe("1 thing changed on the way, 1 link to another page, 1 table");
+    expect(worthLine({ ...w, kind: "database", rows: 5000 })).toBe("5,000 rows");
+  });
+
+  it("has something to decide for a folder, an unsure column, or one that reads another way", () => {
+    expect(toDecide(database())).toBe(false);
+    expect(toDecide(database({ folder: true }))).toBe(true);
+    expect(toDecide(database({ columns: [column({ index: 1, confidence: "needs-confirmation" })] }))).toBe(true);
+    expect(toDecide(database({ columns: [column({ index: 1, readings: ["date-dmy"] })] }))).toBe(true);
+  });
+
+  it("starts from the choices saved before, and the server's for a table they don't mention", () => {
+    const two = [database(), database({ id: "d2" })];
+    const draft = { databases: { d1: { title: null, columns: ["text", "text", "inferred"] as never } }, beside: [] };
+    expect(initialChoices(two, draft)).toEqual({ d1: { title: null, columns: { 0: "text", 1: "text", 2: "text" } }, d2: { title: 0, columns: { 0: "text", 1: "number", 2: "text" } } });
+  });
+
+  it("says of a step that's over what can be done about it", () => {
+    const where = "in your Private pages";
+    expect(pastLine(job(), where, true)).toMatch(/^“Export” will be put in your Private pages, and its files are being uploaded\. .*cancel it and start again\.$/);
+    expect(pastLine(job(), where, false)).toMatch(/and not all its files have arrived\./);
+    for (const state of ["reading", "ready"] as const) expect(pastLine(job({ state }), where, false)).toMatch(/its files are uploaded\. To change either, cancel it/);
+    expect(pastLine(job({ state: "writing" }), where, false)).toMatch(/can't be changed now\.$/);
+    expect(pastLine(job({ state: "done" }), where, false)).toMatch(/^“Export” was put in your Private pages\. That import is over/);
+  });
+});
+
+describe("negative", () => {
+  it("has nothing to decide where nothing would come of it", () => {
+    const unsure = column({ index: 1, readings: ["date-dmy"] });
+    expect(toDecide(database({ refused: "too many rows", columns: [unsure] }))).toBe(false);
+    // Imported before: it stays as it is.
+    expect(toDecide(database({ fixed: true, columns: [{ ...unsure, written: "date" }] }))).toBe(false);
+    expect(toDecide(database({ folder: true, fixed: true, choice: { title: null, columns: [], as: "pages" }, columns: [unsure] }))).toBe(false);
+    // The column its row titles come from is text whatever it could be.
+    expect(toDecide(database({ choice: { title: 1, columns: [] }, columns: [unsure] }))).toBe(false);
+    // Every reading gives the same values.
+    expect(needsLook(column({ type: "number", readings: ["number-comma"], alike: true }))).toBe(false);
+  });
+
+  it("still points at an unsure column whose readings are alike", () => {
+    expect(needsLook(column({ confidence: "needs-confirmation", readings: ["number-comma"], alike: true }))).toBe(true);
+  });
+
+  it("says nothing aloud of another member's import, or one that stopped or was taken back", () => {
+    expect(saidLine(job({ state: "writing", mine: false }))).toBe("");
+    expect(saidLine(job({ state: "done", takenBack: { at: "", pages: 1, databases: 0, rows: 0, stayed: 0 } }))).toBe("");
+    expect(saidLine(job({ state: "cancelled" }))).toBe("");
+    expect(saidLine(job({ state: "done" }))).toBe("The import is done.");
+  });
+});
+
+describe("edge cases", () => {
+  it("counts an import that only brings records up to date by its parts", () => {
+    const none = { counts: { pages: 0, databases: 0, rows: 0, attachments: 0 }, left: [], moved: { pages: 0, rows: 0, ofPages: 0, ofRows: 0 } };
+    expect(progressLine(job({ state: "writing", progress: { batches: 2, done: 1 }, result: none }))).toBe("Moved part 1 of 2");
+  });
+
+  it("has no reason for a page that's only one of a few", () => {
+    expect(worthLine({ id: "p", title: "P", kind: "page", links: 0, tables: 0, changed: 0, rows: 0 })).toBe("");
+  });
+
+  it("counts what isn't named, with and without names beside it", () => {
+    const fix = { label: "x", plain: null, count: 1, pages: [], files: [], more: 0 };
+    expect(moreLine(fix)).toBeNull();
+    expect(moreLine({ ...fix, more: 1 })).toBe("1 file");
+    expect(moreLine({ ...fix, more: 1200, files: ["a.md"] })).toBe("and 1,200 more");
+  });
+
+  it("says what went wrong, whatever was thrown", () => {
+    expect(messageOf(new Error("no"))).toBe("no");
+    expect(messageOf("plain")).toBe("plain");
   });
 });

@@ -611,8 +611,23 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
 .import-screen h2 { font-size: 18px; margin: 24px 0 8px; }
 .import-destination { border: 0; padding: 0; margin: 16px 0; display: grid; gap: 6px; }
 .import-destination legend { font-weight: 600; margin-bottom: 6px; }
+.import-screen h3 { font-size: 16px; margin: 20px 0 6px; }
+.import-steps { display: flex; flex-wrap: wrap; gap: 6px 8px; list-style: none; margin: 12px 0 20px; padding: 0; font-size: 12px; color: var(--muted); }
+.import-steps li { display: flex; align-items: center; gap: 4px; }
+.import-steps .step-number { display: inline-grid; place-items: center; width: 18px; height: 18px; border: 1px solid var(--control); border-radius: 50%; }
+.import-steps .over .step-number { background: var(--hover); }
+.import-steps .now { color: var(--ink); font-weight: 600; }
+.import-steps .now .step-number { background: var(--accent); border-color: var(--accent); color: var(--paper); }
+.import-audience { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid var(--control); border-radius: 8px; cursor: pointer; }
+.import-audience:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.import-audience > span { display: grid; gap: 2px; }
+.import-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.import-help { margin: 24px 0; }
+.import-rest { margin: 16px 0; }
+.import-rest > summary { cursor: pointer; padding: 6px 0; }
+.import-where { overflow-wrap: anywhere; }
 .import-picked input { width: min(100%, 360px); }
-.import-job progress { width: 100%; }
+.import-screen progress { width: 100%; }
 .import-table { margin: 16px 0 24px; }
 .import-table h3 { font-size: 16px; margin: 0 0 6px; }
 .import-columns { border-collapse: collapse; width: 100%; margin-top: 8px; }
@@ -624,7 +639,9 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
 .import-screen [tabindex="-1"]:focus { outline: none; }
 .import-left li, .import-earlier li { overflow-wrap: anywhere; }
 .import-earlier button { overflow-wrap: anywhere; text-align: left; }
-@media (max-width: 720px) { .import-earlier button, .import-back button, .import-job button.link { min-height: 44px; } }
+@media (max-width: 720px) { .import-earlier button, .import-back button, .import-screen button.link, .import-rest > summary { min-height: 44px; }
+  /* Six names don't fit: the numbers do, with this step's name. */
+  .import-steps li:not(.now) .step-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
 .import-made .tag { margin-left: 6px; }
 .import-screen .tag { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0 4px; }
 /* Comments (M5 PR 1): a column beside the page's text, under it on narrow screens. */
@@ -756,7 +773,7 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
   /* min-width 0: what's wide (a table, an import's columns) scrolls inside itself, never the page. */
   .main { min-width: 0; padding: 0 16px 64px; padding-bottom: max(64px, env(safe-area-inset-bottom)); }
   .import-table { overflow-x: auto; }
-  .import-table select, .import-destination select { max-width: 100%; }
+  .import-table select, .import-under select { max-width: 100%; }
   /* .sidebar, not .sidebar.drawer: the stylesheet goes to one column the moment the window narrows, before the app
      re-renders and adds .drawer, and the list mustn't push the page down meanwhile (a turned phone's jump). */
   .sidebar {

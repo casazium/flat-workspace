@@ -12,6 +12,7 @@ import { Malware, recordVerdict, ScannerDown, SCANNING_OFF, TooManyScans, type S
 import { applyUpload, type Result as OpResult } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
 import { lockWorkspaces } from "../upload/store.ts";
+import { afterImport, movedBy, namedIn, renamed, type After, type Moved } from "./after.ts";
 import { recordMade } from "./back.ts";
 import type { Bodies, Replaced } from "./bodies.ts";
 import { HIDDEN_ITEMS_SQL, recordKey } from "./earlier.ts";
@@ -44,6 +45,7 @@ export type WriteDeps = {
   scanning?: Scanning;
   /** Told of each file left out for malware, for the log: never the file's name or bytes. */
   found?: (finding: { workspaceId: string; hash: string; signature: string; jobId: string }) => void;
+  log?: (message: string, error?: unknown) => void;
 };
 
 /** How long an import waits for the malware scanner, without a batch written, before it gives up (M7 PR 6c). */
@@ -262,8 +264,8 @@ async function replaceBodies(deps: WriteDeps, actor: string, batch: Batch, left:
         : await deps.bodies.replace({ pageId: r.pageId, userId: actor, expected: r.expected, doc: r.doc, hash: r.hash });
     outcomes.set(r.pageId, outcome);
     if (r.titleKept && (outcome.outcome === "replaced" || outcome.outcome === "same")) left.push({ path: r.path, what: "page", why: TITLE_KEPT });
-    if (outcome.outcome === "edited") left.push({ path: r.path, what: "page", why: "it was changed here and in the export; it's left as it is" });
-    if (outcome.outcome === "refused") left.push({ path: r.path, what: "page", why: `it couldn't be updated: ${outcome.reason}` });
+    if (outcome.outcome === "edited") left.push({ path: r.path, what: "page", why: "it was changed here and in the export; it's left as it is", asItWas: true });
+    if (outcome.outcome === "refused") left.push({ path: r.path, what: "page", why: `it couldn't be updated: ${outcome.reason}`, asItWas: true });
   }
   return outcomes;
 }
@@ -328,7 +330,7 @@ export async function inTransaction<T>(pool: pg.Pool, work: (db: pg.PoolClient) 
 }
 
 /** Writes one batch, as `index` of the plan; throws Stopped or Refused, or whatever went wrong. */
-async function writeBatch(deps: WriteDeps, job: Job, plan: Plan, index: number, sources: () => Promise<ReadonlyMap<string, Source>>): Promise<void> {
+async function writeBatch(deps: WriteDeps, job: Job, plan: Plan, moved: Moved, index: number, sources: () => Promise<ReadonlyMap<string, Source>>): Promise<void> {
   const { pool, files, quotaBytes } = deps;
   const batch: Batch = plan.batches[index]!;
   const actor = job.createdBy;
@@ -442,6 +444,7 @@ async function writeBatch(deps: WriteDeps, job: Job, plan: Plan, index: number, 
       counts: before?.counts ?? plan.counts,
       left: [...(before?.left ?? []), ...left],
       updated: { pages: (before?.updated?.pages ?? 0) + replaced, rows: (before?.updated?.rows ?? 0) + patched },
+      moved,
     };
     await db.query("UPDATE app.import_job SET cursor = cursor + 1, recorded = recorded + 1, result = $2, updated_at = now(), scanner_waiting_since = NULL WHERE id = $1", [job.id, result]);
   };
@@ -480,13 +483,14 @@ export async function planOf(raw: RawFiles, job: Job): Promise<Plan> {
 export async function writeJob(deps: WriteDeps, job: Job): Promise<void> {
   const { pool, raw } = deps;
   const plan = await planOf(raw, job);
+  const moved = movedBy(plan.batches);
   let opened: Promise<ReadonlyMap<string, Source>> | null = null;
   const sources = () => (opened ??= sourcesOf(pool, raw, job));
   for (let index = job.cursor; index < plan.batches.length; index++) {
     if (deps.stopping?.() === true) return;
     await deps.renew?.();
     try {
-      await writeBatch(deps, job, plan, index, sources);
+      await writeBatch(deps, job, plan, moved[index]!, index, sources);
     } catch (error) {
       if (error instanceof Stopped) return;
       if (error instanceof ScannerDown) {
@@ -508,6 +512,10 @@ export async function writeJob(deps: WriteDeps, job: Job): Promise<void> {
       throw error;
     }
   }
+  // Read again rather than held since the plan was made: a large export's pages needn't be in memory twice meanwhile.
+  // What to look at afterwards is a help, not the import: without it, everything written still counts as done.
+  const lost = (error: unknown) => (deps.log?.(`imports: job ${job.id} is done, without what to look at`, error), null);
+  const bundle = plan.places === undefined ? null : await raw.loadBundle(job.id).catch(lost);
   await inTransaction(pool, async (db) => {
     // Under the lock a deletion for good takes: it finds the result written, or has gone before the names are read.
     await lockWorkspaces(db, [job.workspaceId]);
@@ -517,8 +525,15 @@ export async function writeJob(deps: WriteDeps, job: Job): Promise<void> {
     const counts = { ...plan.counts, attachments: plan.counts.attachments - during.filter((l) => l.what === "attachment").length };
     const updated = done.rows[0]?.result?.updated ?? { pages: 0, rows: 0 };
     // What it made is named as it is now: a page renamed here kept its name, and one deleted for good isn't named.
-    const names = new Map((await db.query<{ id: string; title: string }>("SELECT id, title FROM app.page WHERE id = ANY($1)", [plan.top.map((t) => t.id)])).rows.map((r) => [r.id, r.title]));
-    const top = plan.top.flatMap((t) => (names.has(t.id) ? [{ ...t, title: names.get(t.id)! }] : []));
-    await transition(db, job.id, ["writing"], "done", { result: { counts, left: [...plan.left, ...during], top, updated, unchanged: plan.changes.unchanged } });
+    const kept = new Set(during.filter((l) => l.asItWas === true).map((l) => l.path));
+    let after: Partial<After> = {};
+    try {
+      if (bundle !== null) after = afterImport(bundle, plan.places!, kept);
+    } catch (error) {
+      lost(error);
+    }
+    const result: Result = { counts, left: [...plan.left, ...during], top: plan.top, updated, unchanged: plan.changes.unchanged, ...after };
+    const names = new Map((await db.query<{ id: string; title: string }>("SELECT id, title FROM app.page WHERE id = ANY($1)", [namedIn(result)])).rows.map((r) => [r.id, r.title]));
+    await transition(db, job.id, ["writing"], "done", { result: renamed(result, names) });
   });
 }

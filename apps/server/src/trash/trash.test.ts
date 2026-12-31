@@ -160,13 +160,16 @@ describe("positive", () => {
     const other = await page(w.ws, { title: "Other" });
     const top = [{ id: w.top, title: "Launch plan", kind: "page" }, { id: other, title: "Other", kind: "page" }];
     const job = () => id("j").padEnd(18, "0");
-    const [both, only, none] = [job(), job(), job()];
-    for (const [job, result] of [[both, { counts: { pages: 2 }, left: [], top }], [only, { top: [top[0]] }], [none, null]] as const) {
+    const [both, only, none, picked] = [job(), job(), job(), job()];
+    // Named only among the pages picked out of it (decision 0198).
+    const look = [{ ...top[0], links: 2, tables: 0, changed: 0, rows: 0 }];
+    const fix = [{ label: "Pictures", plain: null, count: 3, pages: top, files: ["a.md"], more: 0 }];
+    for (const [job, result] of [[both, { counts: { pages: 2 }, left: [], top }], [only, { top: [top[0]] }], [none, null], [picked, { top: [], look, fix }]] as const) {
       await pool.query("INSERT INTO app.import_job (id, workspace_id, destination, source_key, state, result) VALUES ($1, $2, 'top', $1, 'done', $3)", [job, w.ws, result]);
     }
     await deleteForGood(pool, w.me, w.top, (await lookAtPage(pool, w.me, w.top)).mark);
     const results = new Map((await pool.query<{ id: string; result: unknown }>("SELECT id, result FROM app.import_job WHERE workspace_id = $1", [w.ws])).rows.map((r) => [r.id, r.result]));
-    expect(results).toEqual(new Map<string, unknown>([[both, { counts: { pages: 2 }, left: [], top: [top[1]] }], [only, { top: [] }], [none, null]]));
+    expect(results).toEqual(new Map<string, unknown>([[both, { counts: { pages: 2 }, left: [], top: [top[1]] }], [only, { top: [] }], [none, null], [picked, { top: [], look: [], fix: [{ ...fix[0], pages: [top[1]] }] }]]));
   });
 });
 

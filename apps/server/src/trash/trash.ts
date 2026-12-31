@@ -1,6 +1,7 @@
 import { authorize, may, pageAccess, roleOf, subtree, viewOf, type AccessView, type Page, type World } from "@workspace/access";
 import { createHash, randomUUID } from "node:crypto";
 import type pg from "pg";
+import { namedIn, withoutPages, type Naming } from "../imports/after.ts";
 import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
 import { loadWorld } from "../upload/store.ts";
@@ -174,11 +175,10 @@ export async function deleteForGood(pool: pg.Pool, actor: Actor, pageId: string,
           if (result!.status !== "applied") throw new Error(`deleting a page for good was ${result!.status}: ${result!.reason ?? ""}`);
           await db.query("INSERT INTO app.page_deletion (workspace_id, user_id, page_id, pages, at) VALUES ($1, $2, $3, $4, $5)", [actor.workspaceId, actor.userId, pageId, ids.length, new Date(now)]);
           // An import's result names the pages it made at its top, for 30 days after it.
-          await db.query(
-            `UPDATE app.import_job j SET result = jsonb_set(j.result, '{top}', coalesce((SELECT jsonb_agg(t.made ORDER BY t.n) FROM jsonb_array_elements(j.result -> 'top') WITH ORDINALITY AS t(made, n) WHERE NOT (t.made ->> 'id' = ANY($2))), '[]'))
-              WHERE j.workspace_id = $1 AND EXISTS (SELECT 1 FROM jsonb_array_elements(j.result -> 'top') AS t(made) WHERE t.made ->> 'id' = ANY($2))`,
-            [actor.workspaceId, ids],
-          );
+          const gone = new Set(ids);
+          for (const { id, result } of (await db.query<{ id: string; result: Naming }>("SELECT id, result FROM app.import_job WHERE workspace_id = $1 AND result IS NOT NULL ORDER BY id FOR UPDATE", [actor.workspaceId])).rows) {
+            if (namedIn(result).some((page) => gone.has(page))) await db.query("UPDATE app.import_job SET result = $2 WHERE id = $1", [id, withoutPages(result, gone)]);
+          }
         },
       },
     );

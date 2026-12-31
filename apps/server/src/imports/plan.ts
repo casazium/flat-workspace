@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { MAX_TITLE } from "../upload/changes.ts";
 import { MAX_ROWS } from "../upload/databases.ts";
 import { hashOp, type Op, type Table } from "../upload/parse.ts";
+import type { Place } from "./after.ts";
 import type { OursChoices } from "./ours.ts";
 
 /**
@@ -119,12 +120,22 @@ export type Batch = { ops: Op[]; bodies: BodyWrite[]; attachments: AttachmentWri
   /** Formulas an export had turned off, kept off: no op turns one off, as only an admin may (decision 0119). */
   disabled?: string[] };
 /** Something the bundle had that this job won't write, and why, for the result report. */
-export type Left = { path: string; what: "page" | "database" | "attachment"; why: string };
+export type Left = { path: string; what: "page" | "database" | "attachment"; why: string;
+  /** The page is as it was here: nothing of the export's went into it. Others named here were written, but for something. */
+  asItWas?: true };
 /** A page or database the job puts straight under its destination, for the result's links. */
 export type Made = { id: string; title: string; kind: "page" | "database" };
 /** What a re-import found already there: unchanged items skipped, and changes it will try to write. */
 export type Changes = { unchanged: number; pages: number; rows: number };
-export type Plan = { batches: Batch[]; left: Left[]; counts: { pages: number; databases: number; rows: number; attachments: number }; changes: Changes; top: Made[] };
+export type Plan = {
+  batches: Batch[];
+  left: Left[];
+  counts: { pages: number; databases: number; rows: number; attachments: number };
+  changes: Changes;
+  top: Made[];
+  /** By path in the export: where each file went. An export of ours has none (decision 0119). */
+  places?: Map<string, Place>;
+};
 
 const hashed = (jobId: string, id: string, length: number): string => createHash("sha256").update(`${jobId}\u0000${id}`).digest("base64url").slice(0, length);
 /** Ids in the workspace for the importer's ids: pages and rows like the app's own, properties as the schema requires. */
@@ -440,6 +451,7 @@ export function planImport(jobId: string, bundle: ImportBundle, choices: Choices
   const counts = { pages: 0, databases: 0, rows: 0, attachments: 0 };
   const changes: Changes = { unchanged: 0, pages: 0, rows: 0 };
   const top: Made[] = [];
+  const places = new Map<string, Place>();
   const stored = new Set<string>();
   const beside = new Set(choices.beside ?? []);
   const pageRow = (id: string, parentId: string | null, title: string, sortKey: string, kind: "page" | "database" | "row") =>
@@ -482,10 +494,13 @@ export function planImport(jobId: string, bundle: ImportBundle, choices: Choices
     if (batch.bodies.length + batch.replaces.length >= BATCH_PAGES) flush();
     const item = earlierOf(page.id, "page");
     if (page.parentId === null) top.push({ id: idFor(page.id), title: cut(page.title, MAX_TITLE), kind: "page" });
+    const placed = { id: idFor(page.id), title: cut(page.title, MAX_TITLE), kind: "page" as const };
     if (item !== undefined && unchanged(item, page)) {
+      places.set(page.path, { ...placed, wrote: false });
       changes.unchanged++;
       continue;
     }
+    places.set(page.path, { ...placed, wrote: true });
     if (item !== undefined && !beside.has(page.path)) {
       replace(page, item, bodyOf(page, item.pageId, true));
       continue;
@@ -496,6 +511,7 @@ export function planImport(jobId: string, bundle: ImportBundle, choices: Choices
     const title = item === undefined ? page.title : `${page.title} (imported again)`;
     const doc = bodyOf(page, id, true);
     const bodyHash = bodyHashOf(doc);
+    if (item !== undefined) places.set(page.path, { id, title: cut(title, MAX_TITLE), kind: "page", wrote: true });
     batch.ops.push(pageRow(id, parent, title, keyUnder(parent), "page"));
     batch.bodies.push({ pageId: id, doc, hash: bodyHash });
     if (item === undefined) batch.items.push({ path: page.path, kind: "page", pageId: id, sourceHash: page.sourceHash, outputHash: page.outputHash, bodyHash, title: cut(title, MAX_TITLE) });
@@ -512,7 +528,9 @@ export function planImport(jobId: string, bundle: ImportBundle, choices: Choices
     const item = earlierOf(database.id, "database");
     const id = idFor(database.id);
     if (database.parentId === null) top.push({ id, title: cut(database.name, MAX_TITLE), kind: "database" });
-    if (item !== undefined && unchanged(item, database)) {
+    const asBefore = item !== undefined && unchanged(item, database);
+    places.set(database.path, { id, title: cut(database.name, MAX_TITLE), kind: "database", rows: database.rows.length, wrote: !asBefore });
+    if (asBefore) {
       changes.unchanged++;
       continue;
     }
@@ -595,6 +613,7 @@ export function planImport(jobId: string, bundle: ImportBundle, choices: Choices
           created.push(pageRow(rowId, id, title, keyUnder(id), "row"));
           values.push(op("row_values", rowId, { database_id: id, cells }, `row.${rowId}`));
           if (page !== null) {
+            places.set(page.path, { id: rowId, title, kind: "page", row: true, wrote: true });
             const doc = bodyOf(page, rowId, false);
             const bodyHash = bodyHashOf(doc);
             batch.bodies.push({ pageId: rowId, doc, hash: bodyHash });
@@ -615,7 +634,9 @@ export function planImport(jobId: string, bundle: ImportBundle, choices: Choices
         }
         if (page !== null) {
           const pageItem = earlierOf(source.id, "page");
-          if (pageItem !== undefined && !unchanged(pageItem, page)) replace(page, pageItem, bodyOf(page, was.pageId, false));
+          const replaced = pageItem !== undefined && !unchanged(pageItem, page);
+          places.set(page.path, { id: was.pageId, title, kind: "page", row: true, wrote: replaced });
+          if (replaced) replace(page, pageItem, bodyOf(page, was.pageId, false));
         }
         if (changed.length === 0 && (page === null || earlierOf(source.id, "page") === undefined || unchanged(earlierOf(source.id, "page")!, page))) changes.unchanged++;
         // Cells of columns left out this time stay recorded as they were written.
@@ -637,7 +658,7 @@ export function planImport(jobId: string, bundle: ImportBundle, choices: Choices
     if (item.trashed || bundle.pages.some((p) => p.path === path) || bundle.databases.some((d) => d.path === path)) continue;
     left.push({ path, what: item.kind, why: "it's no longer in the export; it's kept" });
   }
-  return { batches, left, counts, changes, top };
+  return { batches, left, counts, changes, top, places };
 }
 
 /** Whether a page uses an attachment: one not stored this time is then a skipped page's, stored before. */
