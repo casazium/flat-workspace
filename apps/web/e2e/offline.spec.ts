@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, editor, madePage, networkSwitch, newWorkspace, openScreen, openSidebar, pageAction, saved, signIn, startNew, type } from "./helpers.ts";
+import { closeContexts, editor, madePage, networkSwitch, newContext, newWorkspace, openScreen, openSidebar, pageAction, saved, signIn, startNew, type } from "./helpers.ts";
 import { inviteFrom, ownerAndGuest, query, shareWithGus, sidebar, titledPage, visit } from "./sharing.ts";
 
 /**
@@ -360,3 +360,43 @@ async function textComesBack(gus: Page, owner: Page, planId: string, because: st
   await notice.getByRole("button", { name: "Dismiss" }).click();
   await expect(notice).toHaveCount(0);
 }
+
+/** Decision 0197: with nothing saved on the device, the app says so and opens by itself; an installed one has no reload. */
+test.describe("can't open", () => {
+  test("opened with no network while signed out, the app says so, and asks to sign in once it's back, with no reload", async ({ browser, browserName }) => {
+    test.skip(browserName === "webkit", "Playwright's WebKit doesn't run service workers");
+    const context = await newContext(browser);
+    const page = await context.newPage();
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
+    await context.setOffline(true);
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Can't connect" })).toBeVisible();
+    await expect(page.getByText("no pages are saved on this device")).toBeVisible();
+    await page.evaluate(() => Object.assign(window, { sameLoad: true }));
+    // Still offline: the button tries, and the screen stays.
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByRole("main").getByRole("status")).toHaveText("Still can't open.");
+    await expect(page.getByRole("heading", { name: "Can't connect" })).toBeVisible();
+    await context.setOffline(false);
+    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+    expect(await page.evaluate(() => "sameLoad" in window)).toBe(true);
+  });
+
+  test("a server that fails is said, and Try again opens the workspace once it answers", async ({ browser }) => {
+    const { invite } = newWorkspace(true);
+    // Without the service worker: in WebKit, a page it controls asks past `page.route`.
+    const { page } = await signIn(browser, invite, "Ada", undefined, undefined, { serviceWorkers: "block" });
+    await page.route("**/api/account", (route) => route.fulfill({ status: 503, json: { error: "down for a moment" } }));
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Can't open the workspace" })).toBeVisible();
+    await expect(page.getByText("down for a moment")).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.unroute("**/api/account");
+    await page.getByRole("button", { name: "Try again" }).click();
+    await openSidebar(page);
+    await expect(page.getByRole("link", { name: /Welcome/ })).toBeVisible();
+  });
+});
