@@ -5,7 +5,7 @@ import { findSettingsLink, settingsLink, settingsListed } from "../ui/testing.ts
 import type { Imports, JobView } from "../imports/client.ts";
 import type { Account } from "./api.ts";
 import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
-import { IMPORT_PATH, SETTINGS_PATH } from "./settings.ts";
+import { IMPORT_PATH, MEMBERS_PATH, SETTINGS_PATH } from "./settings.ts";
 import { Workspace } from "./Workspace.tsx";
 
 /** The import screen in the workspace (M4 PR 3): its sidebar link and route, for members only, with the places to import under. */
@@ -40,9 +40,9 @@ describe("positive", () => {
     await screen.findByRole("heading", { name: "Import" });
     expect(settingsLink("Import")!.getAttribute("aria-current")).toBe("page");
     expect(calls).toEqual(["list"]);
-    fireEvent.click(screen.getByLabelText(/Under a page/));
-    const options = within(screen.getByLabelText("Page to import under")).getAllByRole("option").map((o) => o.textContent);
-    expect(options).toEqual(["Alpha"]);
+    fireEvent.click(await screen.findByLabelText(/^The team/));
+    const options = within(screen.getByLabelText(/^Put them/)).getAllByRole("option").map((o) => o.textContent);
+    expect(options).toEqual(["at the top level of the workspace", "under Alpha"]);
   });
 
   it("follows an open import, with a link back to what it made", async () => {
@@ -62,8 +62,13 @@ describe("positive", () => {
       finishedAt: null,
     };
     setup("owner", IMPORT_PATH, [done]);
-    await screen.findByText("Writing part 2 of 4");
+    await screen.findByText("Moved part 1 of 4");
     expect(screen.getByText(/under “Alpha”/)).toBeTruthy();
+    cleanup();
+    // Once it's done, on to the people it's for.
+    const { visited } = setup("owner", IMPORT_PATH, [{ ...done, state: "done", result: { counts: { pages: 1, databases: 0, rows: 0, attachments: 0 }, left: [] } }]);
+    fireEvent.click(await screen.findByRole("button", { name: "Invite people" }));
+    expect(visited).toEqual([MEMBERS_PATH]);
   });
 });
 

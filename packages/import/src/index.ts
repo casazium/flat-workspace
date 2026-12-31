@@ -2,6 +2,7 @@ export { READER_VERSION, importWith, type ImportHost, type ImportOptions, type R
 export { importFiles, nodeHost } from "./node.ts";
 export { LIMITS, PROFILES, type SizeProfile } from "./limits.ts";
 export type * from "./types.ts";
+export type { ReasonCode } from "./reasons.ts";
 export { runCheck, type CheckResult } from "./archive/check.ts";
 // For the API's import jobs (M4 PR 2), which open an upload as the check does and find its attachments again to store them.
 export { openDrop } from "./archive/gather.ts";

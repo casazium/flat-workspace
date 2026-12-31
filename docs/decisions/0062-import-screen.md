@@ -39,7 +39,7 @@ PR 2 built import jobs behind an API. Members need a screen: drop an export, cho
 - **Offering every reading and letting the server refuse a misfit at start**: the member would learn of a misfit only after choosing it. Listing only readings that fit means every option shown works.
 - **Guessing day or month first from the values**: 01/02/2024 is ambiguous, and a wrong guess silently moves every date. When both fit, both are offered and the member chooses; when only one fits (a 25 in the first place), only that one is offered.
 - **Streaming progress (server-sent events)**: polling once a second is enough for a job measured in seconds to minutes, and works through every proxy.
-- **A wizard over several pages**: one screen keeps the report, the choices and the start together, and a reload lands in the same place.
+- **A wizard over several pages**: one screen keeps the report, the choices and the start together, and a reload lands in the same place. ([Decision 0198](0198-the-import-in-steps.md) changed this: the screen now shows one step at a time, and a reload still lands in the same place.)
 
 ## Consequences
 

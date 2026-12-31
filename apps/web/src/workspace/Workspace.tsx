@@ -1943,6 +1943,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
                 <ImportScreen
                   imports={imports}
                   manager={manager}
+                  invite={() => navigate(MEMBERS_PATH)}
                   places={[...pages.map((p) => ({ p, private: false })), ...privatePages.map((p) => ({ p, private: true }))]
                     .filter(({ p }) => p.kind === undefined && p.trashedAt === null)
                     .map(({ p, private: inPrivate }) => ({ id: p.id, title: pageTitle(p), private: inPrivate }))}

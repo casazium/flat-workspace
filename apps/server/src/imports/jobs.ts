@@ -1,9 +1,10 @@
 import type { Role } from "@workspace/access";
 import { loadPageAccess } from "@workspace/db/access";
-import { checkReport, folderDatabases, LIMITS, readingsFor, type CheckReport, type ImportBundle, type ImportDatabase, type ImportReport, type ReadingKey, type ReadWorkspace } from "@workspace/import";
+import { checkReport, folderDatabases, LIMITS, readCell, readingsFor, type CheckReport, type ImportBundle, type ImportDatabase, type ImportReport, type ReadingKey, type ReadWorkspace } from "@workspace/import";
 import { randomBytes } from "node:crypto";
 import type pg from "pg";
 import { storageQuota } from "../plans/plans.ts";
+import type { Fix, Moved, Worth } from "./after.ts";
 import type { OursChoices } from "./ours.ts";
 import { databaseRefusal, defaultChoice, NO_EARLIER, type Choices, type ColumnChoice, type DatabaseChoice, type Earlier, type Left, type Made } from "./plan.ts";
 
@@ -45,6 +46,8 @@ export type PreviewColumn = {
   candidates: string[];
   note?: string;
   readings?: ReadingKey[];
+  /** Whichever of them is chosen, the cells are the same, so there's nothing to decide (decision 0198). */
+  alike?: true;
   samples?: string[];
   /** On a re-import, the type a column already written has in the workspace: it's read as before (decision 0063). */
   written?: string;
@@ -92,7 +95,15 @@ export type Result = {
   /** On a re-import: pages whose bodies and rows whose cells it changed, and what it found unchanged. */
   updated?: { pages: number; rows: number };
   unchanged?: number;
+  /** While it's being written: how far it is. */
+  moved?: Moved;
+  /** Once it's done: pages worth opening, and what to put right by hand (decision 0198). */
+  look?: Worth[];
+  fix?: Fix[];
 };
+
+/** What the member has chosen so far for an import that's ready to start, saved as they choose (decision 0198). */
+export type Draft = { databases: Record<string, DatabaseChoice>; beside: string[] };
 
 export type Job = {
   id: string;
@@ -105,6 +116,7 @@ export type Job = {
   problem: string | null;
   preview: Preview | null;
   choices: Choices | null;
+  draft: Draft | null;
   cursor: number;
   batches: number | null;
   result: Result | null;
@@ -119,7 +131,7 @@ export type Job = {
 };
 
 const COLUMNS = `id, workspace_id AS "workspaceId", created_by AS "createdBy", destination, parent_id AS "parentId", source_key AS "sourceKey", state,
-  problem, preview, choices, cursor, batches, result, created_at AS "createdAt", finished_at AS "finishedAt",
+  problem, preview, choices, draft, cursor, batches, result, created_at AS "createdAt", finished_at AS "finishedAt",
   changed_earlier AS "changedEarlier", recorded, taken_back AS "takenBack"`;
 
 export async function loadJob(db: pg.Pool | pg.ClientBase, id: string, lock = false): Promise<Job | null> {
@@ -249,7 +261,7 @@ export const ENDED_PREVIEW_SQL = "(CASE WHEN preview ? 'export' THEN jsonb_build
 export async function transition(db: pg.Pool | pg.ClientBase, jobId: string, from: readonly State[], to: State, set: { problem?: string; preview?: Preview; choices?: Choices; batches?: number; result?: Result } = {}): Promise<boolean> {
   const ended = to === "done" || to === "failed" || to === "cancelled";
   const moved = await db.query(
-    `UPDATE app.import_job SET state = $3, updated_at = now(), lease_until = NULL,
+    `UPDATE app.import_job SET state = $3, updated_at = now(), lease_until = NULL, draft = NULL,
        problem = coalesce($4, problem),
        preview = CASE WHEN $9 THEN ${ENDED_PREVIEW_SQL} ELSE coalesce($5, preview) END, choices = coalesce($6, choices), batches = coalesce($7, batches),
        result = coalesce($8, result), finished_at = CASE WHEN $9 THEN now() ELSE finished_at END
@@ -257,6 +269,16 @@ export async function transition(db: pg.Pool | pg.ClientBase, jobId: string, fro
     [jobId, from, to, set.problem ?? null, set.preview ?? null, set.choices ?? null, set.batches ?? null, set.result ?? null, ended],
   );
   return (moved.rowCount ?? 0) > 0;
+}
+
+/** Keeps the choices made so far, checked as those it starts with are; the last saved are the ones kept. */
+export async function saveDraft(pool: pg.Pool, job: Job, asked: { databases?: unknown; beside?: unknown }): Promise<Draft> {
+  const refuse = (state: State) => new ImportError(409, `this import is ${state}; its choices can't be changed now`);
+  if (job.state !== "ready" || job.preview === null) throw refuse(job.state);
+  const draft: Draft = { databases: confirmChoices(job.preview, asked.databases), beside: confirmBeside(job.preview, asked.beside) };
+  const kept = await pool.query("UPDATE app.import_job SET draft = $2, updated_at = now() WHERE id = $1 AND state = 'ready'", [job.id, draft]);
+  if (kept.rowCount === 0) throw refuse((await loadJob(pool, job.id))?.state ?? "cancelled");
+  return draft;
 }
 
 /** The preview the member confirms: the report, and each database with the choices it starts with. */
@@ -271,7 +293,21 @@ const SAMPLE_CHARS = 40;
 function readingsOf(database: ImportDatabase, index: number): ReadingKey[] {
   const column = database.columns[index]!;
   const same: ReadingKey | null = column.property.type === "number" && column.property.format === "plain" ? "number" : column.property.type === "date" ? "date-ymd" : null;
-  return readingsFor(database.rows.map((r) => r.raw[index] ?? "")).filter((key) => key !== same);
+  return readingsFor(cellsOf(database, index)).filter((key) => key !== same);
+}
+
+const cellsOf = (database: ImportDatabase, index: number): string[] => database.rows.map((r) => r.raw[index] ?? "");
+
+/** Whether every reading on offer gives each cell the value it would have anyway, as whole numbers read with a decimal comma do. */
+function readsAlike(database: ImportDatabase, index: number, readings: readonly ReadingKey[]): boolean {
+  const found = database.columns[index]!.property;
+  if (found.type !== "number" || found.format !== "plain") return false;
+  const cells = cellsOf(database, index);
+  const valueOf = (key: ReadingKey, cell: string) => {
+    const read = readCell(key, cell);
+    return read.ok ? read.value : undefined;
+  };
+  return readings.every((key) => cells.every((cell) => valueOf(key, cell) === valueOf("number", cell)));
 }
 
 /** The column's first few different cells, as written, cut short. */
@@ -288,17 +324,21 @@ function samplesOf(database: ImportDatabase, index: number): string[] {
 
 /** A table's columns as the preview shows them; on a re-import, those written before say how. */
 function columnsOf(d: ImportDatabase, written: ReadonlyMap<string, string>): PreviewColumn[] {
-  return d.columns.map((c, index) => ({
-    index,
-    name: c.property.name,
-    type: c.property.type,
-    confidence: c.confidence,
-    candidates: c.candidates,
-    ...(c.note === undefined ? {} : { note: c.note }),
-    readings: readingsOf(d, index),
-    samples: samplesOf(d, index),
-    ...(written.has(c.property.name) ? { written: written.get(c.property.name)! } : {}),
-  }));
+  return d.columns.map((c, index) => {
+    const readings = readingsOf(d, index);
+    return {
+      index,
+      name: c.property.name,
+      type: c.property.type,
+      confidence: c.confidence,
+      candidates: c.candidates,
+      ...(c.note === undefined ? {} : { note: c.note }),
+      readings,
+      ...(readings.length > 0 && readsAlike(d, index, readings) ? { alike: true as const } : {}),
+      samples: samplesOf(d, index),
+      ...(written.has(c.property.name) ? { written: written.get(c.property.name)! } : {}),
+    };
+  });
 }
 
 /**
@@ -437,10 +477,14 @@ export async function oursChoices(pool: pg.Pool, job: Job, userId: string, read:
 
 /** A job as the app shows it: never the raw files' contents, only their names and progress. */
 export function jobView(job: Job, files: readonly { path: string; size: number; received: number }[], userId: string | null = null, canTakeBack = false) {
+  const mine = userId !== null && job.createdBy === userId;
+  // An owner or admin sees another member's import to cancel it or take it back. The pages picked out of it, which may
+  // be deep in that member's Private pages, are for whoever ran it.
+  const { look: _look, fix: _fix, ...others } = job.result ?? ({} as Partial<Result>);
   return {
     id: job.id,
     /** Whether the asker started it: only they can upload to it and start it. */
-    mine: userId !== null && job.createdBy === userId,
+    mine,
     state: job.state,
     destination: job.destination,
     parentId: job.parentId,
@@ -449,7 +493,8 @@ export function jobView(job: Job, files: readonly { path: string; size: number; 
     files: { count: files.length, bytes: files.reduce((n, f) => n + f.size, 0), received: files.reduce((n, f) => n + f.received, 0), incomplete: files.filter((f) => f.received < f.size).map((f) => ({ path: f.path, size: f.size, received: f.received })) },
     progress: { batches: job.batches, done: job.cursor },
     preview: job.preview,
-    result: job.result,
+    draft: mine && job.state === "ready" ? job.draft : null,
+    result: mine || job.result === null ? job.result : others,
     createdAt: job.createdAt,
     finishedAt: job.finishedAt,
     canTakeBack,

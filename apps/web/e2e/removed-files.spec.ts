@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { writeZip } from "@workspace/import/testing/zip";
 import { closeContexts, editor, newContext, newWorkspace, openScreen, openSidebar, pageAction, saved, signIn } from "./helpers.ts";
+import { importZip } from "./imports.ts";
 import { query } from "./sharing.ts";
 import { E2E_DATABASE_URL } from "./stack.ts";
 
@@ -26,15 +27,6 @@ const zip = (words: string, other = "More.") =>
     ]),
   );
 
-async function importZip(page: Page, buffer: Buffer): Promise<void> {
-  await openScreen(page, "Import");
-  await page.getByRole("heading", { name: "Import", exact: true }).waitFor();
-  await page.getByTestId("import-files").setInputFiles({ name: "team.zip", mimeType: "application/zip", buffer });
-  await page.getByRole("button", { name: "Upload and read" }).click();
-  await expect(page.getByTestId("import-progress")).toHaveText(/^Read\./, { timeout: 60_000 });
-  await page.getByRole("button", { name: "Start the import" }).click();
-  await expect(page.getByTestId("import-made")).toBeVisible({ timeout: 60_000 });
-}
 const fileBlock = (page: Page) => editor(page).locator('[data-type="file"]');
 const image = (page: Page) => editor(page).locator('[data-type="image"]');
 async function openPlan(page: Page, words: string): Promise<void> {

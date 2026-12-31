@@ -1047,3 +1047,52 @@ describe("edge cases, a re-imported page's files (decision 0151)", () => {
     expect(await pagesOf(w.id)).toEqual([]);
   });
 });
+
+/** What to look at after a re-import (decision 0198). */
+const looked = (view: Record<string, any>) => (view["result"]["look"] as { title: string }[]).map((w) => w.title);
+
+describe("positive", () => {
+  it("names what a re-import wrote, under the name a page was given here, and nothing it left as it was", async () => {
+    const w = await workspace();
+    await imported(w.member, V1);
+    const plan = await page(w.id, "Plan");
+    await pool.query("UPDATE app.page SET title = 'Ours' WHERE id = $1", [plan.id]);
+    const view = await imported(w.member, { ...V1, "Notes/plan.md": "# Roadmap\n\nShip it.\n\n![gone](lost.png)" });
+    expect(view["result"]).toMatchObject({ updated: { pages: 1 } });
+    // Its name was kept, and its text was written.
+    expect(looked(view)).toEqual(["Ours"]);
+    expect(view["result"]["fix"]).toMatchObject([{ pages: [{ id: plan.id, title: "Ours" }] }]);
+  });
+});
+
+describe("negative", () => {
+  it("names no page it left alone: unchanged, or changed here too", async () => {
+    const w = await workspace();
+    await imported(w.member, V1);
+    const same = await imported(w.member, V1);
+    expect(same["result"]).toMatchObject({ look: [], fix: [] });
+    const v2 = { ...V1, "Notes/plan.md": "# Plan\n\nTheirs.\n\n![gone](lost.png)" };
+    const { id } = await ready(w.member, v2);
+    // Written in here after the preview, so it's found only as it is replaced.
+    const plan = await page(w.id, "Plan");
+    const edited = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Mine" }] }] };
+    expect((await bodies.replace({ pageId: plan.id, userId: w.member.userId, expected: (await bodyHashNow(pool, plan.id))!, doc: edited, hash: bodyHashOf(edited) })).outcome).toBe("replaced");
+    const view = await start(w.member, id);
+    expect(whys(view)).toContain("Notes/plan.md: it was changed here and in the export; it's left as it is");
+    expect(view["result"]).toMatchObject({ look: [], fix: [] });
+  });
+});
+
+describe("edge cases", () => {
+  it("names the copy imported beside a page changed here, not the page", async () => {
+    const w = await workspace();
+    await imported(w.member, V1);
+    const plan = await page(w.id, "Plan");
+    const edited = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Mine" }] }] };
+    await bodies.replace({ pageId: plan.id, userId: w.member.userId, expected: (await bodyHashNow(pool, plan.id))!, doc: edited, hash: bodyHashOf(edited) });
+    const { id } = await ready(w.member, { ...V1, "Notes/plan.md": "# Plan\n\nTheirs.\n\n![gone](lost.png)" });
+    const view = await start(w.member, id, { beside: ["Notes/plan.md"] });
+    expect(looked(view)).toEqual(["Plan (imported again)"]);
+    expect(view["result"]["fix"][0]["pages"]).toEqual([{ id: (await page(w.id, "Plan (imported again)")).id, title: "Plan (imported again)", kind: "page" }]);
+  });
+});

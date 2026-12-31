@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeZip } from "@workspace/import/testing/zip";
 import { closeContexts, editor, openScreen, openSidebar, saved } from "./helpers.ts";
+import { importZip } from "./imports.ts";
 import { ownerAndGuest, query, shareWithGus } from "./sharing.ts";
 
 /**
@@ -29,11 +30,7 @@ async function withSource(page: Page, workspaceId: string): Promise<string> {
       { name: "Other.md", data: text("# Other\n\nMore.") },
     ]),
   );
-  await page.getByTestId("import-files").setInputFiles({ name: "team.zip", mimeType: "application/zip", buffer });
-  await page.getByRole("button", { name: "Upload and read" }).click();
-  await expect(page.getByTestId("import-progress")).toHaveText(/^Read\./, { timeout: 60_000 });
-  await page.getByRole("button", { name: "Start the import" }).click();
-  await expect(page.getByTestId("import-made")).toBeVisible({ timeout: 60_000 });
+  await importZip(page, buffer);
   await open(page, "Source", "source words");
   await expect.poll(() => pixel(page), { timeout: 30_000 }).toBe(1);
   return (await query<{ id: string }>("SELECT id FROM app.page WHERE workspace_id = $1 AND title = 'Source'", [workspaceId]))[0]!.id;

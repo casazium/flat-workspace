@@ -18,7 +18,7 @@ export const POLL_MS = 60_000;
 /** What a member reads when a job stops for a reason that isn't theirs. */
 export const SERVER_PROBLEM = "The import stopped because of a problem on the server. Nothing more will be written; start a new import to try again.";
 
-export type RunnerDeps = Omit<WriteDeps, "renew" | "stopping"> & { host?: ImportHost; log?: (message: string, error?: unknown) => void };
+export type RunnerDeps = Omit<WriteDeps, "renew" | "stopping"> & { host?: ImportHost };
 
 export class ImportRunner {
   private readonly deps: RunnerDeps;
@@ -114,10 +114,12 @@ export async function removeIfIdle(pool: pg.Pool, raw: RawFiles, jobId: string):
  */
 export async function sweepImports(pool: pg.Pool, raw: RawFiles): Promise<{ expired: number; folders: number; records: number }> {
   const expired = await pool.query<{ id: string }>(
-    `UPDATE app.import_job SET state = 'cancelled', preview = ${ENDED_PREVIEW_SQL}, problem = $2, finished_at = now(), updated_at = now(), lease_until = NULL
+    `UPDATE app.import_job SET state = 'cancelled', draft = NULL, preview = ${ENDED_PREVIEW_SQL}, problem = $2, finished_at = now(), updated_at = now(), lease_until = NULL
      WHERE state IN ('uploading', 'ready') AND updated_at < now() - make_interval(days => $1) RETURNING id`,
     [OPEN_DAYS, `Nothing happened to this import for ${OPEN_DAYS} days, so it was cancelled and its files deleted.`],
   );
+  // A server from before 0198, still running beside this one, starts an import without clearing what was chosen for it.
+  await pool.query("UPDATE app.import_job SET draft = NULL WHERE draft IS NOT NULL AND state <> 'ready'");
   const folders = await raw.sweep(async (id) => {
     const found = await pool.query("SELECT 1 FROM app.import_job WHERE id = $1 AND state = ANY($2)", [id, OPEN_STATES]);
     return (found.rowCount ?? 0) > 0;

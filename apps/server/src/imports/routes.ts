@@ -21,6 +21,7 @@ import {
   oursChoices,
   own,
   recordReceived,
+  saveDraft,
   transition,
   visible,
   type Asker,
@@ -170,9 +171,16 @@ export function registerImports(app: FastifyInstance, { pool, raw, runner, quota
     return show((await loadJob(pool, job.id))!, asker.userId);
   });
 
+  const chosen = { type: "object", additionalProperties: false, properties: { databases: { type: "object" }, beside: { type: "array", maxItems: 10_000 } } } as const;
+  /** The choices so far, as they're made, so closing the tab loses none (decision 0198). Starting still says them all. */
+  app.put<{ Params: { id: string }; Body: { databases?: unknown; beside?: unknown } }>("/api/imports/:id/choices", { schema: { params: id, body: chosen } }, async (request) => {
+    const { job, asker } = await jobFor(request);
+    return { draft: await saveDraft(pool, own(job, asker), request.body) };
+  });
+
   app.post<{ Params: { id: string }; Body: { databases?: unknown; beside?: unknown } }>(
     "/api/imports/:id/start",
-    { schema: { params: id, body: { type: "object", additionalProperties: false, properties: { databases: { type: "object" }, beside: { type: "array", maxItems: 10_000 } } } } },
+    { schema: { params: id, body: chosen } },
     async (request) => {
       const files = store();
       const { job, asker } = await jobFor(request);
