@@ -91,6 +91,27 @@ export async function loadEarlier(db: pg.Pool | pg.ClientBase, workspaceId: stri
   return { items, rows, lastKeys, lastPositions, properties };
 }
 
+/** How an earlier import read a table, by its columns' names, or whether it made a folder a database or pages. */
+export type Kept = Pick<EarlierItem, "kind" | "columns">;
+
+/**
+ * How each of `paths` was read the last time the export was imported, for the team or into the importer's own Private
+ * section, whichever was later (decision 0199). Unlike `loadEarlier`, what was taken back counts: trying an export
+ * privately, taking it back and importing it for the team keeps what was chosen for its tables. What was deleted for
+ * good is forgotten with its page. A record's `created_at` is when it was last written, as jobs are kept only 30 days.
+ */
+export async function loadKept(db: pg.Pool | pg.ClientBase, workspaceId: string, sourceKey: string, importer: string | null, paths: readonly string[]): Promise<Record<string, Kept>> {
+  if (paths.length === 0) return {};
+  const found = await db.query<Kept & { path: string }>(
+    `SELECT DISTINCT ON (i.path) i.path, i.kind, i.columns
+     FROM app.import_item i JOIN app.page p ON p.id = i.page_id
+     WHERE i.workspace_id = $1 AND i.source_key = ANY($2) AND ${VISIBLE_TO_IMPORTER} AND i.path = ANY($4)
+     ORDER BY i.path, i.created_at DESC, i.source_key DESC`,
+    [workspaceId, [recordKey(sourceKey, "workspace", null), recordKey(sourceKey, "private", importer)], importer, paths],
+  );
+  return Object.fromEntries(found.rows.map((r) => [r.path, { kind: r.kind, columns: r.columns }]));
+}
+
 /**
  * A page's stored body with the updates saved since, oldest first; null for a page with no body. Read in one statement:
  * the page service folds the updates into the body and deletes them in one transaction, and between two statements that

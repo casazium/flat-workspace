@@ -36,7 +36,7 @@ The choices behind it:
 
 ## Known limits
 
-- Trying it privately first costs dropping the files a second time for the team: the upload is deleted when an import ends.
+- Trying it privately first costs dropping the files a second time for the team: the upload is deleted when an import ends. The choices made for its tables are filled in again ([0199](0199-keep-an-exports-table-choices.md)).
 - An export imported for the team, then a later version imported with "Just me", updates the team's pages and puts new ones in Private pages. Step 3 says where what's new goes.
 - Choices saved in one tab don't show in another already open. The last saved are kept, and the start uses those of the tab it was pressed in.
 - An export of this product's own names no pages worth opening, and nothing to mend: it is written back as it was ([0119](0119-importing-a-workspace-export.md)).

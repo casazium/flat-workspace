@@ -1024,3 +1024,172 @@ describe("edge cases", () => {
     expect(lines).toEqual([expect.stringContaining("without what to look at")]);
   });
 });
+
+/** Tables start as they were read the last time the export was imported (decision 0199). */
+const COSTS = 'Item,Code,Price,Paid\nTea,007,"1,234",03/04/2026\nCake,008,"2,500",05/06/2026\n';
+const PLACES: Upload[] = [
+  { path: "Trip/costs.csv", bytes: COSTS },
+  { path: "Trip/plan.md", bytes: "# Plan\n\nGo." },
+  ...["Rome", "Oslo", "Lima"].map((name) => ({ path: `Trip/Cities/${name}.md`, bytes: `---\ncountry: ${name}land\nvisited: 2026-01-02\n---\n# ${name}` })),
+];
+const withCosts = (bytes: string): Upload[] => [{ path: "Trip/costs.csv", bytes }, ...PLACES.slice(1)];
+const tableOf = (view: Record<string, any>, name = "costs") => (view["preview"]["databases"] as Record<string, any>[]).find((d) => d["name"] === name)!;
+const DEFAULTS = { title: 0, columns: ["inferred", "inferred", "inferred", "inferred"] };
+/** A trial in Private pages, its rows titled by Code, a price as a number, a day-first date, and Cities left as pages. */
+async function trial(b: Browser, sourceKey: string, options: { destination?: string; back?: boolean } = {}): Promise<string> {
+  const { id, view } = await ready(b, PLACES, { sourceKey, destination: options.destination ?? "private" });
+  const databases = { [tableOf(view)["id"]]: { title: 1, columns: { 2: "number", 3: "date-dmy" } }, [tableOf(view, "Cities")["id"]]: { as: "pages" } };
+  expect((await b.call("POST", `/api/imports/${id}/start`, { databases })).statusCode).toBe(200);
+  await runner.kick();
+  expect((await loadJob(pool, id))!.state).toBe("done");
+  if (options.back !== false) expect((await b.call("POST", `/api/imports/${id}/back`, {})).statusCode).toBe(200);
+  return id;
+}
+const CHOSEN = { title: 1, columns: ["inferred", "inferred", "number", "date-dmy"] };
+
+describe("positive", () => {
+  it("starts a team import with what was chosen in the private one taken back, and imports by it with nothing said", async () => {
+    const w = await workspace();
+    const sourceKey = "Trip";
+    await trial(w.member, sourceKey);
+    const { id, view } = await ready(w.member, PLACES, { sourceKey });
+    expect(view["preview"]["reimport"]).toBeUndefined();
+    expect(tableOf(view)).toMatchObject({ choice: CHOSEN, kept: true });
+    expect(tableOf(view, "Cities")).toMatchObject({ choice: { as: "pages" }, kept: true });
+    expect(view["draft"]).toBeNull();
+    // What an older screen, or a script, starts with when it says nothing.
+    await w.member.call("POST", `/api/imports/${id}/start`, {});
+    await runner.kick();
+    const costs = (await pool.query<{ id: string }>("SELECT id FROM app.page WHERE workspace_id = $1 AND title = 'costs' AND scope = 'workspace'", [w.id])).rows[0]!.id;
+    const types = await pool.query<{ name: string; type: string }>("SELECT property->>'name' AS name, property->>'type' AS type FROM app.database_property WHERE database_id = $1", [costs]);
+    expect(Object.fromEntries(types.rows.map((r) => [r.name, r.type]))).toMatchObject({ Item: "text", Price: "number", Paid: "date" });
+    const rows = await pool.query<{ title: string }>(`SELECT title FROM app.page WHERE parent_id = $1 ORDER BY sort_key COLLATE "C"`, [costs]);
+    expect(rows.rows.map((r) => r.title)).toEqual(["007", "008"]);
+  });
+
+  it("keeps the choices of a team import taken back, and of a private one that was kept", async () => {
+    const w = await workspace();
+    await trial(w.member, "Trip", { destination: "top" });
+    expect(tableOf((await ready(w.member, PLACES, { sourceKey: "Trip" })).view)).toMatchObject({ choice: CHOSEN, kept: true });
+    const x = await workspace();
+    await trial(x.member, "Trip", { back: false });
+    expect(tableOf((await ready(x.member, PLACES, { sourceKey: "Trip" })).view)).toMatchObject({ choice: CHOSEN, kept: true });
+  });
+
+  it("goes by the last import when two chose differently, and lets the member choose again", async () => {
+    const w = await workspace();
+    await trial(w.member, "Trip");
+    const { id, view } = await ready(w.member, PLACES, { sourceKey: "Trip" });
+    const db = tableOf(view)["id"] as string;
+    const saved = json(await choices(w.member, id, { databases: { [db]: { title: null, columns: { 2: "text", 3: "date-mdy" } } } }));
+    expect((saved["draft"] as Record<string, any>)["databases"][db]).toEqual({ title: null, columns: ["inferred", "inferred", "inferred", "date-mdy"] });
+    await w.member.call("POST", `/api/imports/${id}/start`, { databases: { [db]: { title: null, columns: { 2: "text", 3: "date-mdy" } } } });
+    await runner.kick();
+    expect((await w.member.call("POST", `/api/imports/${id}/back`, {})).statusCode).toBe(200);
+    const again = tableOf((await ready(w.member, PLACES, { sourceKey: "Trip", destination: "private" })).view);
+    expect(again).toMatchObject({ choice: { title: null, columns: ["inferred", "inferred", "inferred", "date-mdy"] }, kept: true });
+  });
+});
+
+describe("negative", () => {
+  it("doesn't use another member's private choices, another export's, or another workspace's", async () => {
+    const w = await workspace();
+    await trial(w.member, "Trip");
+    const other = await ready(w.owner, PLACES, { sourceKey: "Trip" });
+    expect(tableOf(other.view)["choice"]).toEqual(DEFAULTS);
+    expect(tableOf(other.view)["kept"]).toBeUndefined();
+    await w.owner.call("POST", `/api/imports/${other.id}/cancel`, {});
+    expect(tableOf((await ready(w.member, PLACES, { sourceKey: "Trip 2" })).view)["choice"]).toEqual(DEFAULTS);
+    const x = await workspace();
+    expect(tableOf((await ready(x.member, PLACES, { sourceKey: "Trip" })).view)["choice"]).toEqual(DEFAULTS);
+  });
+
+  it("starts as found once the trial is deleted for good, or was cancelled before it began", async () => {
+    const w = await workspace();
+    await trial(w.member, "Trip");
+    await pool.query("DELETE FROM app.page WHERE workspace_id = $1", [w.id]);
+    const { id, view } = await ready(w.member, PLACES, { sourceKey: "Trip" });
+    expect(tableOf(view)["choice"]).toEqual(DEFAULTS);
+    await choices(w.member, id, { databases: { [tableOf(view)["id"]]: { title: null } } });
+    await w.member.call("POST", `/api/imports/${id}/cancel`, {});
+    expect(tableOf((await ready(w.member, PLACES, { sourceKey: "Trip" })).view)["choice"]).toEqual(DEFAULTS);
+  });
+
+  it("leaves a reading out once a cell no longer fits it, and still refuses it", async () => {
+    const w = await workspace();
+    await trial(w.member, "Trip");
+    // Paid can only be month first now: its second day is past 12.
+    const { id, view } = await ready(w.member, withCosts('Item,Code,Price,Paid\nTea,007,"1,234",03/04/2026\nCake,008,"2,500",05/16/2026\n'), { sourceKey: "Trip" });
+    expect(tableOf(view)).toMatchObject({ choice: { title: 1, columns: ["inferred", "inferred", "number", "inferred"] }, kept: true });
+    expect((await choices(w.member, id, { databases: { [tableOf(view)["id"]]: { columns: { 3: "date-dmy" } } } })).statusCode).toBe(400);
+  });
+});
+
+describe("edge cases", () => {
+  it("goes by columns' names: moved, renamed, new and gone ones, and a title column that's gone", async () => {
+    const w = await workspace();
+    await trial(w.member, "Trip");
+    const { view } = await ready(w.member, withCosts('Paid,Item,Cost,Price,Extra\n03/04/2026,Tea,"9,999","1,234","5,678"\n05/06/2026,Cake,"8,888","2,500","6,789"\n'), { sourceKey: "Trip" });
+    const costs = tableOf(view);
+    expect(costs["columns"].map((c: { name: string }) => c.name)).toEqual(["Paid", "Item", "Cost", "Price", "Extra"]);
+    expect(costs["choice"]["columns"]).toEqual(["date-dmy", "inferred", "inferred", "number", "inferred"]);
+    // Code titled the rows; without it, the first column still read as text does, not the date.
+    expect(costs["choice"]["title"]).toBe(1);
+    await w.member.call("POST", `/api/imports/${view["id"]}/cancel`, {});
+    // With none left as text, rows have no titles.
+    const none = await ready(w.member, withCosts('Paid,Price\n03/04/2026,"1,234"\n05/06/2026,"2,500"\n'), { sourceKey: "Trip" });
+    expect(tableOf(none.view)["choice"]).toEqual({ title: null, columns: ["date-dmy", "number"] });
+  });
+
+  it("says nothing was filled in where the choices are what they'd be anyway", async () => {
+    const w = await workspace();
+    const first = await imported(w.member, PLACES, { sourceKey: "Trip", destination: "private" });
+    await w.member.call("POST", `/api/imports/${first["id"]}/back`, {});
+    const { view } = await ready(w.member, PLACES, { sourceKey: "Trip" });
+    for (const name of ["costs", "Cities"]) expect(tableOf(view, name)["kept"], name).toBeUndefined();
+    expect(tableOf(view)["choice"]).toEqual(DEFAULTS);
+  });
+
+  it("leaves a table it adds to as before, whatever a later private trial chose", async () => {
+    const w = await workspace();
+    await imported(w.member, PLACES, { sourceKey: "Trip" });
+    await trial(w.member, "Trip");
+    const costs = tableOf((await ready(w.member, PLACES, { sourceKey: "Trip" })).view);
+    expect(costs).toMatchObject({ fixed: true, choice: DEFAULTS });
+    expect(costs["kept"]).toBeUndefined();
+  });
+
+  it("keeps a choice of text over a type that was found", async () => {
+    const w = await workspace();
+    const { id, view } = await ready(w.member, EXPORT, { sourceKey: "People", destination: "private" });
+    await w.member.call("POST", `/api/imports/${id}/start`, { databases: { [tableOf(view, "people")["id"]]: { columns: { 1: "text" } } } });
+    await runner.kick();
+    await w.member.call("POST", `/api/imports/${id}/back`, {});
+    expect(tableOf((await ready(w.member, EXPORT, { sourceKey: "People" })).view, "people")).toMatchObject({ choice: { title: 0, columns: ["inferred", "text", "inferred"] }, kept: true });
+  });
+
+  it("goes by the last import once the imports' own records are swept away", async () => {
+    const w = await workspace();
+    const plain = async () => {
+      const { id, view } = await ready(w.member, PLACES, { sourceKey: "Trip" });
+      await w.member.call("POST", `/api/imports/${id}/start`, { databases: { [tableOf(view)["id"]]: { title: null, columns: { 2: "text", 3: "text" } } } });
+      await runner.kick();
+      expect((await w.member.call("POST", `/api/imports/${id}/back`, {})).statusCode).toBe(200);
+    };
+    // The team's record is the older one made, and the newer one written.
+    await plain();
+    await trial(w.member, "Trip");
+    await plain();
+    await pool.query("DELETE FROM app.import_job WHERE workspace_id = $1", [w.id]);
+    expect(tableOf((await ready(w.member, PLACES, { sourceKey: "Trip" })).view)["choice"]).toEqual({ title: null, columns: ["inferred", "inferred", "inferred", "inferred"] });
+  });
+
+  it("doesn't take a title column missing from one version for rows without titles", async () => {
+    const w = await workspace();
+    await trial(w.member, "Trip", { back: false });
+    const without = 'Item,Price,Paid\nTea,"1,234",03/04/2026\nCake,"2,501",05/06/2026\n';
+    // Twice, as the second goes by what the first recorded.
+    for (const text of [without, without.replace("2,501", "2,502")]) expect((await imported(w.member, withCosts(text), { sourceKey: "Trip", destination: "private" }))["state"]).toBe("done");
+    expect(tableOf((await ready(w.member, PLACES, { sourceKey: "Trip" })).view)).toMatchObject({ choice: CHOSEN, kept: true });
+  });
+});

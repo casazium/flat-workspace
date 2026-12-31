@@ -6,6 +6,7 @@ import type pg from "pg";
 import { storageQuota } from "../plans/plans.ts";
 import type { Fix, Moved, Worth } from "./after.ts";
 import type { OursChoices } from "./ours.ts";
+import type { Kept } from "./earlier.ts";
 import { databaseRefusal, defaultChoice, NO_EARLIER, type Choices, type ColumnChoice, type DatabaseChoice, type Earlier, type Left, type Made } from "./plan.ts";
 
 /**
@@ -56,7 +57,9 @@ export type PreviewColumn = {
  * A table, or a folder of pages that share front matter (`folder`, decision 0063), which `choice.as` makes a
  * database or leaves as pages. `fixed` says a re-import keeps what the earlier import made of it.
  */
-export type PreviewDatabase = { id: string; path: string; name: string; rows: number; columns: PreviewColumn[]; choice: DatabaseChoice; refused: string | null; folder?: boolean; fixed?: boolean };
+export type PreviewDatabase = { id: string; path: string; name: string; rows: number; columns: PreviewColumn[]; choice: DatabaseChoice; refused: string | null; folder?: boolean; fixed?: boolean;
+  /** It starts with what was chosen the last time the export was imported, which isn't what it would start with (decision 0199). */
+  kept?: true };
 /** What a re-import will do (decision 0063), worked out from the export and what's in the workspace now. */
 export type Reimport = {
   added: { pages: number; databases: number; rows: number };
@@ -385,6 +388,37 @@ export function previewOf(bundle: ImportBundle, ignored: readonly { path: string
     check: checkReport(bundle),
     ignored: ignored.map((i) => ({ path: i.path, why: i.why })),
   };
+}
+
+/**
+ * The preview with each table starting as it was read the last time (`kept`, decision 0199), wherever that can still be
+ * chosen: columns are matched by name, and one whose cells no longer fit its reading starts as found. A table this
+ * import adds to is left alone, as its columns are read as before in any case.
+ */
+export function withKept(preview: Preview, kept: Readonly<Record<string, Kept>>): Preview {
+  const databases = preview.databases.map((d): PreviewDatabase => {
+    const before = kept[d.path];
+    if (before === undefined || d.fixed === true || d.refused !== null) return d;
+    const choice: DatabaseChoice = { ...d.choice, columns: [...d.choice.columns] };
+    if (d.folder === true) choice.as = before.kind === "database" ? "database" : "pages";
+    if (before.columns !== null) {
+      const chosen = new Map(before.columns.columns.map((c) => [c.name, c.choice]));
+      for (const column of d.columns) {
+        const reading = chosen.get(column.name);
+        if (reading === undefined || reading === "inferred" || reading === column.type) continue;
+        if (reading === "text" || (column.readings ?? []).includes(reading)) choice.columns[column.index] = reading;
+      }
+      if (d.folder !== true) {
+        const name = before.columns.title ?? before.columns.titleWas ?? null;
+        // Without the column that titled them, rows go by the first column still read as text, as ever.
+        const title = d.columns.find((c) => c.name === name) ?? d.columns.find((c) => c.type === "text" && ["inferred", "text"].includes(choice.columns[c.index]!));
+        choice.title = name === null ? null : (title?.index ?? null);
+      }
+    }
+    const same = choice.title === d.choice.title && choice.as === d.choice.as && choice.columns.every((c, i) => c === d.choice.columns[i]);
+    return same ? d : { ...d, choice, kept: true };
+  });
+  return { ...preview, databases };
 }
 
 /**
