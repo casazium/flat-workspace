@@ -13,3 +13,12 @@ overrides:
   glob@<15.0.5: ^15.0.5
   # GHSA-p9q2-3w37-w9wr (slow to read a crafted pattern), which came with that glob; BlueOak-1.0.0
   minimatch@>=11.0.0 <11.0.25: ^11.0.25
+
+# crossws, which the page-body service's WebSockets run on, has a copy of ws built in that no update or scan reaches. It
+# uses the ws in the lockfile instead (decision 0195). A new crossws fails the install until this is looked at again.
+patchedDependencies:
+  crossws@0.4.17: patches/crossws@0.4.17.patch
+packageExtensions:
+  crossws@0.4.17:
+    dependencies:
+      ws: ^8.23.2

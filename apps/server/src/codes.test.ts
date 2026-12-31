@@ -2,7 +2,7 @@ import { testDatabase } from "@workspace/db/testing";
 import { DEV_SECRET } from "@workspace/tokens";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { createHash } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { buildApp } from "./app.ts";
 import { clientKey, codeCipher, GUESSES_PER_ADDRESS, INVITEES_PER_CLIENT, GUESSES_PER_CLIENT, MAILS_PER_ADDRESS, MAILS_PER_ADDRESS_IN_ALL, REQUESTS_PER_CLIENT } from "./codes.ts";
 import { createInvite } from "./invites.ts";
@@ -311,7 +311,14 @@ describe("edge cases", () => {
 
   it("ends, unmailed, a live code found past its 10 minutes, so the next request makes a new one", async () => {
     const email = await person();
+    // The server looks at a code's end once more after it has answered (`clampCode`). A late look would end the row that
+    // is made older here, before the request that should find it.
+    const queries = vi.spyOn(pool, "query");
+    onTestFinished(() => queries.mockRestore());
+    const looks = () => queries.mock.calls.flatMap(([text], i) => (typeof text === "string" && text.startsWith('UPDATE auth.verification SET "expiresAt" = "createdAt"') ? [queries.mock.results[i]!.value as unknown] : []));
     await ask(`${nextNet()}::1`, email);
+    await vi.waitFor(() => expect(looks()).toHaveLength(1));
+    await Promise.all(looks());
     const code = lastCode(email);
     await setRow(email, `"createdAt" = now() - interval '10 minutes 1 second', "expiresAt" = now() + interval '1 minute'`);
     await ask(`${nextNet()}::1`, email);
