@@ -13,6 +13,9 @@ function onScrollbar(e: PointerEvent): boolean {
   return e.clientX >= left + el.clientLeft + el.clientWidth || e.clientY >= top + el.clientTop + el.clientHeight;
 }
 
+/** Whether a press opens a menu of the browser's own: it opens there and then, and its release may never be told. */
+const opensMenu = (e: PointerEvent) => e.target instanceof Element && e.target.closest("select") !== null;
+
 /**
  * `values` as they were when `area` was pressed, until it's let go. What is drawn in a list from things that arrive by
  * themselves would otherwise move under a press, and its click would land on nothing, or on what took its place.
@@ -38,7 +41,7 @@ export function useStill<const T extends readonly unknown[]>(values: T, area: Re
       if (!e.isPrimary) return;
       clearTimeout(timer);
       // The area itself is its scrollbar, or the space between things: nothing there to miss.
-      if (e.button === 0 && e.target instanceof Node && e.target !== area.current && area.current?.contains(e.target) && !onScrollbar(e)) held.current = true;
+      if (e.button === 0 && e.target instanceof Node && e.target !== area.current && area.current?.contains(e.target) && !onScrollbar(e) && !opensMenu(e)) held.current = true;
       else letGo();
     };
     const soon = (ms: number) => (e: Event) => {

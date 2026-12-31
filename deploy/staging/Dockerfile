@@ -57,17 +57,17 @@ COPY deploy/staging/powersync.sh /usr/local/bin/powersync.sh
 USER root
 RUN apk upgrade --no-cache && mkdir -p /var/lib/compact && chmod 1777 /var/lib/compact
 # PowerSync's sync WebSocket runs on ws 8.22, which can be made to buffer pongs until it runs out of memory
-# (CVE-2026-140009, fixed in ws 8.23.0); no PowerSync release has the fix yet. Put ws 8.23.2 in its place, checked
+# (CVE-2026-140009, fixed in ws 8.23.0); no PowerSync release has the fix yet. Put ws 8.23.4 in its place, checked
 # against the registry's checksum (decision 0102). The build fails if the image no longer has ws 8.22.0 where it was,
 # so a newer PowerSync is looked at, not patched blind. Take this out once PowerSync ships ws 8.23 or later.
 RUN set -eu; ws=/app/node_modules/.pnpm/ws@8.22.0/node_modules/ws; \
     test "$(node -p "require('$ws/package.json').version")" = 8.22.0; \
-    wget -q -O /tmp/ws.tgz https://registry.npmjs.org/ws/-/ws-8.23.2.tgz; \
-    echo "93c65cec7b2aa513876caa501ca2ebc219b10a3b508e29d068cd3ef4a4e632fc25fa42af2ca4b70d95af25870155c7356d15f4968f53d33815c2699c950f55ee  /tmp/ws.tgz" | sha512sum -c -s; \
+    wget -q -O /tmp/ws.tgz https://registry.npmjs.org/ws/-/ws-8.23.4.tgz; \
+    echo "7c2bc15bde74b023d0771b7d867c4cbc135f12ea155feca85f8ec07c557596b3641f65156b9d5e93d338e0c6cd62a27cc8be9a901dc935dcd26068de0efdc333  /tmp/ws.tgz" | sha512sum -c -s; \
     rm -rf "$ws"; mkdir "$ws"; tar -xzf /tmp/ws.tgz -C "$ws" --strip-components=1; rm /tmp/ws.tgz; \
     chown -R root:root "$ws"; \
     cd /app/packages/rsocket-router; \
-    node -e "const ws = require('ws'); if (typeof ws.WebSocketServer !== 'function' || require('ws/package.json').version !== '8.23.2') process.exit(1)"
+    node -e "const ws = require('ws'); if (typeof ws.WebSocketServer !== 'function' || require('ws/package.json').version !== '8.23.4') process.exit(1)"
 USER web
 ENV POWERSYNC_CONFIG_PATH=/config/service.yaml
 ENTRYPOINT ["/usr/local/bin/powersync.sh"]

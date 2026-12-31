@@ -809,6 +809,19 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   }, [onMembers, workspaceId, managing]);
   // One's own row is always among the members, so none means they haven't arrived.
   const membersWaiting = !waitedEnough && (members.length === 0 || seatsInfo === null);
+  // Someone joining or leaving moves every button under the list, with the seats counted from it, and a link made or
+  // revoked moves those of a removal being confirmed: neither while something on the screen is pressed. What is held is
+  // its own workspace's only. The plan's answer and the wait's end add what comes under the list, so they move nothing.
+  const membersArea = useRef<HTMLDivElement>(null);
+  const liveMembers = [workspaceId, members, workspaceLinks] as const;
+  const heldMembers = useStill(liveMembers, membersArea);
+  const [, shownMembers, shownLinks] = heldMembers[0] === workspaceId ? heldMembers : liveMembers;
+  // A link revoked, or passed on, during the press is on the screen still: asking to keep it would refuse the removal.
+  const stillKept = (keep: readonly string[]) =>
+    keep.filter((id) => {
+      const now = workspaceLinks?.find((l) => l.id === id);
+      return now !== undefined && now.revokedAt === null && now.createdBy === shownLinks?.find((l) => l.id === id)?.createdBy;
+    });
 
   // The workspace's links and switch, while the links or members screen is open (M2 PR 12d).
   const linksScreen = path === LINKS_PATH || path === MEMBERS_PATH;
@@ -1830,14 +1843,14 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
               </>
             ) : showingMembers ? (
               manager ? (
-                <>
+                <div ref={membersArea}>
                   <Members
                     workspaceName={load.me.workspace.name}
-                    members={members}
+                    members={shownMembers}
                     me={{ id: load.me.user.id, role: load.role }}
-                    onSetRole={(id, role, keep) => act(async () => void (await rows?.memberWrites.setRole(id, role, keep)))()}
-                    onRemove={(id, keep) => act(async () => void (await rows?.memberWrites.remove(id, keep)))()}
-                    links={workspaceLinks ?? []}
+                    onSetRole={(id, role, keep) => act(async () => void (await rows?.memberWrites.setRole(id, role, stillKept(keep))))()}
+                    onRemove={(id, keep) => act(async () => void (await rows?.memberWrites.remove(id, stillKept(keep))))()}
+                    links={shownLinks ?? []}
                     createInvite={(role) => api.createInvite(role)}
                     {...(seatsInfo == null ? {} : { seats: seatsInfo })}
                     waiting={membersWaiting}
@@ -1854,7 +1867,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
                       outcome={slackOutcome}
                     />
                   )}
-                </>
+                </div>
               ) : (
                 <p className="empty">Only the workspace's owners and admins manage its members.</p>
               )
