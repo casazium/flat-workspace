@@ -90,10 +90,10 @@ const folder = (name: string, from: string) => realpathSync(dirname(findPackageJ
 const crossws = folder("crossws", join(folder("@hocuspocus/server", import.meta.url), "package.json"));
 
 describe("positive", () => {
-  it("the ws that Hocuspocus's crossws finds is 8.23.2 or later", () => {
+  it("the ws that Hocuspocus's crossws finds is 8.23.4 or later", () => {
     const ws = JSON.parse(readFileSync(join(folder("ws", join(crossws, "package.json")), "package.json"), "utf8")) as { version: string };
     const [major, minor, patch] = ws.version.split(".").map(Number) as [number, number, number];
-    expect(major * 1e6 + minor * 1e3 + patch).toBeGreaterThanOrEqual(8_023_002);
+    expect(major * 1e6 + minor * 1e3 + patch).toBeGreaterThanOrEqual(8_023_004);
   });
 
   it("a ping is answered with what it said, and a page opens and saves", async () => {

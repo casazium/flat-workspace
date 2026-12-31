@@ -9,7 +9,7 @@ overrides:
   glob@<15.0.5: ^15.0.5
   minimatch@>=11.0.0 <11.0.25: ^11.0.25
 
-packageExtensionsChecksum: sha256-76UGf1qGVY7wyXy/8h7b7Tu2wPIqEVow6CBgSl3E63M=
+packageExtensionsChecksum: sha256-n3OMpfdl4cxtsWY97x1oUIg4UX3GtwXyF+pf8A9cXlQ=
 
 patchedDependencies:
   crossws@0.4.17:
@@ -274,7 +274,7 @@ importers:
         version: 1.20.0(zod@4.6.7)
       openai:
         specifier: 7.74.0
-        version: 7.74.0(undici@8.13.1)(ws@8.23.2)(zod@4.6.7)
+        version: 7.74.0(undici@8.13.1)(ws@8.23.4)(zod@4.6.7)
 
   packages/db:
     dependencies:
@@ -2576,8 +2576,8 @@ packages:
     engines: {node: '>=8'}
     hasBin: true
 
-  ws@8.23.2:
-    resolution: {integrity: sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==}
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -3431,7 +3431,7 @@ snapshots:
 
   crossws@0.4.17(patch_hash=640b570e4f10137623377f8538e603834f1fdcacdfabdc4be9646f7a2c5cb1aa):
     dependencies:
-      ws: 8.23.2
+      ws: 8.23.4
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -3596,7 +3596,7 @@ snapshots:
       buffer-image-size: 0.6.4
       entities: 7.0.1
       whatwg-mimetype: 3.0.0
-      ws: 8.23.2
+      ws: 8.23.4
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -4077,10 +4077,10 @@ snapshots:
 
   on-exit-leak-free@2.1.2: {}
 
-  openai@7.74.0(undici@8.13.1)(ws@8.23.2)(zod@4.6.7):
+  openai@7.74.0(undici@8.13.1)(ws@8.23.4)(zod@4.6.7):
     optionalDependencies:
       undici: 8.13.1
-      ws: 8.23.2
+      ws: 8.23.4
       zod: 4.6.7
 
   orderedmap@2.1.1: {}
@@ -4620,7 +4620,7 @@ snapshots:
       siginfo: 2.0.0
       stackback: 0.0.2
 
-  ws@8.23.2: {}
+  ws@8.23.4: {}
 
   xtend@4.0.2: {}
 

@@ -11,7 +11,7 @@ The page service gets its WebSockets from Hocuspocus, which gets them from cross
 
 ## Decision
 
-**A pnpm patch makes crossws import `ws`** instead of its copy, in the two files that loaded it (`patches/crossws@0.4.17.patch`), and `packageExtensions` in `pnpm-workspace.yaml` gives it the dependency. The page service then has the one ws that everything else has, 8.23.2, and the dependency check covers it.
+**A pnpm patch makes crossws import `ws`** instead of its copy, in the two files that loaded it (`patches/crossws@0.4.17.patch`), and `packageExtensions` in `pnpm-workspace.yaml` gives it the dependency. The page service then has the one ws that everything else has, 8.23.2 then and 8.23.4 since 2026-12-31, and the dependency check covers it.
 
 - **It can't come undone unseen.** pnpm fails the install when a patch doesn't fit, or when no installed version has it. The tests check that nothing in crossws loads its own copy, and how the server treats peers that haven't signed in.
 - **Nothing new to license.** ws is MIT, has no dependencies, and was in the lockfile. The patch is ours, and the copy's code isn't in it.

@@ -15,6 +15,7 @@
 ## Decision
 
 - **The `powersync` image replaces ws 8.22.0 with 8.23.2 at build time.** It is fetched from the npm registry and checked against the registry's SHA-512. It goes into the same directory, so every package that loaded ws 8.22.0 now loads 8.23.2. 8.23.2 is a patch release that had been out nine days; 8.23.3 and 8.23.4 were two days and a few hours old. ws is MIT-licensed and has no dependencies.
+- **Now 8.23.4 (2026-12-31),** which fixes GHSA-25qv-j4h4-x525 and GHSA-8862-65x6-997w, and had been out twelve days.
 - **The build checks before and after.** It fails unless ws 8.22.0 is where it was, so a newer PowerSync base gets looked at rather than patched blind. It also fails unless PowerSync's `rsocket-router`, the package that uses ws, then loads ws 8.23.2 and finds its WebSocket server in it.
 - **The Trivy exception for the advisory is removed,** so CI's image scan fails if the replacement stops working.
 - **The build needs the npm registry,** as CI and Coolify builds already reach it; a build host that blocks it fails at the download.

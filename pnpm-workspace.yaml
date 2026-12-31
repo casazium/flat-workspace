@@ -21,4 +21,4 @@ patchedDependencies:
 packageExtensions:
   crossws@0.4.17:
     dependencies:
-      ws: ^8.23.2
+      ws: ^8.23.4
