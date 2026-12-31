@@ -173,7 +173,7 @@ A malformed request is a 400. A well-formed one is a 200 with one result per ope
 | Share level, role | `view`/`comment`/`edit`; owner/admin/member/guest | [changes.ts](../apps/server/src/upload/changes.ts), [changes.ts](../apps/server/src/upload/changes.ts) | `rejected:invalid` |
 | Read-only link | New: `token_hash` 64 lowercase hex; later only `revoked_at` | [changes.ts](../apps/server/src/upload/changes.ts), [changes.ts](../apps/server/src/upload/changes.ts) | `rejected:invalid` |
 | Workspace | `links_enabled` true/false/0/1; `name` 1 to 200 visible characters; nothing else | [changes.ts](../apps/server/src/upload/changes.ts) | `rejected:invalid` |
-| Caps | ≤ 500 workspaces a person; guest table ≤ 20,000 rows a change, 10,000 pages and 200 databases a guest | [access/roles.ts](../packages/access/src/roles.ts), [access/guest.ts](../packages/access/src/guest.ts) | `rejected:too_large` |
+| Caps | ≤ 500 workspaces a person; guest table ≤ 20,000 rows a change, 10,000 pages, 200 databases and 1,000 relations between databases a guest | [access/roles.ts](../packages/access/src/roles.ts), [access/guest.ts](../packages/access/src/guest.ts) | `rejected:too_large` |
 
 **Databases** ([upload/databases.ts](../apps/server/src/upload/databases.ts),
 [schema/index.ts](../packages/schema/src/index.ts), [schema/cells.ts](../packages/schema/src/cells.ts)):

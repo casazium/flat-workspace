@@ -1,3 +1,4 @@
+import { MAX_DATABASES_PER_GUEST, MAX_RELATIONS_PER_GUEST, MAX_WORKSPACES_PER_USER } from "@workspace/access";
 import { column, PowerSyncDatabase, Schema, Table, type AbstractPowerSyncDatabase } from "@powersync/node";
 import { databaseUrl, migrate, newPool } from "@workspace/db";
 import { DEV_POWERSYNC_SECRET, issueToken, POWERSYNC_AUDIENCE } from "@workspace/tokens";
@@ -278,6 +279,31 @@ describe("edge cases", () => {
     await until(db, "SELECT count(*) AS id FROM page WHERE parent_id = ?", (rows: Array<{ id: number }>) => Number(rows[0]!.id) === 1200, [bigDb]);
     // The rows reach them with the database, not as guest rows of their own.
     expect(await count(db, "guest_page")).toBe(1);
+  }, 60_000);
+
+  it("syncs someone at every cap at once: 500 workspaces, 200 shared databases and 1,000 relations between them", async () => {
+    // Past PowerSync's limit they would get nothing at all (PSYNC_S2305), so the limit is above what these add up to
+    // (powersync/service.yaml; decision 0201). One workspace has them as a guest, the rest as a member, which costs most.
+    const [host, busy] = [await account("hob"), await account("bee")];
+    const many = `wm_${run}`;
+    await pool.query("INSERT INTO app.workspace (id, name) SELECT 'n' || g || '_' || $1, 'W' || g FROM generate_series(1, $2::int) g", [many, MAX_WORKSPACES_PER_USER]);
+    await pool.query("INSERT INTO app.workspace_member (workspace_id, user_id, role) SELECT 'n' || g || '_' || $1, $2, CASE g WHEN 1 THEN 'guest' ELSE 'member' END FROM generate_series(1, $3::int) g", [many, busy, MAX_WORKSPACES_PER_USER]);
+    const shared = `n1_${many}`;
+    await pool.query("INSERT INTO app.workspace_member (workspace_id, user_id, role) VALUES ($1, $2, 'owner')", [shared, host]);
+    const top = id("top");
+    expect(await upload(host, [{ op: "PUT", table: "page", id: top, data: { workspace_id: shared, sort_key: "a", title: "Top" } }])).toEqual(["applied"]);
+    await pool.query("INSERT INTO app.page (id, workspace_id, parent_id, kind, title, sort_key) SELECT 'd' || g || '_' || $1, $1, $2, 'database', 'D' || g, 'a' FROM generate_series(1, $3::int) g", [shared, top, MAX_DATABASES_PER_GUEST]);
+    await pool.query(
+      `INSERT INTO app.database_property (id, database_id, workspace_id, position, property)
+       SELECT x.id, x.at, $1, 'a', jsonb_build_object('id', x.id, 'name', 'R' || g, 'type', 'relation', 'targetDatabaseId', x.target)
+         FROM generate_series(1, $2::int) g, LATERAL (SELECT 'pr' || g || '_' || $1 AS id, 'd' || (1 + g % $3::int) || '_' || $1 AS at, 'd' || (1 + (g + 1) % $3::int) || '_' || $1 AS target) x`,
+      [shared, MAX_RELATIONS_PER_GUEST, MAX_DATABASES_PER_GUEST],
+    );
+    expect(await upload(host, [{ op: "PUT", table: "page_share", id: `${busy}:${top}`, data: { level: "view" } }])).toEqual(["applied"]);
+    expect((await pool.query("SELECT count(*)::int AS n FROM app.guest_relation WHERE user_id = $1", [busy])).rows[0].n).toBe(MAX_RELATIONS_PER_GUEST);
+    const db = await device(busy);
+    await until(db, "SELECT count(*) AS id FROM database_property", (rows: Array<{ id: number }>) => Number(rows[0]!.id) === MAX_RELATIONS_PER_GUEST);
+    expect(await count(db, "guest_page")).toBe(MAX_DATABASES_PER_GUEST + 1);
   }, 60_000);
 
   it("takes a Private database's tables off its owner's device when they are removed", async () => {

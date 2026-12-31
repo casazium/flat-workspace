@@ -15,10 +15,12 @@ export const MAX_GUEST_ROWS_PER_CHANGE = 20_000;
 /** A guest may see at most this many pages: their one bucket stays a size PowerSync handles well. */
 export const MAX_PAGES_PER_GUEST = 10_000;
 /**
- * A guest may see at most this many databases (M3 PR 6a). Each is one of their PowerSync parameter results, of 1,000;
- * the relation properties joining them are others (`guest_relation`), so databases take at most a fifth.
+ * A guest may see at most this many databases (M3 PR 6a), and this many relation properties joining them
+ * (`guest_relation`). With MAX_WORKSPACES_PER_USER they bound what one person asks of PowerSync, which sends someone past
+ * its limit nothing at all: raise any of the three only with the limit in powersync/service.yaml (decision 0201).
  */
 export const MAX_DATABASES_PER_GUEST = 200;
+export const MAX_RELATIONS_PER_GUEST = 1_000;
 
 /**
  * The rows guests should have for these pages, sorted by id. Pages that don't exist or are Private get none, and nor do

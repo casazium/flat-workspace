@@ -152,6 +152,9 @@ describe("negative, shares", () => {
     expect(describeUnsaved(sh({ rowId: "u_9:p_a", data: { level: "admin" } }), titleOf, () => "Gus")).toBe("A change to sharing “Alpha”");
     expect(describeUnsaved(sh({ op: "PATCH", rowId: "u_9:p_a", data: {} }), titleOf, () => "Gus")).toBe("A change to sharing “Alpha”");
     expect(unsavedReason(sh({ status: "constructor" }))).toBe("The server refused it (constructor).");
+    const limit = "a guest would see 1001 relations between databases, deleted ones included; at most 1000";
+    expect(unsavedReason(sh({ status: "rejected:too_large", reason: limit }))).toBe("A guest would see 1001 relations between databases, deleted ones included; at most 1000.");
+    for (const reason of [null, "  "]) expect(unsavedReason(sh({ status: "rejected:too_large", reason }))).toBe("The change is too large.");
     // Only a share's invalid means a Private page or someone outside the workspace.
     expect(unsavedReason(u({ table: "workspace_member", rowId: "u_9:w_1", status: "rejected:invalid" }))).toBe("The server couldn't accept the change.");
     expect(unsavedReason(u({ table: "comment", rowId: "c_1", status: "rejected:invalid" }))).toBe("The server couldn't accept the change.");
