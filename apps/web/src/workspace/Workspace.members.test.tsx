@@ -457,3 +457,120 @@ describe("edge cases: the buttons wait for what comes above them", () => {
     }
   });
 });
+
+describe("edge cases: someone joins or leaves while the screen is pressed", () => {
+  const press = (type: string, on: Element) => act(async () => void on.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, isPrimary: true })));
+  const button = (name: string) => screen.getByRole("button", { name });
+  const joined = (rows: FakeRows, id: string, name: string) =>
+    act(async () =>
+      rows.batch(() => {
+        rows.put("workspace_member", { id: `${id}:w_1`, workspace_id: "w_1", user_id: id, role: "member" });
+        rows.put("profile", { id, name });
+      }),
+    );
+  /** Long enough for the app to have read its rows again: the screen itself may be holding them back. */
+  const settled = () => act(async () => void (await new Promise((r) => setTimeout(r, 50))));
+  /** The screen of a Free workspace with Bo and Gus, one seat left, and Slack's button. */
+  async function open(more: Account["workspaces"] = []) {
+    const { api, rows } = fakeWorld([page({ id: "p_a", title: "Alpha" })], as("owner", more));
+    const plan = api.plan;
+    api.plan = async () => ({ ...(await plan()), name: "Free", limits: { memberCap: 3, fairUseMembers: null, storageBytes: 2 * 1024 ** 3, historyDays: 7, managedAi: false } });
+    api.slack = async () => ({ available: true, connection: null });
+    render(<Workspace api={api} connect={fakeConnector().connect} rows={rows} path={MEMBERS_PATH} navigate={() => {}} />);
+    await others(rows);
+    await waitFor(() => expect(names()).toEqual(["Ada (you)", "Bo", "Gus"]));
+    await screen.findByText("Free: 1 member seat left. Guests take no seat.");
+    await screen.findByRole("button", { name: "Connect Slack" });
+    return { api, rows: rows.latest() };
+  }
+
+  it.each(["Make an invite link", "Connect Slack", "Remove Gus"])("keeps the list and the seats' words as they are while “%s” is pressed, and shows who came after the click", async (name) => {
+    const { rows } = await open();
+    await press("pointerdown", button(name));
+    await joined(rows, "u_4", "Cy");
+    await settled();
+    expect(names()).toEqual(["Ada (you)", "Bo", "Gus"]);
+    expect(screen.getByText("Free: 1 member seat left. Guests take no seat.")).toBeTruthy();
+    await press("pointerup", button(name));
+    fireEvent.click(button(name));
+    await waitFor(() => expect(names()).toEqual(["Ada (you)", "Bo", "Cy", "Gus"]));
+    expect(screen.getByText(/^Free has no member seats left/)).toBeTruthy();
+  });
+
+  it("keeps someone who leaves in the list until the press is over, and what was pressed is still answered", async () => {
+    const { api, rows } = await open();
+    await press("pointerdown", button("Make an invite link"));
+    await act(async () => rows.remove("workspace_member", "u_2:w_1"));
+    await settled();
+    expect(names()).toEqual(["Ada (you)", "Bo", "Gus"]);
+    await press("pointerup", button("Make an invite link"));
+    fireEvent.click(button("Make an invite link"));
+    await screen.findByLabelText("Invite link");
+    expect(api.calls).toContain("invite w_1 member");
+    await waitFor(() => expect(names()).toEqual(["Ada (you)", "Gus"]));
+  });
+
+  it("keeps the links of someone being removed as they are while the question is answered", async () => {
+    const { rows } = await open();
+    fireEvent.click(button("Remove Bo"));
+    const ask = screen.getByRole("alertdialog", { name: "Remove Bo" });
+    const cancel = within(ask).getByRole("button", { name: "Cancel" });
+    const link = (id: string) => rows.put("page_link", { id, page_id: "p_a", workspace_id: "w_1", created_by: "u_2", created_at: "2026-12-01T00:00:00.000Z", revoked_at: null, last_viewed_at: null });
+    await press("pointerdown", cancel);
+    await act(async () => link("l_1"));
+    await settled();
+    expect(within(ask).queryByRole("checkbox")).toBeNull();
+    // Let go beside it: nothing is clicked, and the link is there to keep.
+    await press("pointerup", ask);
+    await waitFor(() => expect(within(ask).getAllByRole("checkbox")).toHaveLength(1));
+  });
+
+  it.each([
+    ["Remove Bo", "Remove", "revoked", { revoked_at: "2026-12-02T00:00:00.000Z" }],
+    ["Make Bo a guest", "Make guest", "passed to someone else", { created_by: "u_1" }],
+  ])("asks to keep only the links still theirs when one is changed during the press on “%s”: %s, %s", async (question, yes, _what, change) => {
+    const { rows } = await open();
+    const link = (id: string, more = {}) => rows.put("page_link", { id, page_id: "p_a", workspace_id: "w_1", created_by: "u_2", created_at: "2026-12-01T00:00:00.000Z", revoked_at: null, last_viewed_at: null, ...more });
+    await act(async () => (link("l_1"), link("l_2")));
+    await settled();
+    const kept: Array<readonly string[] | undefined> = [];
+    const { remove, setRole } = rows.memberWrites;
+    rows.memberWrites.remove = (id, keep) => (kept.push(keep), remove(id, keep));
+    rows.memberWrites.setRole = (id, role, keep) => (kept.push(keep), setRole(id, role, keep));
+    if (yes === "Remove") fireEvent.click(button("Remove Bo"));
+    else fireEvent.change(screen.getByLabelText("Role of Bo"), { target: { value: "guest" } });
+    const ask = screen.getByRole("alertdialog", { name: question });
+    for (const box of within(ask).getAllByRole("checkbox")) fireEvent.click(box);
+    const confirm = within(ask).getByRole("button", { name: yes });
+    await press("pointerdown", confirm);
+    await act(async () => link("l_1", change));
+    await settled();
+    expect(within(ask).getAllByRole("checkbox")).toHaveLength(2);
+    await press("pointerup", confirm);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(kept).toEqual([["l_2"]]));
+  });
+
+  it("shows nobody of the last workspace after a switch made while something was still held", async () => {
+    await open([{ id: "w_2", name: "Lab", role: "owner" }]);
+    await press("pointerdown", button("Make an invite link"));
+    // The hold's end is a timer: none runs, so it's still on as Lab opens.
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      pickNow("Lab");
+      await act(async () => {});
+      expect(screen.queryByText("Bo")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("lists who comes at once while a role's menu is open, and when nothing is pressed", async () => {
+    const { rows } = await open();
+    await press("pointerdown", screen.getByLabelText("Role of Bo"));
+    await joined(rows, "u_4", "Cy");
+    await waitFor(() => expect(names()).toEqual(["Ada (you)", "Bo", "Cy", "Gus"]));
+    await joined(rows, "u_5", "Di");
+    await waitFor(() => expect(names()).toEqual(["Ada (you)", "Bo", "Cy", "Di", "Gus"]));
+  });
+});

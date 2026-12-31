@@ -170,4 +170,23 @@ describe("edge cases", () => {
     expect(draws()).toBe(before);
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it("holds nothing for a press on a menu of the browser's own, or on a choice in it", () => {
+    const { show } = setup();
+    const select = document.createElement("select");
+    const option = select.appendChild(document.createElement("option"));
+    screen.getByRole("navigation").append(select);
+    let rows = 0;
+    for (const on of [select, option]) {
+      send("pointerdown", on);
+      show([String(++rows)]);
+      expect(shown()).toBe(String(rows));
+    }
+    // And lets go of what an earlier press held.
+    send("pointerdown");
+    show(["later"]);
+    expect(shown()).toBe(String(rows));
+    send("pointerdown", select);
+    expect(shown()).toBe("later");
+  });
 });
