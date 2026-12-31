@@ -32,7 +32,7 @@ People would keep working on old rows, their own changes saved and nobody seeing
 ## Consequences
 
 - A stall is told of five to six minutes after it starts. What a person sees in between is old rows, as before.
-- The watch knows PowerSync's storage table and its marker as 1.29.1 has them, as [0025](0025-compaction.md) does. The tests run against the pinned image, so an update that changes either fails them.
+- The watch knows PowerSync's storage table and its marker as 1.29.1 has them, as [0025](0025-compaction.md) does; 1.32.4 has them the same ([0200](0200-powersync-1-32-4.md)). The tests run against the pinned image, so an update that changes either fails them.
 - A second stall within six hours of the first one's end is only answered and logged, not emailed at once.
 - Where nobody is emailed, or before the email has gone, a restarted server counts its five minutes, or a first copy's hour, from the start again.
 - Queries that hang are given up after 15 seconds, with their connections, and stopping the server waits at most two seconds for a look.

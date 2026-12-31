@@ -30,7 +30,7 @@ The plan asks for scans in CI, each with an allowlist that gives reasons, and a 
 - **Base images follow their minor release** (`postgres:17-trixie`, `caddy:2-alpine`, `node:24-bookworm-slim`), not a patch release, with the operating system's release named where it matters: Postgres's text indexes depend on glibc's collation, so a new Debian release under it is a decision of its own. A patch pin never picked up a fix: Postgres was at 17.6 with fixes out in 17.10 and later. A minor release of these is compatible by their own policies, and the restore drill in CI builds the Postgres and backup images.
 - **Every image upgrades its operating-system packages when built** (`apt-get upgrade`, `apk upgrade`).
 - **The app image holds production dependencies only**, installed in a stage of their own, on a plain Node image with npm, npx and corepack removed. It used to carry the whole development install, including test tools with critical advisories. The services run with `node` directly, so nothing needs a package manager at run time.
-- **PowerSync stays at 1.29.1.** 1.31.1, the newest, has the same findings; they're allowed with reasons, and the ws one lapses early.
+- **PowerSync stays at 1.29.1.** 1.31.1, the newest, has the same findings; they're allowed with reasons, and the ws one lapses early. Since 2026-12-31 it is 1.32.4, which has none of them ([decision 0200](0200-powersync-1-32-4.md)).
 
 **Dependencies:** `cross-spawn` below 7.1.1 is overridden to 7.1.x (MIT, as before) in `pnpm-workspace.yaml`. Vitest 3's advisories are allowed until Vitest 4, which changes how every package's tests run and is a PR of its own.
 

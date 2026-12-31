@@ -1,6 +1,6 @@
 # 0102: ws 8.23 in our PowerSync image
 
-- Status: accepted
+- Status: superseded by [0200](0200-powersync-1-32-4.md): PowerSync 1.32.4 has ws 8.23.4, so nothing is replaced any more
 - Date: 2026-12-18
 - Evidence: `deploy/staging/Dockerfile` (target `powersync`); `.trivyignore.yaml`, which no longer allows the advisory.
 - Plan: [tasks](../tasks.md) ("PowerSync past ws 8.22"); [the security review](../security-review.md).
