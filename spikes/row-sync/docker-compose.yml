@@ -21,7 +21,7 @@ services:
       retries: 30
 
   powersync:
-    image: journeyapps/powersync-service:1.29.1
+    image: journeyapps/powersync-service:1.32.4@sha256:4b6ea04c510abac8fd3854690cfa0445224cc8327afa3328b125e60adfc91a77
     command: ["start", "-r", "unified"]
     depends_on:
       postgres: { condition: service_healthy }
@@ -33,7 +33,7 @@ services:
     ports: ["127.0.0.1:8089:8080"]
 
   powersync-app:
-    image: journeyapps/powersync-service:1.29.1
+    image: journeyapps/powersync-service:1.32.4@sha256:4b6ea04c510abac8fd3854690cfa0445224cc8327afa3328b125e60adfc91a77
     command: ["start", "-r", "unified"]
     depends_on:
       postgres: { condition: service_healthy }
@@ -55,7 +55,7 @@ services:
   # The end-to-end tests' own PowerSync (M2 PR 10a): it replicates their database, flat_e2e, which apps/web/e2e/stack.ts
   # drops and makes again on every run, so it never touches the development database. The stack starts and stops it.
   powersync-e2e:
-    image: journeyapps/powersync-service:1.29.1
+    image: journeyapps/powersync-service:1.32.4@sha256:4b6ea04c510abac8fd3854690cfa0445224cc8327afa3328b125e60adfc91a77
     command: ["start", "-r", "unified"]
     profiles: ["e2e"]
     depends_on:

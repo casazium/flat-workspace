@@ -3,7 +3,15 @@
   "extends": ["//"],
   "tasks": {
     "test": {
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/.github/workflows/ci.yml", "$TURBO_ROOT$/apps/web/playwright.config.ts"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/.github/workflows/ci.yml",
+        "$TURBO_ROOT$/apps/web/playwright.config.ts",
+        "$TURBO_ROOT$/deploy/staging/Dockerfile",
+        "$TURBO_ROOT$/deploy/*/docker-compose.yml",
+        "$TURBO_ROOT$/spikes/row-sync/docker-compose.yml",
+        "$TURBO_ROOT$/spikes/row-sync/src/bench/m3/bin.ts"
+      ]
     }
   }
 }

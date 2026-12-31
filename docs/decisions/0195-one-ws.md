@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-30
-- Follows: [0094](0094-security-scans.md) and [0102](0102-ws-in-powersync.md), which does the same for PowerSync's image
+- Follows: [0094](0094-security-scans.md) and [0102](0102-ws-in-powersync.md), which did the same for PowerSync's image until [0200](0200-powersync-1-32-4.md)
 - Evidence: `apps/sync/src/sockets.test.ts`
 
 ## Context

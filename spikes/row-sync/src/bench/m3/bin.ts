@@ -23,7 +23,7 @@ const storage = process.env["PS_COMPACT_STORAGE"];
 const compact = () => {
   const args = storage
     ? ["run", "--rm", "--network", "row-sync_default", "-e", "POWERSYNC_CONFIG_PATH=/config/service.yaml", "-e", "PS_DATA_SOURCE_URI=postgresql://powersync_role:ps-repl-local-only@postgres:5432/app",
-       "-e", `PS_STORAGE_SOURCE_URI=postgresql://powersync_storage_user:ps-storage-local-only@postgres:5432/${storage}`, "-v", `${dir}powersync:/config:ro`, "journeyapps/powersync-service:1.29.1", "compact"]
+       "-e", `PS_STORAGE_SOURCE_URI=postgresql://powersync_storage_user:ps-storage-local-only@postgres:5432/${storage}`, "-v", `${dir}powersync:/config:ro`, "journeyapps/powersync-service:1.32.4@sha256:4b6ea04c510abac8fd3854690cfa0445224cc8327afa3328b125e60adfc91a77", "compact"]
     : ["compose", "run", "--rm", "--no-deps", "powersync", "compact"];
   execFileSync("docker", args, { cwd: dir, stdio: "ignore" });
 };

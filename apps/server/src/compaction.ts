@@ -13,7 +13,7 @@ import type pg from "pg";
  *   row that never changes stays (800,000 operations in M2 PR 2). Rewriting the bucket's live rows moves them to the
  *   end, and the next compaction folds everything before them.
  *
- * It reads PowerSync's storage tables (`powersync.sync_rules`, `powersync.bucket_data`) as PowerSync 1.29.1 lays them
+ * It reads PowerSync's storage tables (`powersync.sync_rules`, `powersync.bucket_data`) as PowerSync 1.32.4 lays them
  * out; the image is pinned by digest, and the tests run against it.
  */
 
