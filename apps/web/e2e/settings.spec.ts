@@ -220,4 +220,39 @@ test.describe("edge cases", () => {
     await page.goBack();
     await expect(editor(page)).toContainText("Kept words", { timeout: 30_000 });
   });
+
+  test("beside chat, every screen of Settings fits in every width of window, and an invite link can be made", async ({ browser }) => {
+    test.skip(phone(), "chat is a sheet over the screen there");
+    const { page } = await signIn(browser, newWorkspace(false, "E2E Studio", "owner").invite, "Olu");
+    await titledPage(page, "Plan");
+    const settings = await openSettings(page);
+    await page.getByRole("button", { name: "Chat" }).click();
+    await expect(page.getByRole("complementary", { name: "Chat" })).toBeVisible();
+    const main = page.getByRole("main");
+    for (const [name, heading] of SCREENS) {
+      await settings.getByRole("link", { name, exact: true }).click();
+      await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
+      if (name === "AI") await expect(page.getByLabel("Model").first()).toBeVisible();
+      for (const width of [1600, 1401, 1400, 1280, 1024, 1000, 861, 860, 768, 721]) {
+        await page.setViewportSize({ width, height: 800 });
+        // What is drawn past the screen's edge goes under chat, where it can't be pressed.
+        const at = await main.evaluate((e) => {
+          const { paddingLeft, paddingRight } = getComputedStyle(e);
+          return { over: e.scrollWidth - e.clientWidth, room: e.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight), screen: e.querySelector(".settings-screen")!.clientWidth };
+        });
+        expect(at.over, `${name} at ${width}`).toBe(0);
+        // All the room there is, or enough beside the list.
+        expect(at.screen >= 360 || at.screen >= at.room - 1, `${name} at ${width}: ${at.screen} of ${at.room}`).toBe(true);
+      }
+    }
+    await page.setViewportSize({ width: 1024, height: 800 });
+    await settings.getByRole("link", { name: "Members", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Make an invite link" })).toBeInViewport({ ratio: 1 });
+    await page.getByRole("button", { name: "Make an invite link" }).click();
+    await expect(page.getByLabel("Invite link")).toBeVisible();
+    for (const width of [1024, 768, 721]) {
+      await page.setViewportSize({ width, height: 800 });
+      expect(await main.evaluate((e) => e.scrollWidth - e.clientWidth), `the link at ${width}`).toBe(0);
+    }
+  });
 });

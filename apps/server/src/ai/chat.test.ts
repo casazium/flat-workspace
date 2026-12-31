@@ -1484,7 +1484,7 @@ describe("a new page with only one short line", () => {
 
   it("positive: is offered as it is when the model sends the line again", async () => {
     script = [use(call("create_page", { title: "Lighthouses", markdown: NOTE })), use(call("create_page", { title: "Lighthouses", markdown: NOTE })), say("Proposed.")];
-    expect(await markdowns("add a page about lighthouses, one line is enough")).toEqual([NOTE]);
+    expect(await markdowns("add a page about lighthouses, une ligne suffit")).toEqual([NOTE]);
     expect(asked).toHaveLength(3);
   });
 
@@ -2756,5 +2756,32 @@ describe("a text that starts with a line break written out (decision 0178)", () 
   it("edge case: where the text both starts with one and tells of one, only the first is made real", async () => {
     const { card: offered } = await card(String.raw`\nSplit it at \n, then trim.`);
     expect(offered.input).toMatchObject({ markdown: "\nSplit it at \\n, then trim." });
+  });
+});
+
+/** A page of one sentence, asked for in so many words, is a page like any other (decision 0196). */
+describe("a page asked for with one sentence", () => {
+  const LINE = "Rows written on one device reach the others.";
+  const markdowns = async (question: string, over: Record<string, unknown> = {}) => cardsOf(await ask(member, question, over)).map((c) => c.preview["markdown"]);
+
+  it("positive: is offered at once, with nothing asked of the model", async () => {
+    script = [use(call("create_page", { title: "Row sync check", markdown: LINE })), say("Proposed.")];
+    expect(await markdowns("Create a page called Row sync check with one short sentence.")).toEqual([LINE]);
+    expect(asked).toHaveLength(2);
+    expect(resultsSent()[0]).not.toMatchObject({ error: true });
+  });
+
+  it("negative: a note, where a page was asked for, is still asked for in full, and headings alone filled in", async () => {
+    script = [use(call("create_page", { title: "Rows", markdown: LINE })), say("No.")];
+    expect(await markdowns("Create a page with more than one sentence about rows")).toEqual([]);
+    expect(resultsSent()[0]).toMatchObject({ error: true, content: ONE_LINE });
+    script = [use(call("create_page", { title: "Rows", markdown: "## Dates" })), say("No.")];
+    expect(await markdowns("Create a page with one short sentence")).toEqual([]);
+    expect(resultsSent()[0]).toMatchObject({ error: true, content: ONLY_OUTLINE });
+  });
+
+  it("edge case: what the model reads of a short line first says it may stay, and gives no length a page must have", () => {
+    expect(ONE_LINE).toMatch(/A page may be that short.*make the same call again.*Otherwise/);
+    expect(ONE_LINE).not.toMatch(/must|at least|or more|\bthree\b/i);
   });
 });

@@ -37,7 +37,7 @@ import {
 } from "../agent/tools.ts";
 import { appHelp } from "../agent/help.ts";
 import { given } from "./given.ts";
-import { atTop, idsIn, namesTop, onlyOutline, timesNamed, wantsBlank, wantsOnce, rowsLeft, rowsLeftTurn, withIds, type RowChange, type RowList } from "./meant.ts";
+import { atTop, idsIn, namesTop, onlyOutline, timesNamed, wantsBlank, wantsOnce, wantsShort, rowsLeft, rowsLeftTurn, withIds, type RowChange, type RowList } from "./meant.ts";
 import { CHAT_TOOLS, OLDER_CHAT_TOOLS, WRITE_NAMES } from "../agent/specs.ts";
 import type { AiConfig } from "../config.ts";
 import { PRODUCT_NAME } from "../product.ts";
@@ -88,7 +88,7 @@ export const ONE_COLUMN = "Nothing was proposed yet: this table has only one col
 /** What the model reads the first time it makes a page with no text, which small models leave out (decision 0142). */
 export const NO_TEXT_YET = "Nothing was proposed yet: this page would have no text. Make the call again with the page's whole text in markdown, written out. If the person asked for an empty page, make the same call again.";
 /** The same for one whose text is a single short line, often only a note of what the page will hold (decision 0149). */
-export const ONE_LINE = "Nothing was proposed yet: this page would have only one short line. Make the call again with the whole page written out: three paragraphs or more, or headings with lists of what its readers need. Don't write what the page is for or will contain. If the person gave you that line or wants no more, make the same call again.";
+export const ONE_LINE = "Nothing was proposed yet: this page would have only one short line. A page may be that short: if the person gave you that line, or asked for no more, make the same call again. Otherwise make the call again with the whole page written out, in a few paragraphs, or headings with lists of what its readers need. Don't write what the page is for or will contain.";
 /** The same for text that is only headings and places to fill in, for a new page or one that is there (decision 0185). */
 export const ONLY_OUTLINE = "Nothing was proposed yet: this text is only headings, labels and empty places to fill in. Make the call again with them filled in, from what the person wrote, or with suggestions that fit the subject. If the person asked for an empty outline or a form, make the same call again.";
 /** The same for a row with no name. */
@@ -1139,7 +1139,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     // offered as it is: asked about, it might come back where others see it. Nor beside one refused or asked about, or
     // this one would be refused with it when it comes back.
     if (text !== null && keep.refused === null) {
-      if (made !== null && oneLine(text, asked.said) && !(onlyOutline(text) && wantsBlank(asked.said)) && askAbout(asked, round)) throw new ToolError("invalid", onlyOutline(text) ? ONLY_OUTLINE : ONE_LINE);
+      if (made !== null && !onlyOutline(text) && oneLine(text, asked.said) && !wantsShort(asked.said) && askAbout(asked, round)) throw new ToolError("invalid", ONE_LINE);
       const shown = made ?? (proposal.preview as EditPreview);
       // A heading, or a line across, put in a page that is there is a change of its own; an empty bullet under it isn't.
       if (!shown.private && onlyOutline(text, made === null) && !asked.said.includes(text) && !wantsBlank(asked.said) && askAbout(asked, round)) throw new ToolError("invalid", ONLY_OUTLINE);

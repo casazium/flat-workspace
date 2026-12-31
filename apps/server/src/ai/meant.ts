@@ -92,6 +92,14 @@ const DOUBLED = /\b(?:both|twice|again|another|same|identical|duplicates?|copy|c
 export const wantsOnce = (said: string): boolean => ENGLISH.test(said) && !DOUBLED.test(said);
 /** Whether it may ask for something to fill in: a small model asked about that makes it again and again. */
 export const wantsBlank = (said: string): boolean => /\b(?:blank|empty|nothing|templates?|outlines?|skeleton|placeholders?|form|(?:just|only)(?: the)? headings?|no (?:text|names?)|without (?:text|names?|a name)|unnamed|untitled)\b/i.test(said);
+/** "One sentence", "just a line", "a short sentence". Not "a line" alone, which is as often a line of work, nor "a short page", which is more than a line. */
+const ONE_LINER = /\b(?:one|1|single|(?:just|only) an?|an? (?:very )?(?:short|brief|simple|quick))(?:[ -](?:very )?(?:short|brief|simple|quick|single))?[ -](?:sentence|line|liner)\b(?! (?:items?|charts?|graphs?|managers?|breaks?)\b)/i;
+/** The same words, asking for more: "more than one sentence", "not just a line", "one sentence isn't enough". */
+const NOT_ONE_LINER = /(?<!\b(?:no|not) )\b(?:more|longer) than (?:just )?(?:one|1|an?)\b|\b(?:at least|not) (?:just |only )?(?:one|1|an?)\b|\b(?:every|each) single\b|\b(?:isn['’]t|is not|not) enough\b/i;
+/** Or for one that is only a part of the page: "start with a one-line summary, then the goals". */
+const PART_OF_IT = /\b(?:summar(?:y|ies)|intro(?:duction)?s?|overviews?|descriptions?|taglines?|then|followed by|(?:start|begin)(?:s|ning|ing)?|at the (?:top|end|bottom)|headings?|sections?|lists?|tables?|paragraphs?)\b/i;
+/** Whether it asks for as little as one sentence or line (decision 0196). */
+export const wantsShort = (said: string): boolean => ONE_LINER.test(said) && !NOT_ONE_LINER.test(said) && !PART_OF_IT.test(said);
 /** How often a message has a name, as words of its own: "visits" doesn't name "Visit". */
 export const timesNamed = (said: string, name: string): number => {
   const word = name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

@@ -327,9 +327,9 @@ form input, form select, form textarea { font-weight: 400; }
 .members .name { flex: 1; }
 .members .you, .members .role { color: var(--muted); }
 .members h2 { font-size: 18px; margin: 20px 0 8px; }
-.members .invite { display: flex; gap: 8px; align-items: center; }
+.members .invite { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .members .invite-link { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; }
-.members .invite-link input { flex: 1; min-width: 240px; }
+.members .invite-link input { flex: 1; min-width: min(240px, 100%); }
 .members.deletion { margin-top: 32px; padding-top: 8px; border-top: 1px solid var(--line); }
 .members.deletion label { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
 .members.deletion input { max-width: 320px; }
@@ -370,6 +370,13 @@ form input, form select, form textarea { font-weight: 400; }
 @media (max-width: 720px) {
   .settings { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .settings > nav { position: static; }
+}
+/* Beside chat there isn't room for both (decision 0196): the list goes over the screen, its links in rows, so that the screen stays in sight. */
+@media (min-width: 721px) and (max-width: 1400px) {
+  .with-chat .settings { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .with-chat .settings > nav { position: static; }
+  .with-chat .settings > nav ul { display: flex; flex-wrap: wrap; gap: 0 4px; margin: 0 -8px; }
+  .with-chat .settings > nav h3 { margin: 8px 0 0; padding: 0; }
 }
 
 /* A menu (ui/Menu.tsx): over a phone's page list, and under sheets, dialogs, search and a phone's notice of a new version. */
@@ -933,6 +940,8 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
   .with-chat .path.deep { flex-basis: 100%; }
   .with-chat .path.deep ~ .actions { margin-left: auto; }
 }
+/* Here the list and chat give way: a column gets its widest before what is left goes to the page (decision 0196). */
+@media (max-width: 860px) { .workspace.with-chat { grid-template-columns: 200px minmax(0, 1fr) 280px; } }
 
 /* The beta terms and privacy notice (decision 0107). */
 .legal h2 { margin-top: 32px; }

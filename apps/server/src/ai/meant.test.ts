@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { atTop, idsIn, mendedId, namesTop, onlyOutline, timesNamed, wantsBlank, wantsOnce, rowsLeft, rowsLeftTurn, withIds, type RowList } from "./meant.ts";
+import { atTop, idsIn, mendedId, namesTop, onlyOutline, timesNamed, wantsBlank, wantsOnce, wantsShort, rowsLeft, rowsLeftTurn, withIds, type RowList } from "./meant.ts";
 
 const A = "p_5DHFuU4CkSIqEPciDSMgza";
 const B = "p_laVOUJ-9unZfoXwVyN91lX";
@@ -174,5 +174,24 @@ describe("one of a kind, and blanks", () => {
   });
   it("edge cases: names are counted in any case, with marks that mean something in a pattern", () => {
     expect([timesNamed("Buy cake, buy CAKE", "cake "), timesNamed("a (b) c", "(b)"), timesNamed("", "x"), timesNamed("猫、猫", "猫"), timesNamed("the visits; revisit", "visit"), timesNamed("x", " "), timesNamed("learn C++, c", "c++")]).toEqual([2, 1, 0, 2, 0, 0, 1]);
+  });
+});
+
+/** Whether one sentence is what the person asked for (decision 0196). */
+describe("a page of one sentence", () => {
+  it("positive: is told by the ways of asking for one", () => {
+    for (const text of ["Create a page called Row sync check with one short sentence.", "a page with ONE sentence", "with a single line", "just a line about lunch", "only a sentence", "a short sentence is fine", "one line is enough", "a one-line page", "write a one-liner", "1 sentence", "three pages, one sentence each", "a very brief line"]) expect([text, wantsShort(text)]).toEqual([text, true]);
+  });
+  it("negative: isn't told by a short page, a line of something else, or more than one", () => {
+    for (const text of ["add a page about lighthouses", "a short page about cats", "our line of products", "a page about line charts", "one line chart of sales", "one line item for each cost", "more than one sentence", "more than just a line please", "not just one line", "not only a sentence", "check every single line", "one page about lines", "someone lined it up"]) expect([text, wantsShort(text)]).toEqual([text, false]);
+  });
+  it("negative: isn't told where the one sentence is only a part of the page, or not enough", () => {
+    for (const text of ["Write a project plan page. Start with a one-line summary, then goals and risks", "a page with a one sentence summary at the top", "one sentence, then the details", "a short sentence followed by a table", "a heading and one sentence", "at least one sentence", "longer than one sentence", "a full page, not a single sentence", "one sentence isn't enough", "one sentence isn’t enough"]) expect([text, wantsShort(text)]).toEqual([text, false]);
+  });
+  it("edge cases: no more than one is one; other languages and nothing tell nothing; a long message takes no time", () => {
+    expect([wantsShort("no more than one sentence"), wantsShort("not more than one line"), wantsShort(""), wantsShort("une seule phrase"), wantsShort("一文だけのページ")]).toEqual([true, true, false, false, false]);
+    const from = performance.now();
+    for (const unit of ["one ", "a very short ", "not more than ", "just a "]) expect([unit, wantsShort(unit.repeat(20_000))]).toEqual([unit, false]);
+    expect(performance.now() - from).toBeLessThan(500);
   });
 });
