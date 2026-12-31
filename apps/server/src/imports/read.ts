@@ -1,7 +1,7 @@
 import { ExportFormatError, exportRoot, nodeHost, openExport, PROFILES, readWorkspaceExport, runCheck, type ImportHost, type ReadWorkspace, type SizeProfile } from "@workspace/import";
 import type pg from "pg";
-import { loadEarlier, recordKey, recordScope } from "./earlier.ts";
-import { filesOf, previewOf, transition, type Job, type Preview } from "./jobs.ts";
+import { loadEarlier, loadKept, recordKey, recordScope } from "./earlier.ts";
+import { filesOf, previewOf, transition, withKept, type Job, type Preview } from "./jobs.ts";
 import { reimportOf } from "./reimport.ts";
 import type { RawFiles } from "./raw.ts";
 
@@ -60,7 +60,9 @@ export async function readJob(pool: pg.Pool, raw: RawFiles, job: Job, host: Impo
   await raw.saveBundle(job.id, bundle);
   // An export imported before (decision 0063): what's there already shapes the preview, and it says what will change.
   const earlier = await loadEarlier(pool, job.workspaceId, recordKey(job.sourceKey, await recordScope(pool, job), job.createdBy), job.createdBy);
-  const preview = previewOf(bundle, ignored, earlier);
+  const found = previewOf(bundle, ignored, earlier);
+  // What was chosen for its tables the last time, even if that import was taken back (decision 0199).
+  const preview = withKept(found, await loadKept(pool, job.workspaceId, job.sourceKey, job.createdBy, found.databases.map((d) => d.path)));
   if (Object.keys(earlier.items).length > 0) preview.reimport = await reimportOf(pool, job, bundle, preview, earlier);
   await transition(pool, job.id, ["reading"], "ready", { preview });
 }

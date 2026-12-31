@@ -50,7 +50,9 @@ export type Choices = { databases: Record<string, DatabaseChoice>; destination: 
  * `percent` says of a number column read as found whether its cells were written as "45%", stored as 0.45. It is
  * absent in the records of imports made before that, which stored 45.
  */
-export type WrittenColumns = { title: string | null; columns: { name: string; property: string; choice: ColumnChoice; type: string; percent?: boolean }[] };
+export type WrittenColumns = { title: string | null;
+  /** Set where `title` is null only because the export lost the column its rows were titled by (decision 0199). */
+  titleWas?: string; columns: { name: string; property: string; choice: ColumnChoice; type: string; percent?: boolean }[] };
 /** What an earlier import of the export wrote at a path, and how it stands now. */
 export type EarlierItem = {
   kind: "page" | "database";
@@ -571,8 +573,10 @@ export function planImport(jobId: string, bundle: ImportBundle, choices: Choices
       batch.ops.push(op("database_view", view.id, { database_id: id, position: keyAfter(null), view }, `view.${view.id}`));
       counts.databases++;
     }
+    const titleWas = titleColumn === null ? (item?.columns?.title ?? item?.columns?.titleWas) : undefined;
     const written: WrittenColumns = {
       title: titleColumn === null ? null : database.columns[titleColumn]!.property.name,
+      ...(titleWas === undefined ? {} : { titleWas }),
       columns: [
         ...columns.map(({ column, property, pick, type, percent }) => ({ name: column.property.name, property, choice: pick, type, ...(percent === undefined ? {} : { percent }) })),
         ...leftOut,

@@ -1443,3 +1443,49 @@ describe("edge cases", () => {
     expect(s.calls.filter((c) => c.startsWith("get "))).toEqual([]);
   });
 });
+
+/** Tables that start as they were read the last time (decision 0199). */
+const KEPT = { ...READY, preview: { ...READY.preview!, databases: READY.preview!.databases.map((d) => ({ ...d, choice: { ...d.choice, columns: d.columns.map((c) => (c.name === "Price" ? "number-comma" : "inferred")) }, kept: true as const })) } } as JobView;
+
+describe("positive", () => {
+  it("starts with what was chosen the last time, says so, and sends it", async () => {
+    const s = setup([KEPT]);
+    await toTables();
+    expect(screen.getByLabelText("Price reads as")).toHaveProperty("value", "number-comma");
+    expect(screen.getByText(/^Filled in with what was chosen the last time this export was imported/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", START));
+    await waitFor(() => expect(s.calls.find((c) => c.startsWith("start"))).toMatch(/number-comma/));
+  });
+});
+
+describe("negative", () => {
+  it("says nothing of a last time where there was none", async () => {
+    setup([READY]);
+    await toTables();
+    expect(screen.queryByText(/^Filled in with/)).toBeNull();
+  });
+});
+
+describe("edge cases", () => {
+  it("goes by what was chosen since, over the last time", async () => {
+    const id = KEPT.preview!.databases[0]!.id;
+    setup([{ ...KEPT, draft: { databases: { [id]: { ...KEPT.preview!.databases[0]!.choice, columns: KEPT.preview!.databases[0]!.columns.map(() => "inferred") } }, beside: [] } }]);
+    await toTables();
+    expect(screen.getByLabelText("Price reads as")).toHaveProperty("value", "text");
+  });
+
+  it("shows a table filled in even where nothing else needs deciding", async () => {
+    // Every column certain, and none that another reading would change.
+    const sure = KEPT.preview!.databases.map((d) => ({ ...d, columns: d.columns.map((c) => ({ ...c, type: "text", confidence: "certain" as const, readings: [] })), choice: { title: null, columns: d.columns.map(() => "inferred") } }));
+    const at = (databases: typeof sure) => ({ ...KEPT, preview: { ...KEPT.preview!, databases } }) as JobView;
+    setup([at(sure)]);
+    await heading("What we found");
+    expect(screen.queryByRole("button", { name: "Next: your tables" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: START.name })).toBeNull();
+    cleanup();
+    history.replaceState(null, "");
+    setup([at(sure.map(({ kept: _kept, ...d }) => d) as unknown as typeof sure)]);
+    await heading("What we found");
+    expect(screen.queryByRole("button", { name: "Next: your tables" })).toBeNull();
+  });
+});

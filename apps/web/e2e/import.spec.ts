@@ -374,6 +374,12 @@ test.describe("positive", () => {
     await page.getByRole("button", { name: "Import it for the team" }).click();
     await expect(page.getByRole("radio", { name: /^The team/ })).toBeChecked();
     await uploadAndRead(page, MESSY, "home.zip");
+    // What was chosen for its tables needn't be chosen again (decision 0199).
+    await toTables(page);
+    await expect(page.getByLabel("Price reads as")).toHaveValue("number-comma");
+    await expect(page.getByLabel("When reads as")).toHaveValue("date-dmy");
+    await expect(page.getByText("Filled in with what was chosen the last time this export was imported.")).toBeVisible();
+    await fits(page);
     await startImport(page);
     await expect(page.getByTestId("import-made")).toHaveText("Added 2 pages, 2 databases with 4 rows and 0 files.", { timeout: 60_000 });
     expect((await one<{ n: string }>("SELECT count(*) AS n FROM app.page WHERE workspace_id = $1 AND scope = 'workspace' AND trashed_at IS NULL AND kind <> 'row'", [workspaceId]))!.n).toBe("4");

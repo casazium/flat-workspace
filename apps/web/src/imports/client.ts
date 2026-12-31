@@ -37,6 +37,8 @@ export type PreviewDatabase = {
   refused: string | null;
   folder?: boolean;
   fixed?: boolean;
+  /** It starts with what was chosen the last time the export was imported (decision 0199). */
+  kept?: true;
 };
 /** What importing an export again will do (decision 0063). */
 export type Reimport = {
