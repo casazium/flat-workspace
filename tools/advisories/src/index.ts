@@ -1,8 +1,7 @@
 /**
- * The weekly check of Better Auth's own advisory list (decision 0018, "Upgrades"). The public advisory databases have
- * lagged its repository's advisories by weeks, so `pnpm audit` would miss them. This reads the repository's published
- * advisories and the versions pinned in pnpm-lock.yaml, and reports every advisory whose range covers a locked version
- * of `better-auth` or an `@better-auth/*` package.
+ * The check of our main suppliers' own advisory lists: Better Auth's (decision 0018, "Upgrades") and PowerSync's
+ * (decision 0202). The public advisory databases lag them by weeks, and our scan of images stops at high severity. This reads each repository's published advisories and
+ * reports every one whose range covers a version we use.
  */
 export type Advisory = {
   readonly ghsa_id: string;
@@ -49,11 +48,14 @@ export function compare(a: string, b: string): number {
  */
 export function inRange(range: string | null, version: string): boolean {
   if (range === null || range.trim() === "") return true;
-  return range.split(",").every((part) => {
+  // Every part is read before any is judged, so one that can't be read isn't passed over behind one that is false.
+  const parts = range.split(",").map((part) => {
     const match = /^\s*(>=|<=|>|<|=)?\s*(\S+)\s*$/.exec(part);
     if (match === null) throw new RangeError(`not a version range: ${JSON.stringify(range)}`);
-    const order = compare(version, match[2]!);
-    switch (match[1]) {
+    return { sign: match[1], order: compare(version, match[2]!) };
+  });
+  return parts.every(({ sign, order }) => {
+    switch (sign) {
       case ">=":
         return order >= 0;
       case "<=":
@@ -68,42 +70,100 @@ export function inRange(range: string | null, version: string): boolean {
   });
 }
 
-const IS_BETTER_AUTH = /^(better-auth|@better-auth\/[a-z0-9-]+)$/;
+/** What we use of a supplier: package names and their versions. */
+export type Versions = ReadonlyMap<string, ReadonlySet<string>>;
 
-/** The locked versions of better-auth and @better-auth/* packages, from the lockfile's `packages:` keys. */
-export function lockedVersions(lock: string): Map<string, Set<string>> {
+/** The locked versions of the packages a supplier's name covers, from the lockfile's `packages:` keys. */
+export function lockedVersions(lock: string, ours: RegExp): Map<string, Set<string>> {
   const found = new Map<string, Set<string>>();
-  for (const match of lock.matchAll(/^ {2}'?((?:@better-auth\/[a-z0-9-]+)|better-auth)@([^(':\s]+)/gm)) {
+  for (const match of lock.matchAll(/^ {2}'?((?:@[a-z0-9-]+\/)?[a-z0-9._-]+)@([^(':\s]+)/gm)) {
     const [name, version] = [match[1]!, match[2]!];
+    if (!ours.test(name)) continue;
     if (!found.has(name)) found.set(name, new Set());
     found.get(name)!.add(version);
   }
   return found;
 }
 
-/** Every published, unwithdrawn npm advisory that covers a locked version. */
-export function findings(advisories: readonly Advisory[], locked: ReadonlyMap<string, ReadonlySet<string>>): Finding[] {
-  const out: Finding[] = [];
-  for (const advisory of advisories) {
-    if (advisory.withdrawn_at) continue;
-    for (const v of advisory.vulnerabilities ?? []) {
-      if (v.package.ecosystem !== "npm" || !IS_BETTER_AUTH.test(v.package.name)) continue;
-      for (const version of locked.get(v.package.name) ?? []) {
-        if (inRange(v.vulnerable_version_range, version)) {
-          out.push({ ghsa: advisory.ghsa_id, name: v.package.name, version, range: v.vulnerable_version_range ?? "every version", url: advisory.html_url });
-        }
-      }
-    }
-  }
-  return out;
+/** What is in the service's image, as `image-packages.mjs` lists it: PowerSync's own packages. */
+export type Image = { readonly image: string; readonly packages: Readonly<Record<string, readonly string[]>> };
+
+/** The tag of the PowerSync image our Dockerfile is built on. */
+const imageTag = (dockerfile: string): string | undefined => /^FROM journeyapps\/powersync-service:([^\s@]+)/m.exec(dockerfile)?.[1];
+
+export type Supplier = {
+  readonly repo: string;
+  /** The package that must be among the versions: without it, we looked in the wrong place. */
+  readonly needs: string;
+  readonly from: string;
+  readonly versions: Versions;
+  /** Why the versions can't be trusted, if they can't. */
+  readonly wrong?: string;
+  /** Whether we run what the repository releases as a whole, so an advisory that names no npm package can't be passed over. */
+  readonly whole?: boolean;
+};
+export function suppliers(lock: string, dockerfile: string, image: Image): Supplier[] {
+  const tag = imageTag(dockerfile);
+  const recorded = "tools/advisories/src/powersync-image.json";
+  const service: Supplier = {
+    repo: "powersync-ja/powersync-service",
+    needs: "@powersync/service-core",
+    from: recorded,
+    versions: new Map(Object.entries(image.packages).map(([name, all]) => [name, new Set(all)])),
+    whole: true,
+    ...(tag === image.image ? {} : { wrong: `deploy/staging/Dockerfile is built on PowerSync ${tag ?? "(none found)"}, and ${recorded} lists what is in ${image.image}; make it again as image-packages.mjs says` }),
+  };
+  return [
+    { repo: "better-auth/better-auth", needs: "better-auth", from: "pnpm-lock.yaml", versions: lockedVersions(lock, /^(better-auth|@better-auth\/.+)$/) },
+    { repo: "powersync-ja/powersync-js", needs: "@powersync/web", from: "pnpm-lock.yaml", versions: lockedVersions(lock, /^(@powersync\/.+|@journeyapps\/wa-sqlite)$/) },
+    { repo: "powersync-ja/wa-sqlite", needs: "@journeyapps/wa-sqlite", from: "pnpm-lock.yaml", versions: lockedVersions(lock, /^@journeyapps\/wa-sqlite$/) },
+    service,
+  ];
 }
 
-/** The report and exit code: 1 if any locked version is covered, or if the lockfile has no better-auth at all. */
-export function check(advisories: readonly Advisory[], lock: string): { code: number; lines: string[] } {
-  const locked = lockedVersions(lock);
-  if (!locked.has("better-auth")) return { code: 1, lines: ["advisories: better-auth isn't in pnpm-lock.yaml; is this the right lockfile?"] };
-  const found = findings(advisories, locked);
-  const pinned = [...locked].map(([name, versions]) => `${name}@${[...versions].join(",")}`).join(" ");
-  if (found.length === 0) return { code: 0, lines: [`advisories: ${advisories.length} checked; none covers ${pinned}`] };
-  return { code: 1, lines: found.map((f) => `advisories: ${f.ghsa} covers ${f.name}@${f.version} (${f.range})${f.url ? ` ${f.url}` : ""}`) };
+/** Every version we use that an advisory covers; none for one that was withdrawn. */
+export function findings(advisory: Advisory, versions: Versions): Finding[] {
+  if (advisory.withdrawn_at) return [];
+  return (advisory.vulnerabilities ?? [])
+    .filter((v) => v.package.ecosystem === "npm")
+    .flatMap((v) =>
+      [...(versions.get(v.package.name) ?? [])]
+        .filter((version) => inRange(v.vulnerable_version_range, version))
+        .map((version) => ({ ghsa: advisory.ghsa_id, name: v.package.name, version, range: v.vulnerable_version_range ?? "every version", url: advisory.html_url })),
+    );
+}
+
+export type Report = { readonly code: number; readonly lines: readonly string[] };
+
+/** The report and exit code: 1 if a version we use is covered, or might be, or if what we use wasn't found at all. */
+export function check(supplier: Supplier, advisories: readonly Advisory[]): Report {
+  const { needs, from, versions, wrong } = supplier;
+  if (wrong !== undefined) return { code: 1, lines: [`advisories: ${wrong}`] };
+  if (!versions.has(needs)) return { code: 1, lines: [`advisories: ${needs} isn't in ${from}; is this the right file?`] };
+  const lines = advisories.flatMap((a) => {
+    const link = a.html_url ? ` ${a.html_url}` : "";
+    try {
+      const found = findings(a, versions).map((f) => `advisories: ${f.ghsa} covers ${f.name}@${f.version} (${f.range})${link}`);
+      const npm = (a.vulnerabilities ?? []).some((v) => v.package.ecosystem === "npm");
+      return supplier.whole && !npm && !a.withdrawn_at ? [`advisories: ${a.ghsa_id} names no npm package; read it to see whether it covers what we run${link}`] : found;
+    } catch (error) {
+      return [`advisories: ${a.ghsa_id} can't be compared with what we use (${(error as Error).message}); read it${link}`];
+    }
+  });
+  if (lines.length > 0) return { code: 1, lines };
+  const used = [...versions].map(([name, all]) => `${name}@${[...all].join(",")}`).join(" ");
+  return { code: 0, lines: [`advisories: ${advisories.length} of ${supplier.repo} checked; none covers ${used}`] };
+}
+
+/** Checks every supplier at once. One whose advisories can't be had fails, and the others are still reported. */
+export async function checkAll(all: readonly Supplier[], advisoriesOf: (repo: string) => Promise<readonly Advisory[]>): Promise<Report> {
+  const reports = await Promise.all(
+    all.map((s) =>
+      advisoriesOf(s.repo).then(
+        (advisories) => check(s, advisories),
+        (error: unknown) => ({ code: 1, lines: [`advisories: ${s.repo}'s couldn't be read: ${(error as Error).message.trim()}`] }),
+      ),
+    ),
+  );
+  return { code: Math.max(...reports.map((r) => r.code)), lines: reports.flatMap((r) => r.lines) };
 }

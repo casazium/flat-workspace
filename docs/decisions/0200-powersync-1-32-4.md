@@ -39,4 +39,5 @@ We ran 1.29.1. 1.32.4 came out on 2026-12-24 and has two things we want:
 - `powersync/sync-config.yaml` isn't touched, its comments included: a changed config makes every device download its rows again ([0072](0072-favorites-and-installed-app.md)).
 - The deployment needs no migration and no new setting.
 - Since 1.32, PowerSync won't take a sync config or start replicating when its storage hasn't been migrated (`PSYNC_S1007`), when it can't tell (`PSYNC_S1008`), or when the storage's history doesn't fit its version (`PSYNC_S1009`). Our entrypoint starts it the way that migrates first, so look for these in the log only if sync doesn't come up.
+- The next upgrade also makes the list of what is in the image again ([0202](0202-powersyncs-own-advisories.md)).
 - The stall that [0186](0186-watching-that-sync-moves.md) watches for is still an open report, so the watch stays.
