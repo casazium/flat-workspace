@@ -242,12 +242,12 @@ describe("positive, offline", () => {
     const offline = fakeWorld();
     offline.api.account = async () => Promise.reject(new ApiError(0, "can't reach the server"));
     const view = render(<Workspace api={offline.api} connect={fakeConnector().connect} rows={offline.rows} path="/" navigate={() => {}} local={local} />);
-    expect(await screen.findByText("can't reach the server")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Can't connect" })).toBeTruthy();
     view.unmount();
     local.remember({ user: { id: "u_1", name: "Ada" } });
     const empty = fakeOpenRows();
     const again = render(<Workspace api={offline.api} connect={fakeConnector().connect} rows={empty} path="/" navigate={() => {}} local={local} />);
-    expect(await screen.findByText("can't reach the server")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Can't connect" })).toBeTruthy();
     expect(empty.made.map((m) => m.userId)).toEqual(["u_1"]);
     again.unmount();
     const broken = fakeWorld();
@@ -385,7 +385,7 @@ describe("negative", () => {
     const broken = fakeWorld();
     broken.api.account = async () => Promise.reject(new ApiError(0, "can't reach the server"));
     const view = render(<Workspace api={broken.api} connect={fakeConnector().connect} rows={broken.rows} path="/" navigate={() => {}} />);
-    expect((await screen.findByText("can't reach the server")).className).toBe("problem");
+    expect(await screen.findByRole("heading", { name: "Can't connect" })).toBeTruthy();
     view.unmount();
     const { api, rows } = fakeWorld(ALPHA_BETA());
     const visited: string[] = [];

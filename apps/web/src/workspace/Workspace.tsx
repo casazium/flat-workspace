@@ -22,6 +22,7 @@ import { DeleteAccount, DeleteWorkspace } from "./Deletion.tsx";
 import { Sessions } from "./Sessions.tsx";
 import { ChatPanel } from "../ai/ChatPanel.tsx";
 import { Dots } from "../ai/Working.tsx";
+import { CantOpen, type OpenFailure } from "./CantOpen.tsx";
 import { InlineAssist } from "../ai/InlineAssist.tsx";
 import { MailNotice } from "./MailNotice.tsx";
 import { Members } from "./Members.tsx";
@@ -131,7 +132,7 @@ type Load =
   | { state: "signed-out" }
   | { state: "no-workspace"; email: string; userId: string; name: string | null }
   | { state: "terms"; email: string; userId: string }
-  | { state: "failed"; message: string }
+  | { state: "failed"; failure: OpenFailure }
   | { state: "ready"; me: Me; role: Role; offline?: boolean };
 
 export const pagePath = (id: string) => `/p/${encodeURIComponent(id)}`;
@@ -535,12 +536,14 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   useEffect(() => {
     let live = true;
     let opened: Rows | null = null;
+    // Set once this try has failed: its rows are closed, and what they still say is the next try's to find out.
+    let over = false;
     const open = (id: string) => {
       sweep(id);
       // The session ended while open: the rows stay only if they hold changes not yet uploaded (M7 PR 6d). If they
       // can't be counted, they stay.
       opened = rowService.open(id, (someoneElse) => {
-        if (!live) return;
+        if (!live || over) return;
         // This one opens again as whoever is signed in now, and what this person has here stays (decision 0121).
         if (someoneElse === true) return reloadNow.current();
         const rows = opened;
@@ -569,6 +572,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       if (local !== undefined && local.discards().length > 0) discarded = await finishDiscards(local, rowService.remove);
       if (!live) return;
       const account = await api.account();
+      // Not the server's answer, such as the page a hotel's network puts in front: the server wasn't reached.
+      if (typeof account?.user?.id !== "string") throw new ApiError(0, "can't reach the server");
       const chosen = choose(account.user.id, account.workspaces);
       if (!live) return;
       setFeatures(account.features ?? []);
@@ -601,13 +606,29 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         const last = local?.recall()?.user.id ?? null;
         return signedOut(last, last !== null && local !== undefined && api.signOutPending?.() !== true && sparedRows(local, null).has(last));
       }
+      const wordsOf = (why: unknown) => (why instanceof Error ? why.message : String(why));
+      const failed = (unreadable?: string) => {
+        over = true;
+        // The next try opens the rows again, so these don't stay open behind it.
+        void opened?.close().catch(() => {});
+        opened = null;
+        setRows(null);
+        setLoad({ state: "failed", failure: { status: e instanceof ApiError ? e.status : null, message: wordsOf(e), ...(unreadable === undefined ? {} : { unreadable }) } });
+      };
       // Offline: open what this device synced for whoever was signed in last.
       const saved = e instanceof ApiError && e.status === 0 ? local?.recall() : null;
-      if (saved === null || saved === undefined) return setLoad({ state: "failed", message: (e as Error).message });
+      if (saved === null || saved === undefined) return failed();
       if (discarded.includes(saved.user.id)) return signedOut(saved.user.id, false);
-      const chosen = choose(saved.user.id, await open(saved.user.id).workspaces(saved.user.id));
+      let chosen;
+      try {
+        chosen = choose(saved.user.id, await open(saved.user.id).workspaces(saved.user.id));
+      } catch (why) {
+        // The device's copy can't be read: said, rather than "Loading…" for good.
+        if (live) failed(wordsOf(why));
+        return;
+      }
       if (!live) return;
-      if (chosen === undefined) return setLoad({ state: "failed", message: (e as Error).message });
+      if (chosen === undefined) return failed();
       api.useWorkspace(chosen.id, saved.user.id);
       setFeatures(saved.features ?? []);
       setLoad({ state: "ready", me: { user: saved.user, workspace: { id: chosen.id, name: chosen.name } }, role: chosen.role, offline: true });
@@ -1275,14 +1296,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   };
 
   if (load.state === "loading") return <main className="page">Loading…</main>;
-  if (load.state === "failed") {
-    return (
-      <main className="page narrow">
-        <h1>Can't load the workspace</h1>
-        <p className="problem">{load.message}</p>
-      </main>
-    );
-  }
+  // Tried without "Loading…" in between, so the screen holds still.
+  if (load.state === "failed") return <CantOpen failure={load.failure} again={() => setAttempt((n) => n + 1)} />;
   if (load.state === "signed-out") {
     return (
       <>
