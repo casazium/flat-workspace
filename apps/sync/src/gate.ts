@@ -415,8 +415,8 @@ export class UpdateGate {
 
   /**
    * Evens out the tables a change left uneven, in the shadow (decision 0205): a table changed by two people at once.
-   * A table the change brings whole isn't one, and is left for `validate` to refuse: Yjs doesn't list what is in a new
-   * element as changed. Null when there was none to mend.
+   * A table the change brings whole isn't one, and is left for `validate` to refuse: Yjs lists neither what is in a
+   * new element as changed, nor what was deleted. Null when there was none to mend.
    */
   private mend(changes: Changes): { changes: Changes; update: Uint8Array } | null {
     const created = new Set<Y.AbstractType<any>>(changes.created);
@@ -426,7 +426,7 @@ export class UpdateGate {
       const table = type.nodeName === "tableRow" ? type.parent : type;
       if (table instanceof Y.XmlElement && table.nodeName === "table") tables.add(table);
     }
-    const uneven = [...tables].filter((table) => isLive(table) && !isEven(table));
+    const uneven = [...tables].filter((table) => !isEven(table));
     if (uneven.length === 0) return null;
     let update: Uint8Array | null = null;
     const keep = (made: Uint8Array) => void (update = made);

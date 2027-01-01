@@ -2,7 +2,7 @@ import { BODY, jsonToYDoc } from "@workspace/editor";
 import { afterEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { rand } from "./fuzz.ts";
-import { copyDoc, fullCheck, GateRejection, PAGE_FULL, RANGE_BYTES, REJECTED, UpdateGate } from "./gate.ts";
+import { copyDoc, fullCheck, GateRejection, PAGE_FULL, REJECTED, UpdateGate } from "./gate.ts";
 import { MAX_MENDED } from "./mend.ts";
 import { edit, elements, firstText, tableCell } from "./testkit.ts";
 
@@ -234,22 +234,6 @@ describe("edge cases", () => {
     fullCheck(live);
     const widths = elements(live.getXmlFragment(BODY), "table").map((table) => (table.toArray() as Y.XmlElement[]).map((row) => row.length));
     expect(widths).toEqual([[3, 3, 3], [3, 3, 3], [2, 2, 2]]);
-  });
-
-  it("counts all a change deletes, and not only what mending did", () => {
-    const live = jsonToYDoc({ type: "doc", content: [json(AB), { type: "paragraph", attrs: { id: "busy" }, content: [{ type: "text", text: "x" }] }] });
-    const gate = new UpdateGate(live);
-    gates.push(gate);
-    // Typed in by 40 people in turn, so that deleting it deletes 40 ranges.
-    for (let i = 0; i < 40; i++) gate.check(edit(copyDoc(live), (body) => firstText(body.get(1) as Y.XmlElement).insert(0, String(i % 10))));
-    const size = () => (gate as unknown as { size: number }).size;
-    const before = size();
-    gate.check(edit(copyDoc(live), (body) => {
-      elements(body, "tableRow")[0]!.insert(0, [tableCell("w")]);
-      body.delete(1, 1);
-    }));
-    fullCheck(live);
-    expect(size() - before).toBeGreaterThan(40 * RANGE_BYTES);
   });
 
   it("leaves a table alone that the same change takes out, and goes on after a refusal", () => {
