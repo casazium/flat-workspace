@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { DEV_POWERSYNC_SECRET, DEV_SECRET } from "@workspace/tokens";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_ATTACHMENTS_DIR, DEFAULT_IP_HEADER, DEFAULT_MAIL_FILE, DEFAULT_PORT, DEFAULT_PUBLIC_URL, DEFAULT_STORAGE_GB, DEFAULT_SYNC_URL, DEV_AUTH_SECRET, readConfig } from "./config.ts";
+import { DEFAULT_WAL_ALERT_GB, DEFAULT_ATTACHMENTS_DIR, DEFAULT_IP_HEADER, DEFAULT_MAIL_FILE, DEFAULT_PORT, DEFAULT_PUBLIC_URL, DEFAULT_STORAGE_GB, DEFAULT_SYNC_URL, DEV_AUTH_SECRET, readConfig } from "./config.ts";
 
 const SECRET = "s".repeat(40);
 const AUTH = "a".repeat(40);
@@ -469,6 +469,37 @@ describe("edge cases, malware scanning (M7 PR 6c)", () => {
     expect(readConfig({ ...prod, CLAMD_ADDRESS: "c:65535" }).clamd).toEqual({ host: "c", port: 65535 });
     expect(readConfig({ ...prod, MALWARE_SCAN: "" }).clamd).toEqual({ host: "clamav", port: 3310 });
     expect(() => readConfig({ ...prod, CLAMD_ADDRESS: undefined, MALWARE_SCAN: "" })).toThrow("CLAMD_ADDRESS is required");
+  });
+});
+
+describe("the limit on the log kept for sync (decision 0203)", () => {
+  /** The most of the log each deployment's Postgres keeps for PowerSync, in GB, with this in its environment. */
+  const limits = (value = "") =>
+    ["deploy/coolify/docker-compose.yml", "deploy/staging/docker-compose.yml"].map((file) => {
+      const command = /^    command: (\["postgres".*\])$/m.exec(readFileSync(new URL(`../../../${file}`, import.meta.url), "utf8"))?.[1] ?? "[]";
+      const args = JSON.parse(command.replace(/\$\{SYNC_LOG_LIMIT_GB:-([^}]*)\}/, (_, unset: string) => value || unset)) as string[];
+      const setting = args.find((a, i) => args[i - 1] === "-c" && a.startsWith("max_slot_wal_keep_size="));
+      return setting === undefined ? null : /^max_slot_wal_keep_size=([1-9]\d*)GB$/.exec(setting)?.[1] ?? setting;
+    });
+
+  describe("positive", () => {
+    it("is set in both deployments, well above the size the operator is emailed at", () => {
+      expect(limits()).toEqual(["16", "16"]);
+      expect(Number(limits()[0])).toBeGreaterThanOrEqual(2 * DEFAULT_WAL_ALERT_GB);
+    });
+  });
+
+  describe("negative", () => {
+    it("takes a plain number of GB: a unit of its own would be given twice, which Postgres refuses", () => {
+      expect(limits("32GB")).toEqual(["max_slot_wal_keep_size=32GBGB", "max_slot_wal_keep_size=32GBGB"]);
+    });
+  });
+
+  describe("edge cases", () => {
+    it("uses what the environment says, and the default where the variable is there but empty, as Coolify writes it", () => {
+      expect(limits("32")).toEqual(["32", "32"]);
+      expect(limits("")).toEqual(["16", "16"]);
+    });
   });
 });
 

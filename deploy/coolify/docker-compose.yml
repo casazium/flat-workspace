@@ -15,8 +15,9 @@ services:
   postgres:
     build: { context: deploy/backup, dockerfile: postgres.Dockerfile }
     restart: unless-stopped
-    # PowerSync reads changes through logical replication (decision 0023).
-    command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=10", "-c", "max_wal_senders=10"]
+    # PowerSync reads changes through logical replication (decision 0023). The last setting is the most of the log Postgres
+    # keeps for it when it stands still, so that a full disk doesn't stop the database (decision 0203).
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=10", "-c", "max_wal_senders=10", "-c", "max_slot_wal_keep_size=${SYNC_LOG_LIMIT_GB:-16}GB"]
     environment:
       BACKUP_REPO: ${BACKUP_REPO:-}
       BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:-}

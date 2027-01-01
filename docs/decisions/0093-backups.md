@@ -41,7 +41,7 @@ There were no backups. The database and the attachments volume were on one VM's 
 - **The watch** (`apps/server/src/backups/watch.ts`) runs every 15 minutes when `BACKUP_ALERT_EMAIL` is set, and emails through the sign-in mail when:
   - archiving is off;
   - archiving is failing (`pg_stat_archiver`, the last failure newer than the last success);
-  - the write-ahead log is over `BACKUP_WAL_ALERT_GB` (8), because Postgres stops when its disk fills;
+  - the write-ahead log is over `BACKUP_WAL_ALERT_GB` (8), because Postgres stops when its disk fills (what it keeps for PowerSync has a limit since [decision 0203](0203-a-limit-on-the-log-kept-for-sync.md));
   - pgBackRest, the dump, the attachments or pruning haven't succeeded in 26 hours;
   - the weekly check hasn't succeeded in 8 days.
 
