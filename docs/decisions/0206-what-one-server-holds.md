@@ -56,6 +56,7 @@ Memory wasn't the limit as it ships: 2.4 GB at most, 1 GB of it the virus scanne
 - They are people busy at the same moment. Everyone here does something every 5 to 25 seconds; real people are mostly away or reading, so a server holds many more accounts than this. The limit of 200 counts open apps, busy or not.
 - A rented server's processors are often slower than this computer's (an Apple laptop chip), and share their disk. The 200 doesn't change with that; the other limits do.
 - Chat, uploads, imports and the nightly backup were left out, and workspaces were small (230 pages and rows).
+- The history PowerSync keeps was short. With a long one each person cost far more, until [decision 0209](0209-how-postgres-plans-syncs-queries.md).
 - The simulated people ask PowerSync for its text format, where the app prefers a binary one, and rest after each thing is done, so a slow server gets less to do.
 - Above the first limit this was a trial setup. It isn't in the compose files.
 
