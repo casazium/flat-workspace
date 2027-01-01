@@ -419,11 +419,19 @@ describe("negative", () => {
     gates.push(gate);
     const person = copyDoc(live);
     const wide = (at: number) => rowsOf2(person, at)[0]!;
-    gate.check(edit(person, () => [0, 1].forEach((at) => wide(at).insert(0, many(8_000)))));
+    let took = 0;
+    // What the gate takes, without what the test takes to write the changes.
+    const check = (update: Uint8Array) => {
+      const started = performance.now();
+      gate.check(update);
+      took += performance.now() - started;
+    };
+    check(edit(person, () => [0, 1].forEach((at) => wide(at).insert(0, many(8_000)))));
+    const putIn = took;
+    took = 0;
     // One of an even table, and one that rows come to in the same change: 8,000 columns gone, and 5,000 rows.
-    const started = performance.now();
-    gate.check(edit(person, () => wide(0).delete(0, 8_000)));
-    gate.check(edit(person, (body) => {
+    check(edit(person, () => wide(0).delete(0, 8_000)));
+    check(edit(person, (body) => {
       wide(1).delete(0, 8_000);
       (body.get(1) as Y.XmlElement).insert(0, Array.from({ length: 5_000 }, (_, r) => {
         const row = new Y.XmlElement("tableRow");
@@ -432,10 +440,12 @@ describe("negative", () => {
       }));
     }));
     fullCheck(live);
-    // Rows times columns would be forty million, and take far longer, or all the memory there is.
-    expect(performance.now() - started).toBeLessThan(5_000);
+    // Against putting the cells in, a moment before on the same machine, as machines differ several times over.
+    expect(took).toBeLessThan(putIn * 10);
     const { columns } = gate as unknown as { columns: Map<string, unknown[]> };
     expect(Math.max(...[...columns.values()].map((each) => each.length))).toBeLessThanOrEqual(MAX_GONE + 2);
+    // Whatever the limit is set to: 8,000 columns kept, times 5,000 rows, would be forty million.
+    expect(Math.max(...[...columns.values()].map((each) => each.length))).toBeLessThan(200);
   }, 30_000);
 
   it("counts what it adds towards the page's size", () => {
