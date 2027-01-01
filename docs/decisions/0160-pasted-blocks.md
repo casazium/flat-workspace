@@ -41,4 +41,4 @@ The editor library also took any HTML attribute named as one of ours, over what 
 - If the person who pasted offline never opens the page on that device again, the picture stays the first page's, and readers who can't open that page don't see it. Once the first page is gone, 0159 applies.
 - When there's no room for a copy, the page says so and the block stays as it is.
 - A copy whose block was undone before the page used it is a file on no page, deleted after 30 days ([0151](0151-removed-files.md)).
-- Pasting a table with merged cells can still give rows of different widths, which the page service refuses. That's older than this change and separate from it.
+- Pasting a table with merged cells could still give rows of different widths, which the page service refuses. [0204](0204-tables-stay-whole.md) mends that.
