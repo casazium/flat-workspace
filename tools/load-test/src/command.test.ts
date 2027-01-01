@@ -103,6 +103,9 @@ describe("negative", () => {
     await expect(stops.threads[0]!({ ask: "start" })).rejects.toThrow(/stopped with 3/);
     const breaks = workers(1, SITE, new URL("data:text/javascript,throw new Error('bad')"));
     await expect(breaks.threads[0]!({ ask: "start" })).rejects.toThrow("bad");
+    // And again, now that it's gone: an ask must never wait for a thread that can't answer.
+    await expect(stops.threads[0]!({ ask: "leave" })).rejects.toThrow(/stopped with 3/);
+    await expect(breaks.threads[0]!({ ask: "leave" })).rejects.toThrow("bad");
     await Promise.all([stops.end(), breaks.end()]);
   });
 });

@@ -1,4 +1,5 @@
 import { memberAccess } from "@workspace/sync/access";
+import { HISTORY_NOTICE_DAYS } from "@workspace/schema/plans";
 import { testDatabase } from "@workspace/db/testing";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
@@ -63,6 +64,21 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("has a plan that doesn't end soon, or the server would email its owner about it", async () => {
+    await make();
+    expect(await count("app.workspace_plan")).toBe(1);
+    expect(await count("app.workspace_plan WHERE plan = 'team' AND comped_until > now() + make_interval(days => $1)", [HISTORY_NOTICE_DAYS + 30])).toBe(1);
+  });
+  it("leaves a marked workspace that someone real is in, or that has nobody", async () => {
+    const [team] = await make();
+    await pool.query(`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES ('u_real', '', 'real@example.com', true)`);
+    await pool.query("INSERT INTO app.workspace_member (workspace_id, user_id, role) VALUES ($1, 'u_real', 'guest')", [team!.workspaceId]);
+    await pool.query("INSERT INTO app.workspace (id, name) VALUES ('w_loadtest_empty', 'x')");
+    expect(await removeTeams(pool)).toEqual({ workspaces: 0, people: 2 });
+    expect(await count("app.workspace")).toBe(2);
+    await pool.query("DELETE FROM app.workspace");
+    await pool.query('DELETE FROM auth."user"');
+  });
   it("removes more than it takes at a time, and nothing when there's nothing", async () => {
     await make(21, { people: 1, pages: 1, blocks: 1, rows: 0 });
     expect(await removeTeams(pool)).toEqual({ workspaces: 21, people: 21 });

@@ -34,16 +34,17 @@ export const LIMITS = {
 export type Timed = keyof typeof LIMITS;
 export const TIMED = Object.keys(LIMITS) as Timed[];
 
-/** At most this share of what people do may fail. */
-export const MAX_FAILED = 0.005;
+/** At most this share of each kind of thing may fail. One failure alone is never too much: it may be chance. */
+export const MAX_FAILED = 0.01;
 /** If this program itself falls this far behind (99th percentile), its times can't be believed. */
 export const MAX_LAG_MS = 200;
 /** Fewer times than this say nothing about the slowest twentieth. */
 export const FEWEST = 20;
 
 export type Times = Partial<Record<Timed, number[]>>;
-export type Measured = { times: Times; failed: Record<string, number>; lagMs: number[] };
-export const nothing = (): Measured => ({ times: {}, failed: {}, lagMs: [] });
+/** `notes` says why things failed, and what else went wrong; `lagMs` is how late this program's own timers ran. */
+export type Measured = { times: Times; failed: Partial<Record<Timed, number>>; notes: Record<string, number>; lagMs: number };
+export const nothing = (): Measured => ({ times: {}, failed: {}, notes: {}, lagMs: 0 });
 
 /** The value that `share` of the values are at or under; null for none. */
 export function percentile(values: readonly number[], share: number): number | null {
@@ -59,9 +60,12 @@ export function together(parts: readonly Measured[]): Measured {
     for (const name of TIMED) {
       const times = part.times[name];
       if (times !== undefined) all.times[name] = (all.times[name] ?? []).concat(times);
+      const failed = part.failed[name];
+      if (failed !== undefined) all.failed[name] = (all.failed[name] ?? 0) + failed;
     }
-    for (const [what, n] of Object.entries(part.failed)) all.failed[what] = (all.failed[what] ?? 0) + n;
-    all.lagMs = all.lagMs.concat(part.lagMs);
+    for (const [why, n] of Object.entries(part.notes)) all.notes[why] = (all.notes[why] ?? 0) + n;
+    // The worst thread's: its people's times are in there with the rest.
+    all.lagMs = Math.max(all.lagMs, part.lagMs);
   }
   return all;
 }
@@ -69,31 +73,24 @@ export function together(parts: readonly Measured[]): Measured {
 export type Verdict = { result: "fine" | "too much" | "unsure"; why: string[] };
 
 /** Whether the server kept up. "unsure" when this program didn't, or when too little happened to tell. */
-export function verdict(measured: Measured): Verdict {
-  const unsure: string[] = [];
-  const lag = percentile(measured.lagMs, 0.99);
-  if (lag !== null && lag > MAX_LAG_MS) unsure.push(`this program itself fell ${Math.round(lag)} ms behind`);
-  const why: string[] = [];
+export function verdict({ times, failed, lagMs }: Measured): Verdict {
+  const slow: string[] = [];
+  const broken: string[] = [];
   let done = 0;
   for (const name of TIMED) {
-    const times = measured.times[name] ?? [];
-    done += times.length;
-    if (times.length < FEWEST) {
-      // A kind of work that is rare isn't a reason to doubt the rest.
-      continue;
-    }
-    const slow = percentile(times, 0.95)!;
-    if (slow > LIMITS[name]) why.push(`${name}: ${Math.round(slow)} ms, over ${LIMITS[name]}`);
-  }
-  const failed = Object.values(measured.failed).reduce((sum, n) => sum + n, 0);
-  if (failed > 0 && failed / (failed + done) > MAX_FAILED) {
-    const kinds = Object.entries(measured.failed).filter(([, n]) => n > 0).map(([what, n]) => `${what} ${n}`);
-    why.push(`failed: ${kinds.join(", ")}`);
+    const list = times[name] ?? [];
+    const fails = failed[name] ?? 0;
+    done += list.length;
+    if (fails > 1 && fails / (fails + list.length) > MAX_FAILED) broken.push(`${name}: ${fails} of ${fails + list.length} failed`);
+    // A kind of work that is rare isn't a reason to doubt the rest; the table shows how many there were.
+    if (list.length < FEWEST) continue;
+    const ms = percentile(list, 0.95)!;
+    if (ms > LIMITS[name]) slow.push(`${name}: ${Math.round(ms)} ms, over ${LIMITS[name]}`);
   }
   // Failing is failing, whatever the program's own lag; only slowness can be its own fault.
-  const refused = why.some((w) => w.startsWith("failed"));
-  if (unsure.length > 0 && !refused) return { result: "unsure", why: unsure.concat(why) };
-  if (why.length > 0) return { result: "too much", why };
+  if (broken.length > 0) return { result: "too much", why: broken.concat(slow) };
+  if (lagMs > MAX_LAG_MS) return { result: "unsure", why: [`this program itself fell ${Math.round(lagMs)} ms behind`, ...slow] };
+  if (slow.length > 0) return { result: "too much", why: slow };
   if (done < FEWEST) return { result: "unsure", why: [`only ${done} things were timed`] };
   return { result: "fine", why: [] };
 }

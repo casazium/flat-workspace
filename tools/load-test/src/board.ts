@@ -1,11 +1,11 @@
-import type { Recorder } from "./recorder.ts";
+import type { Attempt, Recorder } from "./recorder.ts";
 
 /**
  * How long a change takes to reach teammates. Whoever makes one puts it up with who should see it; each teammate's
  * device takes itself off when it has it. Anyone still up after `lostMs` didn't get it in time, which is a failure.
  */
 export class Board {
-  private readonly up = new Map<string, { at: number; waiting: Set<string>; timer: ReturnType<typeof setTimeout> }>();
+  private readonly up = new Map<string, { waiting: Map<string, Attempt>; timer: ReturnType<typeof setTimeout> }>();
   private readonly recorder: Recorder;
   private readonly what: "cellSeen" | "typed";
   private readonly lostMs: number;
@@ -17,26 +17,29 @@ export class Board {
   }
 
   put(key: string, people: Iterable<string>, at = performance.now()): void {
-    const waiting = new Set(people);
+    const waiting = new Map([...people].map((p) => [p, this.recorder.begin(this.what, at)]));
     if (waiting.size === 0) return;
     const timer = setTimeout(() => {
-      for (const _ of waiting) this.recorder.fail(`${this.what} never arrived`);
       this.up.delete(key);
+      for (const attempt of waiting.values()) attempt.fail("never arrived");
     }, this.lostMs);
     timer.unref();
-    this.up.set(key, { at, waiting, timer });
+    this.up.set(key, { waiting, timer });
   }
 
   saw(key: string, person: string, now = performance.now()): void {
     const item = this.up.get(key);
-    if (item === undefined || !item.waiting.delete(person)) return;
-    this.recorder.time(this.what, now - item.at);
+    const attempt = item?.waiting.get(person);
+    if (item === undefined || attempt === undefined) return;
+    item.waiting.delete(person);
     if (item.waiting.size === 0) this.drop(key);
+    attempt.done(now - attempt.at);
   }
 
   /** Someone closed the app or the page: nothing is expected of them any more. */
   gone(person: string): void {
     for (const [key, item] of this.up) {
+      item.waiting.get(person)?.cancel();
       item.waiting.delete(person);
       if (item.waiting.size === 0) this.drop(key);
     }
@@ -45,8 +48,10 @@ export class Board {
   /** The change was refused, so nobody will get it. */
   drop(key: string): void {
     const item = this.up.get(key);
-    if (item !== undefined) clearTimeout(item.timer);
+    if (item === undefined) return;
+    clearTimeout(item.timer);
     this.up.delete(key);
+    for (const attempt of item.waiting.values()) attempt.cancel();
   }
 
   get keys(): string[] {

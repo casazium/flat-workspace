@@ -1,6 +1,7 @@
 import { PageSocket, type PageHandle } from "@workspace/sync/client";
 import * as Y from "yjs";
 import { Board } from "./board.ts";
+import type { Timed } from "./numbers.ts";
 import type { Recorder } from "./recorder.ts";
 import { Rows, type Change } from "./rows.ts";
 import type { Person as Account, Team } from "./teams.ts";
@@ -53,6 +54,8 @@ export type PersonOptions = {
   keyMs?: number;
   giveUpMs?: number;
   fetcher?: typeof fetch;
+  /** Aborted when everyone leaves: what they were in the middle of then isn't a failure. */
+  leaving?: AbortSignal;
 };
 
 let marker = 1_000_000_000;
@@ -95,14 +98,14 @@ export class Person {
   lastError: string | null = null;
 
   constructor(options: PersonOptions) {
-    this.o = { restMs: REST_MS, keyMs: KEY_MS, giveUpMs: GIVE_UP_MS, fetcher: fetch, ...options };
+    this.o = { restMs: REST_MS, keyMs: KEY_MS, giveUpMs: GIVE_UP_MS, fetcher: fetch, leaving: new AbortController().signal, ...options };
     this.id = options.account.userId;
     this.rows = new Rows({
       site: options.site,
       clientId: `load-${this.id}`,
       token: async () => (this.rowsToken = ((await this.ask("POST", "/api/powersync/token")) as { token: string }).token),
       onChange: (change) => this.changed(change),
-      onFailure: (why) => this.o.recorder.fail(why),
+      onFailure: (why) => this.o.recorder.note(why),
       fetcher: this.o.fetcher,
     });
   }
@@ -131,13 +134,13 @@ export class Person {
 
   /** Opens the app: who am I, the workspace's rows, and a page, all as the app asks for them. */
   async start(): Promise<void> {
-    const { recorder, room, site } = this.o;
-    const began = performance.now();
-    await this.ask("GET", "/");
-    await this.ask("GET", "/api/account");
-    this.socket = new PageSocket(`${site.replace(/^http/, "ws")}/sync`, BACKOFF);
-    await Promise.all([within(this.rows.open(), this.o.giveUpMs), this.ask("GET", "/api/ai"), this.openPage(this.pick(room.team.pages), false)]);
-    recorder.time("start", performance.now() - began);
+    const { room, site } = this.o;
+    await this.timed("start", async () => {
+      await this.ask("GET", "/");
+      await this.ask("GET", "/api/account");
+      this.socket = new PageSocket(`${site.replace(/^http/, "ws")}/sync`, BACKOFF);
+      await Promise.all([within(this.rows.open(), this.o.giveUpMs), this.ask("GET", "/api/ai"), this.showPage(this.pick(room.team.pages))]);
+    });
     room.here.set(this.id, this);
   }
 
@@ -150,6 +153,20 @@ export class Person {
     this.socket?.destroy();
     this.socket = null;
     await this.rows.close();
+  }
+
+  /** Times `work` as one attempt: done, or failed with what it threw. What it returns, if a number, is the time it took. */
+  private async timed(what: Timed, work: () => Promise<number | void>): Promise<void> {
+    const attempt = this.o.recorder.begin(what);
+    try {
+      const ms = await work();
+      if (typeof ms === "number") attempt.done(ms);
+      else attempt.done();
+    } catch (error) {
+      if (this.o.leaving.aborted) attempt.cancel();
+      else attempt.fail((error as Error).message);
+      throw error;
+    }
   }
 
   private pick<T>(list: readonly T[]): T {
@@ -165,13 +182,15 @@ export class Person {
     page.handle.doc.destroy();
   }
 
-  async openPage(id: string, timed = true): Promise<void> {
+  openPage(id: string): Promise<void> {
+    return this.timed("open", () => this.showPage(id));
+  }
+
+  private async showPage(id: string): Promise<void> {
     this.closePage();
-    const began = performance.now();
     const handle = this.socket!.open(id, async () => ((await this.ask("POST", "/api/session/token")) as { token: string }).token);
     this.page = { id, handle };
     await this.until(handle, () => handle.status === "open");
-    if (timed) this.o.recorder.time("open", performance.now() - began);
     handle.doc.on("update", (_update: Uint8Array, origin: unknown) => {
       if (origin !== handle.provider) return;
       for (const key of this.o.room.typing.keys) {
@@ -210,8 +229,15 @@ export class Person {
     const others = [...this.o.room.here.values()].filter((p) => p !== this && p.page?.id === page.id && p.page.handle.status === "open");
     const key = `${page.id} ${handle.doc.clientID} ${Y.getState(handle.doc.store, handle.doc.clientID)}`;
     this.o.room.typing.put(key, others.map((p) => p.id), last);
-    await this.until(handle, () => handle.saved);
-    this.o.recorder.time("saved", performance.now() - last);
+    try {
+      await this.timed("saved", async () => {
+        await this.until(handle, () => handle.saved);
+        return performance.now() - last;
+      });
+    } catch (error) {
+      this.o.room.typing.drop(key);
+      throw error;
+    }
   }
 
   /** Changes one cell, as the app sends it: all the row's cells, and which one is new. */
@@ -226,23 +252,24 @@ export class Person {
     const others = [...here.values()].filter((p) => p !== this && p.rows.lines.complete).map((p) => p.id);
     const began = performance.now();
     cells.put(key, others, began);
-    try {
+    await this.timed("cell", async () => {
       const { results } = (await this.ask("POST", "/api/sync/upload", body, { "x-changes-by": encodeURIComponent(this.id) })) as { results: Array<{ status: string; reason?: string }> };
       if (results[0]?.status !== "applied") throw new Error(`the change was ${results[0]?.status}: ${results[0]?.reason}`);
-    } catch (error) {
+      const took = performance.now() - began;
+      // Then the app asks PowerSync where its own change is, to know when it has come back. Without an answer it isn't done.
+      await this.ask("GET", `/powersync/write-checkpoint2.json?client_id=load-${this.id}`, undefined, { authorization: `Token ${this.rowsToken}` });
+      return took;
+    }).catch((error: unknown) => {
       cells.drop(key);
       throw error;
-    }
-    this.o.recorder.time("cell", performance.now() - began);
-    // Then the app asks PowerSync where its own change is, to know when it has come back.
-    await this.ask("GET", `/powersync/write-checkpoint2.json?client_id=load-${this.id}`, undefined, { authorization: `Token ${this.rowsToken}` });
+    });
   }
 
   async search(): Promise<void> {
-    const began = performance.now();
-    const { results } = (await this.ask("POST", "/api/search", { query: this.pick(WORDS) })) as { results: unknown[] };
-    if (!Array.isArray(results)) throw new Error("no results came");
-    this.o.recorder.time("search", performance.now() - began);
+    await this.timed("search", async () => {
+      const { results } = (await this.ask("POST", "/api/search", { query: this.pick(WORDS) })) as { results: unknown[] };
+      if (!Array.isArray(results)) throw new Error("no results came");
+    });
   }
 
   async act(what: Act, signal?: AbortSignal): Promise<void> {
@@ -256,7 +283,7 @@ export class Person {
 
   /** Arrives after `afterMs`, then works until told to stop. What fails is counted, and they carry on, as people do. */
   async live(signal: AbortSignal, afterMs = 0): Promise<void> {
-    const { recorder, random, restMs } = this.o;
+    const { random, restMs } = this.o;
     await sleep(afterMs, signal);
     let started = false;
     while (!signal.aborted) {
@@ -267,7 +294,6 @@ export class Person {
         started = true;
       } catch (error) {
         if (signal.aborted) break;
-        recorder.fail(what === "reload" ? "start" : what);
         this.lastError = (error as Error).message;
         // An app that didn't open, or a page that stopped, is opened again, as a person would.
         if (what === "start" || what === "reload" || this.page === null || this.page.handle.status !== "open") {

@@ -42,7 +42,10 @@ export async function standIn(pagesUrl: string | null, team?: Team): Promise<Sit
       const results = ops.map((o) => ({ opId: JSON.parse(o.metadata).opId, status: site.uploadStatus }));
       json(response, { results });
       if (!site.silent && site.uploadStatus === "applied") {
-        for (const stream of site.streams) for (const o of ops) stream.write(line({ data: { bucket: "b", data: [{ op_id: String(++op), op: "PUT", object_type: o.table, object_id: o.id, data: JSON.stringify(o.data) }] } }));
+        for (const stream of site.streams) {
+          for (const o of ops) stream.write(line({ data: { bucket: "b", data: [{ op_id: String(++op), op: "PUT", object_type: o.table, object_id: o.id, data: JSON.stringify(o.data) }] } }));
+          stream.write(line({ checkpoint_complete: { last_op_id: String(op) } }));
+        }
       }
       return;
     }

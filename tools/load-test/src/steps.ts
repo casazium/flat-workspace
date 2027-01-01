@@ -1,12 +1,12 @@
 import type { Answer, Ask } from "./crowd.ts";
 import { merge } from "./crowd.ts";
-import { LIMITS, percentile, TIMED, verdict, type Verdict } from "./numbers.ts";
+import { LIMITS, percentile, TIMED, verdict, type Measured, type Timed, type Verdict } from "./numbers.ts";
 import type { Team } from "./teams.ts";
 import type { Usage } from "./usage.ts";
 
 /** One thread, as the main program sees it. */
 export type Thread = (ask: Ask) => Promise<Answer | null>;
-export type Step = { teams: number; people: number; here: number; verdict: Verdict; times: Record<string, { n: number; half: number; slow: number }>; failed: Record<string, number>; lagMs: number; errors: string[]; usage: Usage | null };
+export type Step = { teams: number; people: number; here: number; verdict: Verdict; times: Record<string, { n: number; half: number; slow: number }>; failed: Measured["failed"]; notes: Record<string, number>; lagMs: number; errors: string[]; usage: Usage | null };
 
 export type StepsOptions = {
   teams: readonly Team[];
@@ -19,7 +19,8 @@ export type StepsOptions = {
   wait: (ms: number) => Promise<void>;
   /** Starts watching the server's processor and memory; what it returns stops and answers. */
   watch: () => () => Promise<Usage | null>;
-  tell: (line: string) => void;
+  /** After each step, with all so far, so that nothing measured is lost if a later one breaks. */
+  tell: (line: string, done: readonly Step[]) => void;
 };
 
 /** "10,20,40": growing, and no more than there are teams. */
@@ -63,13 +64,14 @@ export async function steps({ teams, sizes, threads, arriveMs, settleMs, measure
         found.result = "too much";
         found.why.push(`only ${here} of ${people} people have the app open`);
       }
-      const step: Step = { teams: size, people, here, verdict: found, times, failed: measured.failed, lagMs: Math.round(percentile(measured.lagMs, 0.99) ?? 0), errors, usage };
+      const step: Step = { teams: size, people, here, verdict: found, times, failed: measured.failed, notes: measured.notes, lagMs: Math.round(measured.lagMs), errors, usage };
       done.push(step);
-      tell(line(step));
+      tell(line(step), done);
       if (found.result === "too much") break;
     }
   } finally {
-    await Promise.all(threads.map((thread) => thread({ ask: "leave" })));
+    // A thread that broke can't answer; the others still leave.
+    await Promise.allSettled(threads.map((thread) => thread({ ask: "leave" })));
   }
   return done;
 }
@@ -80,15 +82,21 @@ export function line(step: Step): string {
   return `${step.teams} teams, ${step.people} people: ${step.verdict.result}${why}${cpu(step.usage)}`;
 }
 
-/** The steps as a Markdown table: each time is the slowest twentieth's, in milliseconds. */
+function cell(step: Step, name: Timed): string {
+  const t = step.times[name];
+  const failed = step.failed[name] ?? 0;
+  if (t === undefined && failed === 0) return "–";
+  return `${t?.slow ?? "–"} (${t?.n ?? 0}${failed === 0 ? "" : `, ${failed} failed`})`;
+}
+
+/** The steps as a Markdown table: each time is the slowest twentieth's, in milliseconds, and how many there were. */
 export function table(done: readonly Step[]): string {
-  const head = ["Teams", "People", "Result", ...TIMED.map((t) => `${t} (≤ ${LIMITS[t]})`), "Failed", "Processors", "Memory"];
+  const head = ["Teams", "People", "Result", ...TIMED.map((t) => `${t} (≤ ${LIMITS[t]})`), "Processors", "Memory"];
   const rows = done.map((s) => [
     s.teams,
     s.people,
     s.verdict.result,
-    ...TIMED.map((t) => s.times[t]?.slow ?? "–"),
-    Object.values(s.failed).reduce((sum, n) => sum + n, 0),
+    ...TIMED.map((t) => cell(s, t)),
     s.usage?.cores.toFixed(1) ?? "–",
     s.usage === null ? "–" : `${s.usage.gb.toFixed(1)} GB`,
   ]);

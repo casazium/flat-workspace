@@ -1,6 +1,7 @@
 /**
  * One device's row sync, as PowerSync's client does it, without the database behind it: it holds the stream open, keeps
- * its place in each bucket so a new connection gets only what's new, and passes on the changed rows. Keeping real
+ * its place in each bucket so a new connection gets only what's new, and passes on the changed rows once a checkpoint is
+ * complete, which is when the app shows them. Keeping real
  * device databases for hundreds of people would measure this computer rather than the server.
  */
 export type Change = { table: string; id: string; data: string | null };
@@ -8,6 +9,8 @@ type Bucket = { bucket: string; last: string };
 
 export class Lines {
   private readonly places = new Map<string, string>();
+  /** Received, but not shown until the checkpoint they belong to is complete. */
+  private held: Change[] = [];
   /** True once the device holds everything the server had when it connected. */
   complete = false;
   expired = false;
@@ -33,7 +36,7 @@ export class Lines {
     const said = JSON.parse(line) as Record<string, unknown>;
     if ("data" in said) {
       const { bucket, data, next_after } = said["data"] as { bucket: string; data: Array<{ op_id: string; op: string; object_type?: string; object_id?: string; data?: string | null }>; next_after?: string };
-      for (const op of data) if (op.op === "PUT" || op.op === "REMOVE") this.onChange({ table: op.object_type ?? "", id: op.object_id ?? "", data: op.op === "PUT" ? (op.data ?? null) : null });
+      for (const op of data) if (op.op === "PUT" || op.op === "REMOVE") this.held.push({ table: op.object_type ?? "", id: op.object_id ?? "", data: op.op === "PUT" ? (op.data ?? null) : null });
       const last = next_after ?? data.at(-1)?.op_id;
       if (last !== undefined) this.places.set(bucket, last);
     } else if ("checkpoint" in said) {
@@ -43,6 +46,7 @@ export class Lines {
       for (const name of (said["checkpoint_diff"] as { removed_buckets: string[] }).removed_buckets) this.places.delete(name);
     } else if ("checkpoint_complete" in said) {
       this.complete = true;
+      for (const change of this.held.splice(0)) this.onChange(change);
     } else if ("token_expires_in" in said) {
       if (Number(said["token_expires_in"]) <= 0) this.expired = true;
     }

@@ -49,7 +49,7 @@ describe("positive", () => {
     expect(p.isHere).toBe(true);
     expect(new Set(site.requests.map((r) => `${r.method} ${r.path}`))).toEqual(new Set(["GET /", "GET /api/account", "POST /api/powersync/token", "POST /powersync/sync/stream", "GET /api/ai", "POST /api/session/token"]));
     expect(site.requests.every((r) => r.path.startsWith("/powersync") || r.headers.cookie === team.people[0]!.cookie)).toBe(true);
-    expect(recorder.stop().times.start).toHaveLength(1);
+    expect((await recorder.stop()).times.start).toHaveLength(1);
   });
   it("types words that are saved and reach a teammate on the page", async () => {
     const [a, b, elsewhere] = [person(0), person(1), person(2)];
@@ -62,7 +62,7 @@ describe("positive", () => {
     await until(() => room.typing.keys.length === 0, "the teammate to have it");
     expect(words(a).length - before.length).toBeGreaterThanOrEqual(20);
     expect(words(b)).toBe(words(a));
-    const { times, failed } = recorder.stop();
+    const { times, failed } = await recorder.stop();
     expect([times.saved?.length, times.typed?.length, failed]).toEqual([1, 1, {}]);
     const fresh = person(2);
     await elsewhere.stop();
@@ -82,13 +82,13 @@ describe("positive", () => {
     expect(JSON.parse(op.metadata).props).toEqual([team.numberId]);
     expect(Object.keys(JSON.parse(op.data.cells))).toHaveLength(2);
     expect(site.requests.at(-1)).toMatchObject({ path: "/powersync/write-checkpoint2.json", headers: { authorization: `Token rows-${a.id}` } });
-    expect(recorder.stop()).toMatchObject({ times: { cell: [expect.any(Number)], cellSeen: [expect.any(Number)] }, failed: {} });
+    expect(await recorder.stop()).toMatchObject({ times: { cell: [expect.any(Number)], cellSeen: [expect.any(Number)] }, failed: {} });
   });
   it("searches, opens another page, and opens the app again", async () => {
     const p = person(0);
     await p.start();
     for (const act of ["search", "open", "reload", "type", "cell"] as const) await p.act(act);
-    const { times, failed } = recorder.stop();
+    const { times, failed } = await recorder.stop();
     expect([times.search?.length, times.open?.length, times.start?.length, times.saved?.length, times.cell?.length, failed]).toEqual([1, 1, 2, 1, 1, {}]);
   });
   it("a crowd arrives, works, says what it saw, and leaves", async () => {
@@ -100,7 +100,6 @@ describe("positive", () => {
     await until(() => room !== null && site.requests.filter((r) => r.path === "/api/sync/upload").length > 3, "some work");
     const said = (await ask({ ask: "stop" }))!;
     expect(said.measured.times.cell!.length).toBeGreaterThan(0);
-    expect(said.measured.lagMs.length).toBeGreaterThan(0);
     expect(said.errors).toEqual([]);
     await ask({ ask: "leave" });
     expect(crowd.here).toBe(0);
@@ -121,14 +120,14 @@ describe("negative", () => {
     await until(() => p.isHere, "the app open");
     stop.abort();
     await life;
-    expect(recorder.stop().failed["start"]).toBeGreaterThan(0);
+    expect((await recorder.stop()).failed.start).toBeGreaterThan(0);
   });
   it("counts rows that never come, without being there", async () => {
     site.broken.set("/powersync/sync/stream", 429);
     const p = person(0, { giveUpMs: 150 });
     await expect(p.start()).rejects.toThrow(/took over 150 ms/);
     expect(p.isHere).toBe(false);
-    expect(recorder.stop().failed).toEqual({ "rows refused (429)": 1 });
+    expect((await recorder.stop()).failed).toEqual({ start: 1 });
   });
   it("fails on a refused change, and expects nobody to get it", async () => {
     const [a, b] = [person(0), person(1)];
@@ -137,7 +136,7 @@ describe("negative", () => {
     site.uploadStatus = "rejected:invalid";
     await expect(a.cell()).rejects.toThrow(/rejected:invalid/);
     expect(room.cells.keys).toEqual([]);
-    expect(recorder.stop().times.cell).toBeUndefined();
+    expect(await recorder.stop()).toMatchObject({ times: { start: expect.anything() }, failed: { cell: 1 }, notes: { "cell: the change was rejected:invalid: undefined": 1 } });
   });
   it("counts a change that never reaches a teammate", async () => {
     const [a, b] = [person(0), person(1)];
@@ -146,7 +145,26 @@ describe("negative", () => {
     site.silent = true;
     await a.cell();
     await until(() => room.cells.keys.length === 0, "the wait to end");
-    expect(recorder.stop().failed).toEqual({ "cellSeen never arrived": 1 });
+    expect((await recorder.stop()).failed).toEqual({ cellSeen: 1 });
+  });
+  it("fails a change whose place PowerSync doesn't give", async () => {
+    const p = person(0);
+    await p.start();
+    site.broken.set("/powersync/write-checkpoint2.json", 500);
+    await expect(p.cell()).rejects.toThrow("/powersync/write-checkpoint2.json answered 500");
+    expect((await recorder.stop()).failed).toEqual({ cell: 1 });
+  });
+  it("counts words that are saved but never reach a teammate, and expects none of them when they aren't saved", async () => {
+    const [a, b] = [person(0), person(1)];
+    await a.start();
+    await b.start();
+    await a.openPage(team.pages[0]!);
+    await b.openPage(team.pages[0]!);
+    // The teammate's device stops taking changes in, though it still says the page is open.
+    b.page!.handle.doc.destroy();
+    await a.type();
+    await until(() => room.typing.keys.length === 0, "the wait to end");
+    expect(await recorder.stop()).toMatchObject({ failed: { typed: 1 }, notes: { "typed: never arrived": 1 } });
   });
   it("fails to open a page that isn't theirs, and to type without one", async () => {
     const other = (await makeTeams({ pool, secret: "s", secure: false, teams: 1, size: { people: 1, pages: 1, blocks: 1, rows: 1 } }))[0]!;
@@ -179,6 +197,22 @@ describe("edge cases", () => {
     const late = person(1).live(stop.signal, 60_000);
     await late;
     expect(people[1]!.isHere).toBe(false);
+  });
+  it("two people changing the same row at once both get seen", async () => {
+    const all = [person(0), person(1), person(2)];
+    for (const p of all) await p.start();
+    team.rows.splice(1);
+    await Promise.all([all[0]!.cell(), all[1]!.cell()]);
+    await until(() => room.cells.keys.length === 0, "everyone to have both");
+    expect(await recorder.stop()).toMatchObject({ times: { cellSeen: Array(4).fill(expect.any(Number)) }, failed: {} });
+  });
+  it("doesn't count what people were in the middle of when everyone leaves", async () => {
+    const leaving = new AbortController();
+    site.broken.set("/api/search", 500);
+    const p = person(0, { leaving: leaving.signal });
+    leaving.abort();
+    await expect(p.search()).rejects.toThrow();
+    expect((await recorder.stop()).failed).toEqual({});
   });
   it("stops twice, and before it started", async () => {
     const p = person(0);

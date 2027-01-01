@@ -54,7 +54,8 @@ async function makeTeam(client: pg.PoolClient, n: number, size: Size, secret: st
   const workspaceId = `${MARK}${randomBytes(12).toString("hex")}`;
   const people = Array.from({ length: size.people }, (_, i) => ({ userId: id("u_loadtest_"), name: `Test ${n + 1}-${i + 1}`, token: randomBytes(24).toString("base64url") }));
   await client.query("INSERT INTO app.workspace (id, name) VALUES ($1, $2)", [workspaceId, `Load test ${n + 1}`]);
-  await client.query("INSERT INTO app.workspace_plan (workspace_id, plan, source, comped_until) VALUES ($1, 'team', 'comped', now() + interval '2 days')", [workspaceId]);
+  // A year, as the server emails owners whose plan ends within weeks (planNotices), and these addresses aren't real.
+  await client.query("INSERT INTO app.workspace_plan (workspace_id, plan, source, comped_until) VALUES ($1, 'team', 'comped', now() + interval '1 year')", [workspaceId]);
   for (const [i, p] of people.entries()) {
     await client.query(`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES ($1, $2, $3, true)`, [p.userId, p.name, `${p.userId.toLowerCase()}${MARK_EMAIL}`]);
     await client.query("INSERT INTO app.profile (user_id, name) VALUES ($1, $2)", [p.userId, p.name]);
@@ -123,13 +124,21 @@ export async function makeTeams({ pool, secret, secure, teams, size = SIZE }: Ma
   return made;
 }
 
-/** Deletes every marked workspace and account, and nothing else. Says how many of each. */
+/**
+ * Deletes every marked workspace and account, and nothing else. Says how many of each. A workspace must also have only
+ * made-up people in it: an id can be chosen by whoever makes a workspace, and someone real may have been invited.
+ */
 export async function removeTeams(pool: pg.Pool): Promise<{ workspaces: number; people: number }> {
   // starts_with and right, not LIKE, whose underscores match anything.
   let workspaces = 0;
   for (;;) {
     // Some at a time, so no one transaction is large.
-    const gone = await pool.query("DELETE FROM app.workspace WHERE id IN (SELECT id FROM app.workspace WHERE starts_with(id, $1) LIMIT 10)", [MARK]);
+    const gone = await pool.query(
+      `DELETE FROM app.workspace WHERE id IN (
+         SELECT w.id FROM app.workspace w JOIN app.workspace_member m ON m.workspace_id = w.id JOIN auth."user" u ON u.id = m.user_id
+          WHERE starts_with(w.id, $1) GROUP BY w.id HAVING bool_and(right(u.email, length($2)) = $2 AND starts_with(u.id, 'u_loadtest_')) LIMIT 10)`,
+      [MARK, MARK_EMAIL],
+    );
     if (gone.rowCount === 0) break;
     workspaces += gone.rowCount ?? 0;
   }

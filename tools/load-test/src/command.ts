@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import type pg from "pg";
-import { sizesFrom, steps, table, type Thread } from "./steps.ts";
+import { sizesFrom, steps, table, type Step, type Thread } from "./steps.ts";
 import { makeTeams, removeTeams, type Team } from "./teams.ts";
 import type { Usage } from "./usage.ts";
 
@@ -112,12 +112,15 @@ async function load(given: Map<string, string>, world: World): Promise<number> {
   const teams = JSON.parse(readFileSync(need(given, "teams-file"), "utf8")) as Team[];
   const sizes = sizesFrom(need(given, "sizes"), teams.length);
   const times = { arriveMs: seconds(given, "arrive", 20), settleMs: seconds(given, "settle", 10), measureMs: seconds(given, "measure", 60) };
+  const out = given.get("out");
+  const tell = (line: string, done: readonly Step[]) => {
+    world.tell(line);
+    if (out !== undefined) writeFileSync(out, `${JSON.stringify(done, null, 2)}\n`);
+  };
   const { threads, end } = world.threads(whole(given, "threads", 4), site);
   try {
-    const done = await steps({ teams, sizes, threads, ...times, wait: world.wait, watch: world.watch(given.get("containers") ?? null), tell: world.tell });
+    const done = await steps({ teams, sizes, threads, ...times, wait: world.wait, watch: world.watch(given.get("containers") ?? null), tell });
     world.say(table(done));
-    const out = given.get("out");
-    if (out !== undefined) writeFileSync(out, `${JSON.stringify(done, null, 2)}\n`);
   } finally {
     await end();
   }

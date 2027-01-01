@@ -37,7 +37,7 @@ describe("positive", () => {
     const told: string[] = [];
     const done = await steps(options([thread(() => 7).thread], [2], { tell: (l) => told.push(l), watch: () => async () => ({ cores: 1.25, gb: 2, each: {} }) }));
     expect(told).toEqual(["2 teams, 10 people: fine, 1.3 processors, 2.0 GB"]);
-    expect(table(done).split("\n").at(-1)).toBe("| 2 | 10 | fine | – | – | 7 | – | – | – | – | 0 | 1.3 | 2.0 GB |");
+    expect(table(done).split("\n").at(-1)).toBe("| 2 | 10 | fine | – | – | 7 (30) | – | – | – | – | 1.3 | 2.0 GB |");
   });
   it("reads growing sizes", () => expect(sizesFrom("1,5,10", 10)).toEqual([1, 5, 10]));
 });
@@ -52,6 +52,25 @@ describe("negative", () => {
   it("is too much when people can't get in, however fast it is for the rest", async () => {
     const [step] = await steps(options([thread(() => 1, (people) => people * 0.8).thread], [2]));
     expect(step!.verdict).toEqual({ result: "too much", why: ["only 8 of 10 people have the app open"] });
+  });
+  it("shows failures in the table, also of something that never worked", async () => {
+    const t: Thread = async (ask) => (ask.ask === "stop" ? { measured: { ...nothing(), times: { saved: many(3) }, failed: { saved: 1, cell: 4 } }, here: 5, errors: [] } : null);
+    const done = await steps(options([t], [1]));
+    expect(done[0]!.verdict.why).toEqual(["saved: 1 of 31 failed", "cell: 4 of 4 failed"].slice(1));
+    expect(table(done)).toContain("| 3 (30, 1 failed) | – | – (0, 4 failed) |");
+  });
+  it("keeps what was measured before a thread broke, and lets the others leave", async () => {
+    const good = thread(() => 1);
+    let adds = 0;
+    const bad: Thread = async (ask) => {
+      if (ask.ask === "add" && ++adds === 2) throw new Error("gone");
+      if (ask.ask === "leave") throw new Error("gone");
+      return ask.ask === "stop" ? { measured: nothing(), here: 0, errors: [] } : null;
+    };
+    const kept: number[] = [];
+    await expect(steps(options([good.thread, bad], [1, 3], { tell: (_, done) => kept.push(done.length) }))).rejects.toThrow("gone");
+    expect(kept).toEqual([1]);
+    expect(good.asked.at(-1)).toEqual({ ask: "leave" });
   });
   it("sends everyone away when something breaks", async () => {
     const t = thread(() => 1);

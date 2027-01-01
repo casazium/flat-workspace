@@ -1,6 +1,5 @@
-import { together, type Measured } from "./numbers.ts";
-import { randomFrom } from "./numbers.ts";
-import { Person, Room, type PersonOptions } from "./person.ts";
+import { randomFrom, together, type Measured } from "./numbers.ts";
+import { GIVE_UP_MS, Person, Room, type PersonOptions } from "./person.ts";
 import { Recorder } from "./recorder.ts";
 import type { Team } from "./teams.ts";
 
@@ -8,6 +7,10 @@ import type { Team } from "./teams.ts";
 export type CrowdOptions = Pick<PersonOptions, "site"> & Partial<Pick<PersonOptions, "restMs" | "keyMs" | "giveUpMs" | "fetcher">> & { seed: number };
 
 export const LAG_EVERY_MS = 100;
+/** A stall holds up everything due in it, so a timer this late counts for each tick it swallowed, not once. */
+export function lates(ms: number): number[] {
+  return Array.from({ length: Math.floor(Math.max(0, ms) / LAG_EVERY_MS) + 1 }, (_, i) => Math.max(0, ms) - i * LAG_EVERY_MS);
+}
 
 export class Crowd {
   readonly recorder = new Recorder();
@@ -22,7 +25,7 @@ export class Crowd {
     let due = performance.now() + LAG_EVERY_MS;
     this.lagTimer = setInterval(() => {
       const now = performance.now();
-      this.recorder.lag(Math.max(0, now - due));
+      for (const late of lates(now - due)) this.recorder.lag(late);
       due = now + LAG_EVERY_MS;
     }, LAG_EVERY_MS);
   }
@@ -35,11 +38,15 @@ export class Crowd {
     for (const team of teams) {
       const room = new Room(team, this.recorder);
       for (const account of team.people) {
-        const person = new Person({ ...options, account, room, recorder: this.recorder, random: randomFrom(seed + this.people.length) });
+        const person = new Person({ ...options, account, room, recorder: this.recorder, leaving: this.stopper.signal, random: randomFrom(seed + this.people.length) });
         this.people.push(person);
         this.lives.push(person.live(this.stopper.signal, (overMs * i++) / total));
       }
     }
+  }
+
+  get giveUpMs(): number {
+    return this.options.giveUpMs ?? GIVE_UP_MS;
   }
 
   /** How many have the app open and up to date. */
@@ -67,7 +74,10 @@ export function answerer(crowd: Crowd): (ask: Ask) => Promise<Answer | null> {
   return async (ask) => {
     if (ask.ask === "add") crowd.add(ask.teams, ask.overMs);
     else if (ask.ask === "start") crowd.recorder.start();
-    else if (ask.ask === "stop") return { measured: crowd.recorder.stop(), here: crowd.here, errors: crowd.errors };
+    else if (ask.ask === "stop") {
+      const here = crowd.here;
+      return { measured: await crowd.recorder.stop(crowd.giveUpMs), here, errors: crowd.errors };
+    }
     else await crowd.stop();
     return null;
   };

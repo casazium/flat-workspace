@@ -26,15 +26,19 @@ function device(url: string, failures: string[] = [], changes: Change[] = []): R
 const streamed = (s: Site) => s.requests.filter((r) => r.path === "/powersync/sync/stream");
 
 describe("positive", () => {
-  it("passes changes on, and keeps its place in each bucket", () => {
+  it("passes changes on once the checkpoint is complete, each once, and keeps its place in each bucket", () => {
     const changes: Change[] = [];
     const lines = new Lines((c) => changes.push(c));
     take(lines, { checkpoint: { buckets: [{ bucket: "a" }, { bucket: "b" }] } }, { data: { bucket: "a", data: [{ op_id: "5", op: "PUT", object_type: "page", object_id: "p1", data: "{}" }, { op_id: "6", op: "REMOVE", object_type: "page", object_id: "p2" }] } });
     expect(lines.complete).toBe(false);
-    take(lines, { data: { bucket: "b", data: [], next_after: "9" } }, { checkpoint_complete: {} });
+    take(lines, { data: { bucket: "b", data: [], next_after: "9" } });
+    expect(changes).toEqual([]);
+    take(lines, { checkpoint_complete: {} });
     expect(lines.complete).toBe(true);
     expect(changes).toEqual([{ table: "page", id: "p1", data: "{}" }, { table: "page", id: "p2", data: null }]);
     expect(lines.buckets).toEqual([{ name: "a", after: "6" }, { name: "b", after: "9" }]);
+    take(lines, { checkpoint_complete: {} });
+    expect(changes).toHaveLength(2);
   });
   it("connects as PowerSync's client does, and is open once it has everything", async () => {
     site = await standIn(null);
