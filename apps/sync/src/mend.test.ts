@@ -203,6 +203,11 @@ describe("positive", () => {
     gates.push(gate);
     gate.check(edit(narrow.people[0], () => addRow(2, ["x", "y"])(narrow.people[0])));
     expect(grid(narrow.live)[2]).toEqual(["x", "y", ""]);
+    // One who hasn't seen that column either, but brings one of their own, has theirs.
+    const own = narrow.people[1];
+    gate.check(Y.mergeUpdates([addColumn(2, "own"), addRow(2, ["v", "w", "mine"])].map((change) => edit(own, () => change(own)))));
+    const [names, mine] = [grid(narrow.live)[0]!, grid(narrow.live).find((row) => row.includes("mine"))!];
+    expect(names[mine.indexOf("mine")]).toBe("own");
     const wide = setup([["A", "B"], ["a", "b"]]);
     wide.gate.check(edit(wide.people[0], () => addRow(2, ["x", "y", "z"])(wide.people[0])));
     expect(grid(wide.live)).toEqual([["A", "B", ""], ["a", "b", ""], ["x", "y", "z"]]);
