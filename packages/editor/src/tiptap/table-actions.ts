@@ -159,7 +159,6 @@ export function applyTableAction(editor: Editor, action: TableActionId, tr: Tran
   }
   if (done.headers.size > 0) {
     editor.view.dispatch(tr.scrollIntoView());
-    if (kind === "header") return true;
     tr = editor.state.tr;
   }
   // The same cells, as they now are.

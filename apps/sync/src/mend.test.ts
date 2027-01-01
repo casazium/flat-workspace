@@ -174,7 +174,56 @@ describe("positive", () => {
     expect(go(three, ["x", "", ""], removeColumn(1), removeColumn(1), addColumn(1, "n"))).toEqual([["A", "n"], ["a", "n"], ["x", ""]]);
   });
 
+  it("has a column that stayed for its words be new to those who saw it go", () => {
+    const on = setup([["A", "B", "C"], ["a", "b", "c"]]);
+    const [far, other] = on.people;
+    on.gate.check(edit(other, () => removeColumn(0)(other)));
+    on.gate.check(edit(far, () => addRow(2, ["x", "y", "z"])(far)));
+    on.gate.check(edit(other, () => addRow(2, ["y2", "z2"])(other)));
+    expect(grid(on.live).toSorted()).toEqual([["", "B", "C"], ["", "b", "c"], ["", "y2", "z2"], ["x", "y", "z"]]);
+  });
+
+  it("reads a row by the columns its author had just deleted as gone", () => {
+    const on = setup([["A", "B", "M"], ["a", "b", "m"]]);
+    const far = copyDoc(on.live);
+    for (const change of [addColumn(2, "1"), addColumn(3, "2"), removeColumn(4)]) {
+      const doc = copyDoc(on.live);
+      on.gate.check(edit(doc, () => change(doc)));
+    }
+    on.gate.check(Y.mergeUpdates([removeColumn(0), addRow(2, ["y", "m"])].map((change) => edit(far, () => change(far)))));
+    expect(grid(on.live)).toEqual([["B", "1", "2", ""], ["b", "1", "2", ""], ["y", "", "", "m"]]);
+  });
+
+  it("takes the last columns for those a row lacks or has too many of, where nothing says which", () => {
+    const narrow = setup([["A", "B"], ["a", "b"]]);
+    const doc = copyDoc(narrow.live);
+    narrow.gate.check(edit(doc, () => addColumn(2, "n")(doc)));
+    // The page closed at the service, and opened again.
+    const gate = new UpdateGate(narrow.live);
+    gates.push(gate);
+    gate.check(edit(narrow.people[0], () => addRow(2, ["x", "y"])(narrow.people[0])));
+    expect(grid(narrow.live)[2]).toEqual(["x", "y", ""]);
+    const wide = setup([["A", "B"], ["a", "b"]]);
+    wide.gate.check(edit(wide.people[0], () => addRow(2, ["x", "y", "z"])(wide.people[0])));
+    expect(grid(wide.live)).toEqual([["A", "B", ""], ["a", "b", ""], ["x", "y", "z"]]);
+  });
+
+  it("finds the words in a row not seen, however many columns were deleted at once", () => {
+    const names = Array.from({ length: MAX_GONE + 20 }, (_, i) => `c${i}`);
+    const all = (doc: Y.Doc) => rowsOf(doc).forEach((row) => row.delete(0, names.length - 1));
+    const row = names.map((_, i) => (i === 5 ? "word" : ""));
+    expect(atOnce(setup([names]), addRow(1, row), all)).toEqual([["", names.at(-1)], ["word", ""]]);
+  });
+
   it("remembers the columns deleted last, wherever they were", () => {
+    const left = setup([Array.from({ length: MAX_GONE + 4 }, (_, i) => `c${i}`)]);
+    const stepLeft = (change: (doc: Y.Doc) => void, doc = copyDoc(left.live)) => left.gate.check(edit(doc, () => change(doc)));
+    for (let i = 0; i < MAX_GONE; i++) stepLeft(removeColumn(0));
+    const behind = copyDoc(left.live);
+    stepLeft(removeColumn(2));
+    stepLeft(addRow(1, ["w", "x", "", "z"]), behind);
+    expect(grid(left.live)[1]).toEqual(["w", "x", "z"]);
+
     const names = Array.from({ length: MAX_GONE + 3 }, (_, i) => `c${i}`);
     const on = setup([names, names]);
     const step = (change: (doc: Y.Doc) => void, doc = copyDoc(on.live)) => on.gate.check(edit(doc, () => change(doc)));
@@ -199,8 +248,11 @@ describe("positive", () => {
     expect(() => gate.check(bad)).toThrow(GateRejection);
     expect(columns.size).toBe(0);
     const id = (at: number) => Object.values((live.getXmlFragment(BODY).get(at) as Y.XmlElement)._item!.id).join(":");
-    for (let i = 0; i < 205; i++) gate.check(edit(copyDoc(live), (body) => ((body.get(i) as Y.XmlElement).get(0) as Y.XmlElement).insert(0, [tableCell("n")])));
-    expect([columns.size, columns.has(id(4)), columns.has(id(5)), columns.has(id(204))]).toEqual([200, false, true, true]);
+    const widen = (at: number) => gate.check(edit(copyDoc(live), (body) => ((body.get(at) as Y.XmlElement).get(0) as Y.XmlElement).insert(0, [tableCell("n")])));
+    for (let i = 0; i < 200; i++) widen(i);
+    widen(0);
+    for (let i = 200; i < 205; i++) widen(i);
+    expect([columns.size, ...[0, 5, 6, 204].map((at) => columns.has(id(at)))]).toEqual([200, true, false, true, true]);
   });
 
   it("leaves a new row of headers at the top as it is", () => {
@@ -238,7 +290,7 @@ describe("positive", () => {
   });
 
   it("keeps a header column one, and a column's alignment, in the cells it adds", () => {
-    const live = jsonToYDoc({ type: "doc", content: [{ type: "table", attrs: { id: "aligned" }, content: [1, 2, 3].map(() => ({ type: "tableRow", content: [true, false].map((header) => ({ type: "tableCell", attrs: { header, align: header ? null : "right" }, content: [{ type: "paragraph", attrs: { id: `p_${n++}` } }] })) })) }] });
+    const live = jsonToYDoc({ type: "doc", content: [{ type: "table", attrs: { id: "aligned" }, content: [1, 2, 3].map((r) => ({ type: "tableRow", content: [true, r === 1].map((header) => ({ type: "tableCell", attrs: { header, align: header ? null : "right" }, content: [{ type: "paragraph", attrs: { id: `p_${n++}` } }] })) })) }] });
     const gate = new UpdateGate(live);
     gates.push(gate);
     const [one, two] = [copyDoc(live), copyDoc(live)];
@@ -246,14 +298,14 @@ describe("positive", () => {
       addRow(3, ["", ""])(one);
       (rowsOf(one)[3]!.get(0) as Y.XmlElement).setAttribute("header", true as unknown as string);
     }));
-    gate.check(edit(two, () => rowsOf(two).forEach((row) => {
-      (row.get(0) as Y.XmlElement).setAttribute("header", false as unknown as string);
-      const [first, last] = [tableCell("", true), tableCell("")];
+    gate.check(edit(two, () => rowsOf(two).forEach((row, r) => {
+      (row.get(0) as Y.XmlElement).setAttribute("header", (r === 0) as unknown as string);
+      const [first, last] = [tableCell("", true), tableCell("", r === 0)];
       last.setAttribute("align", "center");
       row.insert(0, [first]);
       row.insert(3, [last]);
     })));
-    expect(headers(live)).toEqual([1, 2, 3, 4].map(() => [true, false, false, false]));
+    expect(headers(live)).toEqual([[true, true, true, true], ...[2, 3, 4].map(() => [true, false, false, false])]);
     expect((rowsOf(live)[3]!.get(3) as Y.XmlElement).getAttribute("align")).toBe("center");
     fullCheck(live);
   });

@@ -105,7 +105,7 @@ function slotsOf(marks: Mark[] | "kept", rows: readonly Row[], known: Columns | 
   const before = Array.isArray(marks)
     ? marks.filter((mark) => mark !== "new").length
     : // Without a row from before, there is only what the new ones have.
-      (rows.find((row) => row.marks === "kept")?.cells.length ?? there ?? rows.reduce((most, { cells }) => Math.max(most, cells.length), 0));
+      (rows.find((row) => row.marks === "kept")?.cells.length ?? rows.reduce((most, { cells }) => Math.max(most, cells.length), 0));
   const from: Columns = there === before ? known! : Array.from({ length: before }, () => ({ came: 0, went: null }));
   const slots: Slot[] = [];
   let [next, old] = [0, 0];
@@ -152,21 +152,18 @@ function layoutsByWidth(widths: readonly number[], slots: Slot[], now: number): 
     time = when - 1;
     count += change;
   }
-  // Never that wide that is known of: without those that came last, or with those that went last, and then ones more.
+  // Never that wide that is known of, so this is a guess: most columns are added at the right. Those the change itself
+  // brought its author had.
+  const last = (from: Slot[], length: number) => from.slice(Math.max(from.length - Math.max(length, 0), 0));
   const live = slots.filter(({ went }) => went === null);
-  const latest = (from: Slot[], when: (slot: Slot) => number, length: number) => from.reverse().sort((a, b) => when(b) - when(a)).slice(0, length);
+  const byAuthor = [...live.filter(({ came }) => came === now), ...live.filter(({ came }) => came !== now)];
   for (const width of [...wanted].sort((a, b) => a - b)) {
-    const used = new Set(live);
-    const theirs = live.filter(({ came }) => came !== now);
-    const short = live.length - width;
-    if (short > 0) for (const slot of [...latest(theirs, ({ came }) => came, short), ...latest(live.filter(({ came }) => came === now), () => 0, short - Math.min(short, theirs.length))]) used.delete(slot);
-    else {
-      for (const slot of latest(slots.filter(({ went }) => went !== null && went !== now), ({ went }) => went!, -short)) used.add(slot);
-      while (used.size < width) {
-        const slot: Slot = { came: 0, went: 0, old: null };
-        slots.push(slot);
-        used.add(slot);
-      }
+    const used = new Set([...live, ...last(slots.filter(({ went }) => went !== null && went !== now), width - live.length)]);
+    for (const slot of last(byAuthor, live.length - width)) used.delete(slot);
+    while (used.size < width) {
+      const slot: Slot = { came: 0, went: 0, old: null };
+      slots.push(slot);
+      used.add(slot);
     }
     found.set(width, layout((slot) => used.has(slot)));
   }
@@ -192,10 +189,8 @@ export function mendTable({ table, rows, even }: Sketch, known: Columns | undefi
   const widths = rows.map(({ cells }) => cells.length).sort((a, b) => a - b);
   const middle = widths[widths.length >> 1]!;
   if (widths.reduce((n, width) => n + Math.abs(width - middle), 0) > most) return null;
-  // Those whose author hadn't seen the row: its cells are where they were. Each of them takes a cell for each mark.
-  const unseen = Array.isArray(usual.marks) && rows.some(({ marks }) => marks === "kept");
-  if (unseen && (usual.marks as Mark[]).filter((mark) => mark !== "kept").length > most) return null;
-
+  // Rows the change's author hadn't seen have their cells where they were, also in the columns it deleted.
+  const unseen = rows.some((row) => row.marks === "kept" && !usual.rows.has(row));
   const slots: Slot[] = trimmed(slotsOf(usual.marks, rows, known, now), ({ went, old }) => unseen && went === now && old !== null);
   const loose = rows.filter((row) => !usual.rows.has(row) && row.marks !== "kept");
   const byWidth = layoutsByWidth(loose.map(({ cells }) => cells.length), slots, now);

@@ -43,7 +43,7 @@ It puts in and takes out no more than 1,000 cells for one change. A new table th
 
 ## Consequences
 
-- How many cells a new row has is all that says what its author had seen. When the table was that wide more than once, as after one column came and another went, the latest is taken. When it never was, as when two people change its columns at the same time, or after the service closed the page and opened it again, it's a guess. The row's words can then be a column to the side. A row added with a connection is empty when it arrives, so this takes a row written without one.
+- How many cells a new row has is all that says what its author had seen. When the table was that wide more than once, as after one column came and another went, or one was moved, the latest is taken. When it never was, as when two people change its columns at the same time, or after the service closed the page and opened it again, it's a guess. The row's words can then be a column to the side. A row added with a connection is empty when it arrives, so this takes a row written without one.
 - When two people add a column in the same place at the same moment, the two can come out the other way round in a row that one of them, or the page service, had just added. What either typed there before seeing the other's is then a column to the side.
 - When someone types in an empty row or column as another deletes it, what was typed goes with it, as with any block.
 - When someone types in a cell of a row or column as another moves it, what was typed is lost, as with any block that is moved: moving is deleting and putting in again.
