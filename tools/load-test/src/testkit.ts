@@ -12,6 +12,8 @@ export type Site = {
   requests: Array<{ method: string; path: string; headers: IncomingMessage["headers"]; body: string }>;
   /** Paths to answer with this status instead. */
   broken: Map<string, number>;
+  /** Paths that are never answered. */
+  hung: Set<string>;
   streams: Set<ServerResponse>;
   /** Changes are taken but never sent out. */
   silent: boolean;
@@ -23,7 +25,7 @@ export type Site = {
 export async function standIn(pagesUrl: string | null, team?: Team): Promise<Site> {
   const sockets = new Set<Socket>();
   let op = 1;
-  const site: Omit<Site, "url" | "stop"> = { requests: [], broken: new Map(), streams: new Set(), silent: false, uploadStatus: "applied", tokenExpires: false };
+  const site: Omit<Site, "url" | "stop"> = { requests: [], broken: new Map(), hung: new Set(), streams: new Set(), silent: false, uploadStatus: "applied", tokenExpires: false };
   const json = (response: ServerResponse, value: unknown) => response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(value));
   const line = (value: unknown) => `${JSON.stringify(value)}\n`;
   const server = createServer(async (request, response) => {
@@ -33,6 +35,7 @@ export async function standIn(pagesUrl: string | null, team?: Team): Promise<Sit
     site.requests.push({ method: request.method!, path, headers: request.headers, body });
     const broken = site.broken.get(path);
     if (broken !== undefined) return void response.writeHead(broken).end();
+    if (site.hung.has(path)) return;
     const person = team?.people.find((p) => p.cookie === request.headers.cookie);
     if (path === "/api/session/token") return void json(response, { token: issueToken({ sub: person?.userId ?? "u_x", name: "Test" }, { secret: DEV_SECRET }) });
     if (path === "/api/powersync/token") return void json(response, { token: `rows-${person?.userId}` });

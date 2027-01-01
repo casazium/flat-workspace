@@ -73,11 +73,20 @@ const sleep = (ms: number, signal?: AbortSignal) =>
     signal?.addEventListener("abort", done, { once: true });
   });
 
-/** Waits for `work`, at most `ms`. */
-export async function within<T>(work: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout>;
-  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`took over ${ms} ms`)), ms)));
-  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+/** Waits for `work`, at most `ms`, and no longer than until `leaving`. */
+export async function within<T>(work: Promise<T>, ms: number, leaving?: AbortSignal): Promise<T> {
+  let end = () => {};
+  const late = new Promise<never>((_, reject) => {
+    const left = () => reject(new Error("left"));
+    const timer = setTimeout(() => reject(new Error(`took over ${ms} ms`)), ms);
+    leaving?.addEventListener("abort", left, { once: true });
+    if (leaving?.aborted) left();
+    end = () => {
+      clearTimeout(timer);
+      leaving?.removeEventListener("abort", left);
+    };
+  });
+  return Promise.race([work, late]).finally(end);
 }
 
 /** Every piece of text in a page, in order. */
@@ -105,7 +114,7 @@ export class Person {
       clientId: `load-${this.id}`,
       token: async () => (this.rowsToken = ((await this.ask("POST", "/api/powersync/token")) as { token: string }).token),
       onChange: (change) => this.changed(change),
-      onFailure: (why) => this.o.recorder.note(why),
+      onFailure: (why) => this.o.recorder.note(why, this.id),
       fetcher: this.o.fetcher,
     });
   }
@@ -120,7 +129,8 @@ export class Person {
       method,
       headers: { cookie: this.o.account.cookie, "x-workspace-id": this.o.room.team.workspaceId, ...(body === undefined ? {} : { "content-type": "application/json" }), ...headers },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(this.o.giveUpMs),
+      // Whoever leaves stops waiting at once, and asks for nothing more: a server in trouble must be rid of them.
+      signal: AbortSignal.any([AbortSignal.timeout(this.o.giveUpMs), this.o.leaving]),
     });
     const text = await response.text();
     if (!response.ok) throw new Error(`${path.split("?")[0]} answered ${response.status}`);
@@ -139,7 +149,7 @@ export class Person {
       await this.ask("GET", "/");
       await this.ask("GET", "/api/account");
       this.socket = new PageSocket(`${site.replace(/^http/, "ws")}/sync`, BACKOFF);
-      await Promise.all([within(this.rows.open(), this.o.giveUpMs), this.ask("GET", "/api/ai"), this.showPage(this.pick(room.team.pages))]);
+      await Promise.all([within(this.rows.open(), this.o.giveUpMs, this.o.leaving), this.ask("GET", "/api/ai"), this.showPage(this.pick(room.team.pages))]);
     });
     room.here.set(this.id, this);
   }
@@ -211,7 +221,7 @@ export class Person {
       off = handle.onChange(look);
       look();
     });
-    return within(done, this.o.giveUpMs).finally(() => off());
+    return within(done, this.o.giveUpMs, this.o.leaving).finally(() => off());
   }
 
   /** Types a few words into a paragraph, key by key. */

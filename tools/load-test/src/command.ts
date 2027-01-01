@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import type pg from "pg";
-import { sizesFrom, steps, table, type Step, type Thread } from "./steps.ts";
+import { sizesFrom, steps, Stopped, table, type Step, type Thread } from "./steps.ts";
 import { makeTeams, removeTeams, type Team } from "./teams.ts";
 import type { Usage } from "./usage.ts";
 
@@ -11,11 +11,12 @@ import type { Usage } from "./usage.ts";
 export const USAGE = `load-test make --site <address> --teams <n>     makes teams, and prints them (run it in the server's container)
 load-test remove --site <address>               deletes every team it made, and nothing else
 load-test run --site <address> --teams-file <file> --sizes <10,20,40> [--threads 4] [--arrive 20] [--settle 10]
-              [--measure 60] [--containers <prefix>] [--out <file>]`;
+              [--measure 60] [--containers <prefix>] [--out <file>] [--careful yes]
+              --careful yes, for a server people use: everyone leaves as soon as it slows down`;
 
 export class BadCommand extends Error {}
 
-const KNOWN: Record<string, readonly string[]> = { make: ["site", "teams"], remove: ["site"], run: ["site", "teams-file", "sizes", "threads", "arrive", "settle", "measure", "containers", "out"] };
+const KNOWN: Record<string, readonly string[]> = { make: ["site", "teams"], remove: ["site"], run: ["site", "teams-file", "sizes", "threads", "arrive", "settle", "measure", "containers", "out", "careful"] };
 
 export function read(args: readonly string[]): { command: "make" | "remove" | "run"; given: Map<string, string> } {
   const [command, ...rest] = args;
@@ -114,14 +115,25 @@ async function load(given: Map<string, string>, world: World): Promise<number> {
   const sizes = sizesFrom(need(given, "sizes"), teams.length);
   const times = { arriveMs: seconds(given, "arrive", 20), settleMs: seconds(given, "settle", 10), measureMs: seconds(given, "measure", 60) };
   const out = given.get("out");
+  const careful = given.get("careful") ?? "no";
+  if (careful !== "yes" && careful !== "no") throw new BadCommand("--careful is yes or no");
+  let soFar: readonly Step[] = [];
   const tell = (line: string, done: readonly Step[]) => {
+    soFar = done;
     world.tell(line);
     if (out !== undefined) writeFileSync(out, `${JSON.stringify(done, null, 2)}\n`);
   };
+  // At once, so that an older run's numbers don't stay there if this one has none.
+  if (out !== undefined) writeFileSync(out, "[]\n");
   const { threads, end } = world.threads(whole(given, "threads", 4), site);
   try {
-    const done = await steps({ teams, sizes, threads, ...times, wait: world.wait, watch: world.watch(given.get("containers") ?? null), tell });
+    const done = await steps({ teams, sizes, threads, ...times, careful: careful === "yes", wait: world.wait, watch: world.watch(given.get("containers") ?? null), tell });
     world.say(table(done));
+  } catch (error) {
+    if (!(error instanceof Stopped)) throw error;
+    world.tell(error.message);
+    if (soFar.length > 0) world.say(table(soFar));
+    return 1;
   } finally {
     await end();
   }

@@ -1,4 +1,4 @@
-import { nothing, percentile, type Measured, type Timed } from "./numbers.ts";
+import { LIMITS, nothing, percentile, type Measured, type Timed } from "./numbers.ts";
 
 /** One thing someone is waiting for. It ends once: done, failed, or given up because they left. */
 export class Attempt {
@@ -21,6 +21,13 @@ export class Attempt {
   }
 }
 
+/** How far back `lately` looks at everything together, and at each kind by itself, of which there is less. */
+export const LATELY_MS = 10_000;
+export const KIND_MS = 30_000;
+export type Share = { late: number; of: number };
+/** How much went on a moment ago, and how much of it was late or failed. */
+export type Lately = Share & { kinds: Partial<Record<Timed, Share>> };
+
 /**
  * Counts what began while measuring, however late it ends. What began before belongs to people arriving; what is still
  * going when measuring stops is waited for, since leaving it out would leave out just what went wrong.
@@ -32,6 +39,10 @@ export class Recorder {
   private lags: number[] = [];
   private readonly going = new Set<Attempt>();
   private waiting: (() => void) | null = null;
+  /** What ended, measuring or not, and whether it was late. */
+  private ended: Array<{ at: number; late: boolean; what: Timed }> = [];
+  /** When each person last had trouble of another sort: they try again every second, and are one person all the same. */
+  private readonly troubled = new Map<string, number>();
 
   start(now = performance.now()): void {
     this.kept = nothing();
@@ -43,6 +54,7 @@ export class Recorder {
   begin(what: Timed, at = performance.now()): Attempt {
     const attempt = new Attempt(what, at, (a, ms, why) => {
       if (!this.going.delete(a)) return;
+      if (ms !== null || why !== null) this.ended.push({ at: performance.now(), late: why !== null || ms! > LIMITS[a.what], what: a.what });
       if (this.counts(a)) {
         if (ms !== null) (this.kept.times[a.what] ??= []).push(ms);
         else if (why !== null) this.failed(a.what, why);
@@ -54,7 +66,8 @@ export class Recorder {
   }
 
   /** Something worth telling that isn't a failure by itself: whoever is refused fails to open the app, or is missed. */
-  note(why: string, now = performance.now()): void {
+  note(why: string, who: string, now = performance.now()): void {
+    this.troubled.set(who, now);
     if (now >= this.from && now < this.until) this.kept.notes[why] = (this.kept.notes[why] ?? 0) + 1;
   }
 
@@ -77,6 +90,28 @@ export class Recorder {
     this.kept.lagMs = percentile(this.lags, 0.99) ?? 0;
     this.from = Infinity;
     return this.kept;
+  }
+
+  /** The last moments, also while people arrive: what ended, and what has been going for too long already. */
+  lately(now = performance.now()): Lately {
+    this.ended = this.ended.filter((e) => e.at > now - KIND_MS);
+    const kinds: Lately["kinds"] = {};
+    const all = { late: 0, of: 0 };
+    const add = (share: Share, late: boolean) => {
+      share.of++;
+      if (late) share.late++;
+    };
+    for (const { at, late, what } of this.ended) {
+      add((kinds[what] ??= { late: 0, of: 0 }), late);
+      if (at > now - LATELY_MS) add(all, late);
+    }
+    for (const a of this.going) {
+      if (now - a.at <= LIMITS[a.what]) continue;
+      add((kinds[a.what] ??= { late: 0, of: 0 }), true);
+      add(all, true);
+    }
+    for (const at of this.troubled.values()) if (at > now - LATELY_MS) add(all, true);
+    return { ...all, kinds };
   }
 
   private counts(a: Attempt): boolean {

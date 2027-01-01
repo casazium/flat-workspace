@@ -13,6 +13,8 @@ Nobody had measured how many people one server can take. The sizes in [productio
 
 **A load test of our own, in `tools/load-test`.** Simulated teams of five use a whole copy of the stack as the web app does: they open it, type in the same pages, change cells, open pages, search and reload. It adds teams until something takes too long or fails. [Its README](../../tools/load-test/README.md) says what people do, what counts as too slow, and how to run it. It adds no package from outside.
 
+**On a server people use, it runs with `--careful yes`:** it looks every two seconds, and sends everyone away as soon as things are late or fail. Tried by freezing the database, the page service, PowerSync and the API in turn under 50 people: everyone was gone 4 to 6 seconds later. A healthy run went to its end.
+
 **One server as it ships is good for about 190 people with the app open at the same moment,** on 2 processors. What stops it there isn't the processors, so more of them shouldn't raise it. Plan for the next step at about 150.
 
 ## What was measured
