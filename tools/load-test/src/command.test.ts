@@ -23,7 +23,7 @@ function world(change: Partial<World> = {}): World & { said: string[]; told: str
     pool: () => newPool(db.url, 1),
     say: (l) => said.push(l),
     tell: (l) => told.push(l),
-    threads: () => ({ threads: [async (ask) => (ask.ask === "stop" ? { measured: nothing(), here: 5, errors: [], lately: { late: 0, of: 0, kinds: {} } } : null)], end: async () => {} }),
+    threads: () => ({ threads: [async (ask) => (ask.ask === "stop" ? { measured: nothing(), here: 5, errors: [], lately: { late: 0, of: 0, kinds: {}, trouble: {} } } : null)], end: async () => {} }),
     watch: () => () => async () => null,
     wait: async () => {},
     ...change,
@@ -63,7 +63,7 @@ describe("positive", () => {
     const { threads, end } = workers(2, site.url);
     for (const thread of threads) expect(await thread({ ask: "add", teams: [], overMs: 1 })).toBeNull();
     const said = await threads[0]!({ ask: "stop" });
-    expect(said).toEqual({ measured: nothing(), here: 0, errors: [], lately: { late: 0, of: 0, kinds: {} } });
+    expect(said).toEqual({ measured: nothing(), here: 0, errors: [], lately: { late: 0, of: 0, kinds: {}, trouble: {} } });
     expect(await threads[0]!({ ask: "leave" })).toBeNull();
     await end();
     await site.stop();
@@ -76,7 +76,7 @@ describe("negative", () => {
     let looks = 0;
     const out = join(folder, "early.json");
     writeFileSync(out, "an older run");
-    const thread = async (ask: Ask) => (ask.ask === "look" ? { measured: nothing(), here: 0, errors: [], lately: { late: ++looks > 1 ? 9 : 0, of: 9, kinds: {} } } : null);
+    const thread = async (ask: Ask) => (ask.ask === "look" ? { measured: nothing(), here: 0, errors: [], lately: { late: ++looks > 1 ? 9 : 0, of: 9, kinds: {}, trouble: {} } } : null);
     const w = world({ threads: () => ({ threads: [thread], end: async () => void (ended = true) }) });
     expect(await run(["run", "--site", SITE, "--teams-file", file, "--sizes", "1", "--careful", "yes", "--out", out], w)).toBe(1);
     expect(w.told).toEqual(["stopped with 1 teams: 9 of the last 9 things were late or failed"]);
@@ -90,7 +90,7 @@ describe("negative", () => {
     let adds = 0;
     const thread = async (ask: Ask) => {
       if (ask.ask === "add") adds++;
-      return ask.ask === "look" || ask.ask === "stop" ? { measured: nothing(), here: 5, errors: [], lately: { late: adds > 1 ? 9 : 0, of: 9, kinds: {} } } : null;
+      return ask.ask === "look" || ask.ask === "stop" ? { measured: nothing(), here: 5, errors: [], lately: { late: adds > 1 ? 9 : 0, of: 9, kinds: {}, trouble: {} } } : null;
     };
     const w = world({ threads: () => ({ threads: [thread], end: async () => {} }) });
     expect(await run(["run", "--site", SITE, "--teams-file", two, "--sizes", "1,2", "--careful", "yes"], w)).toBe(1);

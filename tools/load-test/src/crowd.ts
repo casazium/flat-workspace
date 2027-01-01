@@ -85,6 +85,11 @@ export function answerer(crowd: Crowd): (ask: Ask) => Promise<Answer | null> {
 }
 
 const sum = (shares: readonly Share[]): Share => ({ late: shares.reduce((n, s) => n + s.late, 0), of: shares.reduce((n, s) => n + s.of, 0) });
+function counts(parts: ReadonlyArray<Record<string, number>>): Record<string, number> {
+  const all: Record<string, number> = {};
+  for (const part of parts) for (const [why, n] of Object.entries(part)) all[why] = (all[why] ?? 0) + n;
+  return all;
+}
 export const merge = (answers: readonly Answer[]): Answer => ({
   measured: together(answers.map((a) => a.measured)),
   here: answers.reduce((sum, a) => sum + a.here, 0),
@@ -94,8 +99,9 @@ export const merge = (answers: readonly Answer[]): Answer => ({
     kinds: Object.fromEntries(
       TIMED.flatMap((what) => {
         const shares = answers.flatMap((a) => a.lately.kinds[what] ?? []);
-        return shares.length === 0 ? [] : [[what, sum(shares)]];
+        return shares.length === 0 ? [] : [[what, { ...sum(shares), failed: shares.reduce((n, s) => n + s.failed, 0), slowest: Math.max(...shares.map((s) => s.slowest)) }]];
       }),
     ),
+    trouble: counts(answers.map((a) => a.lately.trouble)),
   },
 });
