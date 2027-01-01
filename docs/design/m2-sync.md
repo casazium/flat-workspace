@@ -108,7 +108,7 @@ Applying a larger change in batches outside the request is left for later, if pa
 
 **Sync Streams** (`powersync/sync-config.yaml`, versioned with the server), with separate queries rather than an `OR`, since each `OR` branch is its own bucket.
 
-PowerSync allows a user 1,000 parameter-query results, and over the limit the user receives nothing at all (`PSYNC_S2305`). Identical subqueries within one stream count once per workspace (PR 2). So every query a user needs per workspace sits in one stream and uses the same subquery, and each workspace costs one result:
+PowerSync allows a user 1,000 parameter-query results (2,500 since [decision 0201](../decisions/0201-room-for-every-cap.md), which also measured what each thing costs), and over the limit the user receives nothing at all (`PSYNC_S2305`). Identical subqueries within one stream count once per workspace (PR 2). So every query a user needs per workspace sits in one stream and uses the same subquery, and each workspace costs one result:
 
 - **Owners, admins and members, one stream.** Its queries all filter on `workspace_id IN (SELECT workspace_id FROM workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)`:
   - the `workspace`;

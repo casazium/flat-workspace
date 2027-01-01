@@ -144,6 +144,7 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
 - [x] **Chat knows the app** ([decision 0184](decisions/0184-chat-knows-the-app.md)): asked how something is done, what it can do or who it is, chat looks it up instead of describing buttons that aren't here.
 - [x] **Chat knows the app's name** ([decision 0193](decisions/0193-chat-knows-the-apps-name.md)): it is told the name, as it now and then called the app by another product's.
 - [x] **A limit on the log kept for sync** ([decision 0203](decisions/0203-a-limit-on-the-log-kept-for-sync.md)): if PowerSync stands still for long, it makes a new copy instead of the database's disk filling up.
+- [x] **PowerSync has room for everyone our caps allow** ([decision 0201](decisions/0201-room-for-every-cap.md)): its limits are above what the caps add up to, and a guest sees at most 1,000 relations between databases.
 - [x] **Live editing uses the ws in the lockfile** ([decision 0195](decisions/0195-one-ws.md)), not a copy built into another package, so that updates and scans reach it.
 - [x] **PowerSync 1.32.4** ([decision 0200](decisions/0200-powersync-1-32-4.md)), from 1.29.1: a fix for joins in its sync rules, which ours don't use, and the current ws, so our image no longer replaces it.
 - [x] **Each thing once, and filled in** ([decision 0185](decisions/0185-each-thing-once-and-filled-in.md)): chat makes no row, table or page twice, and asks for an empty outline filled in.

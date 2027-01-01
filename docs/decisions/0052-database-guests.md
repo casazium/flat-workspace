@@ -1,6 +1,6 @@
 # 0052: Guests on shared databases, on the server
 
-- Status: accepted
+- Status: accepted; [decision 0201](0201-room-for-every-cap.md) corrects what a database costs and caps relations
 - Date: 2026-12-10
 - Evidence: M3 PR 6a.
   - `packages/db/migrations/0016_database_guests.sql`, tested in `packages/db/src/database-guests.test.ts`.

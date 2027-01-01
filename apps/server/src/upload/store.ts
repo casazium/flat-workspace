@@ -1,4 +1,4 @@
-import { makeWorld, PageMap, type GuestRow, type Link, type Member, type Page, type Share, type World } from "@workspace/access";
+import { guestRowId, makeWorld, MAX_RELATIONS_PER_GUEST, PageMap, type GuestRow, type Link, type Member, type Page, type Share, type World } from "@workspace/access";
 import { notifyAccess } from "@workspace/db";
 import type pg from "pg";
 import type { CommentTable, DatabaseTable } from "./parse.ts";
@@ -223,6 +223,38 @@ export const databaseTotals = (totals: ReadonlyMap<string, number>, isDatabase: 
   isDatabase,
   totals: { get: (userId: string) => totals.get(databasesKey(userId)) },
 });
+
+/**
+ * Why these guests may not get the databases a change gives them, or null: one would have more than
+ * MAX_RELATIONS_PER_GUEST relation properties between the databases they read, and more than before the change. `stored`
+ * holds the guest rows in Postgres of the pages looked at, `was` and `now` the same pages' before and after the change.
+ */
+export async function relationsRefusal(db: pg.ClientBase, userIds: readonly string[], stored: ReadonlyMap<string, GuestRow>, was: ReadonlyMap<string, GuestRow>, now: ReadonlyMap<string, GuestRow>): Promise<string | null> {
+  if (userIds.length === 0) return null;
+  const users = new Set(userIds);
+  const counts = async (rows: ReadonlyMap<string, GuestRow>): Promise<Map<string, number>> => {
+    const added = [...rows].flatMap(([key, r]) => (users.has(r.userId) && !stored.has(key) ? [r] : []));
+    const gone = [...stored].flatMap(([key, r]) => (users.has(r.userId) && !rows.has(key) ? [key] : []));
+    const { rows: over } = await db.query<{ user_id: string; n: number }>(
+      `WITH reads AS (
+         SELECT user_id, page_id FROM app.guest_page WHERE user_id = ANY($1) AND kind = 'database' AND id <> ALL($2)
+         UNION SELECT * FROM unnest($3::text[], $4::text[])
+       )
+       SELECT r.user_id, count(*)::int AS n FROM reads r
+         JOIN app.database_property p ON p.database_id = r.page_id AND p.property->>'type' = 'relation'
+         JOIN reads t ON t.user_id = r.user_id AND t.page_id = p.property->>'targetDatabaseId'
+        GROUP BY r.user_id HAVING count(*) > $5 ORDER BY r.user_id`,
+      [userIds, gone, added.map((r) => r.userId), added.map((r) => r.pageId), MAX_RELATIONS_PER_GUEST],
+    );
+    return new Map(over.map((r) => [r.user_id, r.n]));
+  };
+  const after = await counts(now);
+  if (after.size === 0) return null;
+  const before = await counts(was);
+  for (const [userId, n] of after) if (n > (before.get(userId) ?? 0)) return tooManyRelations(n);
+  return null;
+}
+export const tooManyRelations = (n: number): string => `a guest would see ${n} relations between databases, deleted ones included; at most ${MAX_RELATIONS_PER_GUEST}`;
 
 /** The stored guest rows of these pages. */
 export async function guestRowsOf(db: pg.ClientBase, pageIds: readonly string[]): Promise<GuestRow[]> {

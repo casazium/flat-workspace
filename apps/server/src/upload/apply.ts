@@ -33,7 +33,7 @@ import { isCommentTable, isDatabaseTable, isNotificationTable, type CommentTable
 
 /** An operation on pages, shares, memberships, links or workspaces: everything `packages/access` decides. */
 type PageOp = Op & { table: Exclude<Table, DatabaseTable | CommentTable | NotificationTable | FavoriteTable> };
-import { databasesKey, databaseTotals, flush, guestRowsOf, guestTotals, linksTaken, loadPart, loadWorld, lockWorkspaces, scopeOf, type Part } from "./store.ts";
+import { databasesKey, databaseTotals, flush, guestRowsOf, guestTotals, linksTaken, loadPart, loadWorld, lockWorkspaces, relationsRefusal, scopeOf, type Part } from "./store.ts";
 import { partOf } from "./part.ts";
 
 /**
@@ -238,6 +238,9 @@ async function applyOne(db: pg.ClientBase, w: Working, actor: string, change: Ch
     // The cap is on what one transaction makes PowerSync replicate, so it counts across the whole upload.
     w.guestWrites += plan.put.length + plan.remove.length;
     if (w.guestWrites > MAX_GUEST_ROWS_PER_CHANGE) throw new Refusal("too_large", `this upload would update more than ${MAX_GUEST_ROWS_PER_CHANGE} guest rows; send it in parts`);
+    // One just made too: a relation can name its id already, kept from a database deleted for good.
+    const gaining = new Set(plan.put.filter((r) => !w.guestAfter.has(guestRowId(r)) && isDatabase(r.pageId)).map((r) => r.userId));
+    const was = gaining.size === 0 ? w.guestAfter : new Map(w.guestAfter);
     const count = (key: string, by: number) => w.totals.set(key, (w.totals.get(key) ?? 0) + by);
     for (const key of plan.remove) {
       w.guestAfter.delete(guestRowId(key));
@@ -251,6 +254,8 @@ async function applyOne(db: pg.ClientBase, w: Working, actor: string, change: Ch
       }
       w.guestAfter.set(guestRowId(row), row);
     }
+    const refused = await relationsRefusal(db, [...gaining], w.guestBefore, was, w.guestAfter);
+    if (refused !== null) throw new Refusal("too_large", refused);
   }
   if ((change.kind === "deletePage" || (change.kind === "movePage" && change.scope !== undefined)) && affected.some((id) => w.view.page(id)?.kind === "database")) w.reshaped = true;
   // Its rows no longer count toward the most their database may hold: read before the change, while they are there.

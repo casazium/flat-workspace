@@ -1,3 +1,4 @@
+import { MAX_RELATIONS_PER_GUEST } from "@workspace/access";
 import { createHash } from "node:crypto";
 import { ACCESS_CHANNEL, parseNotice } from "@workspace/db";
 import { testDatabase } from "@workspace/db/testing";
@@ -279,6 +280,28 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("refuses to restore a workspace that would take a guest past a limit, says so, and leaves it deleted", async () => {
+    const ws = await workspace("Full");
+    const owner = await member(ws, "owner");
+    const shared = await page(ws, owner);
+    const guest = await guestOn(ws, shared);
+    const database = `${shared}_db`;
+    await pool.query("INSERT INTO app.page (id, workspace_id, parent_id, kind, title, sort_key) VALUES ($1, $2, $3, 'database', 'D', 'a')", [database, ws, shared]);
+    await deleteWorkspace(pool, ws, owner, "Full");
+    // As if the guest had reached the limit elsewhere: here, one database takes them past it.
+    await pool.query(
+      `INSERT INTO app.database_property (id, database_id, workspace_id, position, property)
+       SELECT x.id, $1, $2, 'a', jsonb_build_object('id', x.id, 'name', 'R' || g, 'type', 'relation', 'targetDatabaseId', $1::text) FROM generate_series(1, $3::int) g, LATERAL (SELECT rpad('p_' || $1 || '_' || g, 22, '_') AS id) x`,
+      [database, ws, MAX_RELATIONS_PER_GUEST + 1],
+    );
+    const error = await refusal(restoreWorkspace(pool, ws));
+    expect(error.statusCode).toBe(409);
+    expect(error.message).toContain(`a guest would see ${MAX_RELATIONS_PER_GUEST + 1} relations between databases`);
+    expect(await isDeleted(pool, ws)).toBe(true);
+    expect(await removal(ws, owner)).toEqual({ removed: true, reason: "workspace_deleted" });
+    expect(await guestRows(guest)).toEqual([]);
+  });
+
   it("refuses anyone but an owner, a wrong name, and a workspace that isn't there, changing nothing", async () => {
     const ws = await workspace("Kept");
     const owner = await member(ws, "owner");

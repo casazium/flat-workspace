@@ -2,6 +2,7 @@ import { notifyAccess } from "@workspace/db";
 import { sameWorkspaceName } from "@workspace/schema/workspace-name";
 import type pg from "pg";
 import { isLive } from "../plans/plans.ts";
+import { Refusal } from "../upload/changes.ts";
 import { refreshGuestRows } from "../upload/guests.ts";
 import { lockWorkspaces } from "../upload/store.ts";
 import { codeIdentifiers } from "../verification.ts";
@@ -132,7 +133,12 @@ export async function restoreWorkspace(pool: pg.Pool, workspaceId: string, { for
     if (back.rows.length === 0 && !force) throw new DeletionRefusal(409, `nobody would come back to ${workspaceId}: their accounts are deleted. Restore it with --force, then invite an owner`);
     await client.query("UPDATE app.workspace SET deleted_at = NULL, deleted_by = NULL WHERE id = $1", [workspaceId]);
     // Guests' rows are rebuilt from their shares, which a removal keeps.
-    await refreshGuestRows(client, workspaceId, await pagesOf(client, workspaceId));
+    try {
+      await refreshGuestRows(client, workspaceId, await pagesOf(client, workspaceId));
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error;
+      throw new DeletionRefusal(409, `${workspaceId} can't be restored: ${error.message}. One of its guests has been given more elsewhere since; less must be shared with them there first`);
+    }
     const users = back.rows.map((r) => r.user_id).sort();
     await notifyAccess(client, { workspace: workspaceId });
     if (users.length > 0) await notifyAccess(client, { users });

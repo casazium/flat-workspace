@@ -1,4 +1,4 @@
-import { MAX_PAGES_PER_GUEST, oracleGuestRows, sortRows, type GuestRow } from "@workspace/access";
+import { MAX_PAGES_PER_GUEST, MAX_RELATIONS_PER_GUEST, oracleGuestRows, sortRows, type GuestRow } from "@workspace/access";
 import { testDatabase } from "@workspace/db/testing";
 import type pg from "pg";
 import { afterAll, describe, expect, it } from "vitest";
@@ -110,6 +110,27 @@ describe("negative", () => {
     expect(await count()).toBe(before);
     expect((await pool.query("SELECT count(*)::int AS n FROM app.guest_page WHERE user_id = $1", [guest])).rows[0].n).toBe(MAX_PAGES_PER_GUEST);
   }, 60_000);
+
+  it("refuses a change that would give a guest too many relations, but not exactly the most, and leaves nothing behind", async () => {
+    const { ws, guest, shared } = await world();
+    const [full, one] = [id("db"), id("db")];
+    await pool.query("INSERT INTO app.page (id, workspace_id, kind, title, sort_key) VALUES ($1, $3, 'database', 'Full', 'a'), ($2, $3, 'database', 'One', 'a')", [full, one, ws]);
+    for (const [database, count] of [[full, MAX_RELATIONS_PER_GUEST], [one, 1]] as const) {
+      await pool.query(
+        `INSERT INTO app.database_property (id, database_id, workspace_id, position, property)
+         SELECT x.id, $1, $2, 'a', jsonb_build_object('id', x.id, 'name', 'R' || g, 'type', 'relation', 'targetDatabaseId', $1::text) FROM generate_series(1, $3::int) g, LATERAL (SELECT rpad('p_' || $1 || '_' || g, 22, '_') AS id) x`,
+        [database, ws, count],
+      );
+    }
+    const relations = async () => (await pool.query("SELECT count(*)::int AS n FROM app.guest_relation WHERE user_id = $1", [guest])).rows[0].n;
+    const under = (page: string) => write(ws, "UPDATE app.page SET parent_id = $2 WHERE id = $1", [page, shared], [page]);
+    await under(full);
+    expect(await relations()).toBe(MAX_RELATIONS_PER_GUEST);
+    await expect(under(one)).rejects.toThrow(`a guest would see ${MAX_RELATIONS_PER_GUEST + 1} relations between databases, deleted ones included; at most ${MAX_RELATIONS_PER_GUEST}`);
+    expect(await relations()).toBe(MAX_RELATIONS_PER_GUEST);
+    expect((await pool.query("SELECT parent_id FROM app.page WHERE id = $1", [one])).rows).toEqual([{ parent_id: null }]);
+    expect((await expectOracle(ws)).map((r) => r.pageId).sort()).toEqual([full, shared].sort());
+  });
 
   it("changes no guest row when the write itself fails", async () => {
     const { ws, shared } = await world();

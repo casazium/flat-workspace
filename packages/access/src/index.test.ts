@@ -8,6 +8,8 @@ describe("positive", () => {
     }
     expect(access.MAX_GUEST_ROWS_PER_CHANGE).toBe(20_000);
     expect(access.MAX_PAGES_PER_GUEST).toBe(10_000);
+    expect(access.MAX_DATABASES_PER_GUEST).toBe(200);
+    expect(access.MAX_RELATIONS_PER_GUEST).toBe(1_000);
     expect(access.MAX_WORKSPACES_PER_USER).toBe(500);
   });
 });

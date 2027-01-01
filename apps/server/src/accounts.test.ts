@@ -1,4 +1,4 @@
-import { MAX_WORKSPACES_PER_USER } from "@workspace/access";
+import { MAX_RELATIONS_PER_GUEST, MAX_WORKSPACES_PER_USER } from "@workspace/access";
 import { TERMS_VERSION } from "@workspace/schema/terms";
 import { testDatabase } from "@workspace/db/testing";
 import { AUDIENCE, DEV_POWERSYNC_SECRET, DEV_SECRET, POWERSYNC_AUDIENCE, verifyToken } from "@workspace/tokens";
@@ -420,6 +420,30 @@ describe("negative", () => {
     const account = await inviteSecret();
     expect((await browser.call("POST", "/api/invites/accept", { invite: account.secret, name: "Ada" })).statusCode).toBe(404);
     expect((await pool.query("SELECT uses FROM app.invite WHERE id = $1", [account.id])).rows[0].uses).toBe(0);
+  });
+
+  it("tells a guest coming back that more is shared with them than a guest can have, and uses nothing of the invite", async () => {
+    const { owner, shared } = await guestWorkspace("w_too_much");
+    const gina = new Browser();
+    await join(gina, nextEmail("gina"), (await inviteSecret("w_too_much", "guest")).secret, "Gina");
+    const id = await userId(gina);
+    expect(await upload(owner, "PUT", "page_share", `${id}:${shared}`, { level: "view" })).toBe("applied");
+    expect(await upload(owner, "DELETE", "workspace_member", `${id}:w_too_much`)).toBe("applied");
+    await pool.query("INSERT INTO app.page (id, workspace_id, parent_id, kind, title, sort_key) VALUES ('d_too_much', 'w_too_much', $1, 'database', 'D', 'a')", [shared]);
+    await pool.query(
+      `INSERT INTO app.database_property (id, database_id, workspace_id, position, property)
+       SELECT x.id, $1, $2, 'a', jsonb_build_object('id', x.id, 'name', 'R' || g, 'type', 'relation', 'targetDatabaseId', $1::text) FROM generate_series(1, $3::int) g, LATERAL (SELECT rpad('p_' || $1 || '_' || g, 22, '_') AS id) x`,
+      ["d_too_much", "w_too_much", MAX_RELATIONS_PER_GUEST + 1],
+    );
+    const again = await inviteSecret("w_too_much", "guest");
+    await gina.call("POST", "/api/invites/start", { invite: again.secret });
+    const res = await gina.call("POST", "/api/invites/redeem", { terms: TERMS_VERSION });
+    expect([res.statusCode, res.json<{ error: string }>().error]).toEqual([
+      409,
+      `more is shared with you here than a guest can have (a guest would see ${MAX_RELATIONS_PER_GUEST + 1} relations between databases, deleted ones included; at most ${MAX_RELATIONS_PER_GUEST}); ask the person who invited you to share less`,
+    ]);
+    expect((await pool.query("SELECT uses FROM app.invite WHERE id = $1", [again.id])).rows[0].uses).toBe(0);
+    expect(await guestPages(id)).toEqual([]);
   });
 
   it("refuses to redeem without a pending invite, or once the invite was revoked", async () => {

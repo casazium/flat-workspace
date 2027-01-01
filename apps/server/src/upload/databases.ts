@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { pageAccess, type AccessView, type Page } from "@workspace/access";
+import { MAX_RELATIONS_PER_GUEST, pageAccess, type AccessView, type Page } from "@workspace/access";
 import { validateStored, type PropertyContext } from "@workspace/formula";
 import { Property, PropertyNameInput, TITLE_REF, View } from "@workspace/schema";
 import { isViewPart, keepColumns, namedColumns, withViewParts } from "@workspace/schema/view-parts";
@@ -8,6 +8,7 @@ import { cellProblem, convertOne, isWritable, type Unconverted } from "@workspac
 import { formulaReferences } from "@workspace/schema/title";
 import { Refusal } from "./changes.ts";
 import { MAX_PROPS, type DatabaseTable, type Op } from "./parse.ts";
+import { tooManyRelations } from "./store.ts";
 
 /**
  * Writes to a database's tables (docs/design/m3-databases.md, "Writes"; formula-write-contract.md §3–5; M3 PR 2). The
@@ -160,6 +161,16 @@ async function property(ctx: Ctx, op: Op): Promise<Outcome> {
       at,
       JSON.stringify(p),
     ]);
+    // The insert gave the relation to the guests who read both databases. A refusal here rolls it back.
+    if (p.type === "relation") {
+      const over = await db.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM app.guest_relation
+          WHERE user_id IN (SELECT user_id FROM app.guest_relation WHERE property_id = $1)
+          GROUP BY user_id HAVING count(*) > $2 ORDER BY n DESC LIMIT 1`,
+        [op.id, MAX_RELATIONS_PER_GUEST],
+      );
+      if (over.rows[0] !== undefined) throw new Refusal("too_large", tooManyRelations(over.rows[0].n));
+    }
     return { status: "applied" };
   }
   only(op.data, ["position", "property"]);
