@@ -277,6 +277,20 @@ describe("edge cases", () => {
     expect(saved(mounted)).toEqual([["a", "b"]]);
   });
 
+  it("takes the headers from a table that is all headers, the row's first and then the column's", () => {
+    const mounted = on([["a*", "b*"], ["c*", "d*"]], "a");
+    runTableAction(mounted.editor, "row-header");
+    expect(saved(mounted)).toEqual([["a*", "b"], ["c*", "d"]]);
+    runTableAction(mounted.editor, "column-header");
+    expect(saved(mounted)).toEqual([["a", "b"], ["c", "d"]]);
+    const narrow = on([["a*"], ["b*"]], "a");
+    runTableAction(narrow.editor, "row-header");
+    expect(saved(narrow)).toEqual([["a"], ["b"]]);
+    const columnFirst = on([["a*", "b*"], ["c*", "d*"]], "a");
+    runTableAction(columnFirst.editor, "column-header");
+    expect(saved(columnFirst)).toEqual([["a*", "b*"], ["c", "d"]]);
+  });
+
   it("does nothing with the table itself selected", () => {
     const { editor } = on(ABC, "a");
     editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, editor.state.doc.firstChild!.nodeSize)));

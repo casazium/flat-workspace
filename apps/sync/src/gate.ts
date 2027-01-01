@@ -1,7 +1,7 @@
 import { BODY, checkNodeLocal, checkTableWidths, DocumentError, MAX_DEPTH, schema, yDocToDoc } from "@workspace/editor";
 import type { Node as PMNode } from "prosemirror-model";
 import * as Y from "yjs";
-import { isEven, MAX_MENDED, mendTable } from "./mend.ts";
+import { MAX_MENDED, mendTable, sketchTables, type Columns, type Sketch } from "./mend.ts";
 import { allTypes, checkAllStructure, checkRoots, checkStructure, markName, nodeTypeOf } from "./structure.ts";
 
 /**
@@ -170,6 +170,8 @@ type Changes = {
   changed: Map<Y.AbstractType<any>, Set<string | null>>;
   created: Y.AbstractType<any>[];
   deleted: Y.XmlElement[];
+  /** The tables it touched that were there before. */
+  tables: Sketch[];
 };
 
 const GATE = Symbol("gate");
@@ -321,6 +323,9 @@ export class UpdateGate {
   private trimmed = false;
   /** The ranges the last update applied to the shadow deleted, a deleted element's children included. */
   private deletedRanges = 0;
+  /** Which columns of each table came and went since the page was opened, to place rows from people who hadn't seen it. */
+  private readonly columns = new WeakMap<Y.XmlElement, Columns>();
+  private changeCount = 0;
   private readonly onLiveUpdate = () => {
     this.revision++;
   };
@@ -415,19 +420,11 @@ export class UpdateGate {
 
   /**
    * Evens out the tables a change left uneven, in the shadow (decision 0205): a table changed by two people at once.
-   * A table the change brings whole isn't one, and is left for `validate` to refuse: Yjs lists neither what is in a
-   * new element as changed, nor what was deleted. Null when there was none to mend.
+   * A table the change brings whole isn't one, and is left for `validate` to refuse. Null when there was none to mend.
    */
   private mend(changes: Changes): { changes: Changes; update: Uint8Array } | null {
-    const created = new Set<Y.AbstractType<any>>(changes.created);
-    const tables = new Set<Y.XmlElement>();
-    for (const type of changes.changed.keys()) {
-      if (!(type instanceof Y.XmlElement)) continue;
-      const table = type.nodeName === "tableRow" ? type.parent : type;
-      if (table instanceof Y.XmlElement && table.nodeName === "table") tables.add(table);
-    }
-    const uneven = [...tables].filter((table) => !isEven(table));
-    if (uneven.length === 0) return null;
+    if (changes.tables.length === 0) return null;
+    this.changeCount++;
     let update: Uint8Array | null = null;
     const keep = (made: Uint8Array) => void (update = made);
     const ranges = this.deletedRanges;
@@ -436,7 +433,12 @@ export class UpdateGate {
     try {
       this.shadow.transact(() => {
         let left = MAX_MENDED;
-        for (const table of uneven) left -= mendTable(table, (element) => created.has(element), left) ?? 0;
+        for (const sketch of changes.tables) {
+          const mended = mendTable(sketch, this.columns.get(sketch.table), this.changeCount, left);
+          if (mended === null) continue;
+          left -= mended.cells;
+          this.columns.set(sketch.table, mended.columns);
+        }
       }, GATE);
     } finally {
       this.shadow.off("update", keep);
@@ -447,7 +449,7 @@ export class UpdateGate {
     if (update === null || more === null) return null;
     const changed = new Map(changes.changed);
     for (const [type, keys] of more.changed) changed.set(type, new Set([...(changed.get(type) ?? []), ...keys]));
-    return { update, changes: { changed, created: [...changes.created, ...more.created], deleted: [...changes.deleted, ...more.deleted] } };
+    return { update, changes: { changed, created: [...changes.created, ...more.created], deleted: [...changes.deleted, ...more.deleted], tables: [] } };
   }
 
   /** True when the shadow and live document hold the same content, deletions and parked content. */
@@ -495,7 +497,7 @@ export class UpdateGate {
     this.capture = null;
     this.deletedRanges = 0;
     Y.applyUpdate(this.shadow, update, GATE);
-    return this.capture ?? { changed: new Map(), created: [], deleted: [] };
+    return this.capture ?? { changed: new Map(), created: [], deleted: [], tables: [] };
   }
 
   private validate(changes: Changes): void {
@@ -584,5 +586,5 @@ function collect(tr: Y.Transaction): Changes {
       deleted.push(struct.content.type);
     }
   });
-  return { changed, created, deleted };
+  return { changed, created, deleted, tables: sketchTables(tr) };
 }

@@ -3,7 +3,7 @@
 - Status: accepted
 - Date: 2026-12-31
 - Follows: [0204](0204-tables-stay-whole.md), [0076](0076-phones.md), [0007](0007-page-bodies.md)
-- Evidence: `packages/editor/src/tiptap/table-actions.test.ts`, `apps/web/src/workspace/TableControls.test.tsx`, `apps/sync/src/mend.test.ts` and `apps/web/e2e/table-buttons.spec.ts`
+- Evidence: `packages/editor/src/tiptap/table-actions.test.ts`, `apps/web/src/workspace/TableControls.test.tsx`, `apps/web/src/workspace/table-together.test.ts`, `apps/sync/src/mend.test.ts` and `apps/web/e2e/table-buttons.spec.ts`
 
 ## Context
 
@@ -19,12 +19,15 @@ Buttons for this make an old fault likelier. When one person adds a row while an
 
 **The page service evens out a table that was there before and that a change leaves uneven,** in the same step as the change, so that it is stored and sent on whole:
 
-- rows go to the width most of them have, the wider of two as common
-- a row that is too narrow gets empty cells, where the change added its columns if that can be told, and otherwise at its end
-- a row that is too wide loses empty cells only, and where it has too few, the other rows grow: nothing written is taken out
-- a table left without cells, as when each of two people deletes what the other leaves, keeps one
+- what the change did to the rows its author had says which column the rows they hadn't seen lack or have too many, and where
+- a new row from someone who hadn't seen columns come or go is read by which did so last, for as long as the page is open
+- a missing cell is added empty, a header or not and aligned as its column is
+- a cell of a deleted column is taken out if it is empty. If it has words, the column stays, empty in the other rows: nothing written is taken out
+- a table left without cells keeps one
 
-It adds no more than 5,000 cells for one change. A new table that is uneven, or one with anything but rows of cells in it, is refused as before: that is a fault in what sent it, not two people at once.
+What most rows have doesn't decide it: several rows added at once would outvote a new column, and words would end up beside the wrong ones.
+
+It puts in and takes out no more than 1,000 cells for one change. A new table that is uneven, or one with anything but rows of cells in it, is refused as before: that is a fault in what sent it, not two people at once.
 
 **A device takes a page with an uneven table,** as it can have one for a moment, until the mended one arrives. Before, a page opened in that moment was given up as damaged, along with edits not yet sent.
 
@@ -38,7 +41,8 @@ It adds no more than 5,000 cells for one change. A new table that is uneven, or 
 
 ## Consequences
 
-- When a row with words in it was added without a connection, while someone else added a column in the middle, its words can end up one column to the side: nothing in the change says which column its author hadn't seen. A row added with a connection is empty when it arrives, so this doesn't happen there.
+- A new row can't be placed for certain when its author has one new column and not another, or after the page was closed and opened again at the service. Its words can then be a column to the side. A row added with a connection is empty when it arrives, so this takes a row written without one.
 - When someone types in an empty row or column as another deletes it, what was typed goes with it, as with any block.
-- Moving a row and typing in it at the same moment from two devices can mix the two, as moving any block can.
+- When two people move the same row or column at the same moment, the second's change is refused and offered back as text, as with any block moved twice. In a table of two rows, the words can be there twice instead. Giving the later copy new ids would mend the first, for all blocks, and is work of its own.
+- When each of two people deletes the column the other leaves, the table goes, for both.
 - A page service from before this refuses what this one mends, which matters only during an update.

@@ -103,6 +103,72 @@ describe("positive", () => {
     expect(headers(on.live).map((row) => row[2])).toEqual([true, false, false, false]);
   });
 
+  it("goes by what the change did and not by what most rows have, so nothing written moves to another column", () => {
+    const rows = (...texts: string[][]) => (doc: Y.Doc) => texts.forEach((row) => addRow(rowsOf(doc).length, row)(doc));
+    const three = rows(["", ""], ["", ""], ["", ""]);
+    const blank = ["", "", ""];
+    for (const turn of [0, 1]) {
+      const both = (one: (doc: Y.Doc) => void, two: (doc: Y.Doc) => void) => (turn === 0 ? [one, two] : [two, one]) as [typeof one, typeof two];
+      expect(atOnce(setup([["a", ""], ["c", "d"]]), ...both(three, addColumn(0)))).toEqual([["", "a", ""], ["", "c", "d"], blank, blank, blank]);
+      expect(atOnce(setup([["", "b"], ["c", "d"]]), ...both(three, addColumn(1, "mid")))).toEqual([["", "mid", "b"], ["c", "mid", "d"], blank, blank, blank]);
+      expect(atOnce(setup([["a", "b"], ["c", "d"]]), ...both(three, removeColumn(0)))).toEqual([["b"], ["d"], [""], [""], [""]]);
+    }
+  });
+
+  it("places the row of someone who is several columns behind, by which came and went last", () => {
+    const on = setup(AB);
+    const far = copyDoc(on.live);
+    const step = (change: (doc: Y.Doc) => void) => {
+      const doc = copyDoc(on.live);
+      on.gate.check(edit(doc, () => change(doc)));
+    };
+    step(addColumn(0, "1"));
+    step(addColumn(2, "2"));
+    on.gate.check(edit(far, () => addRow(3, ["x", "y"])(far)));
+    expect(grid(on.live)).toEqual([["1", "a", "2", "b"], ["1", "c", "2", "d"], ["1", "e", "2", "f"], ["", "x", "", "y"]]);
+    step(removeColumn(1));
+    on.gate.check(edit(far, () => addRow(4, ["", "z"])(far)));
+    // "x" keeps its column, which went from the rest; the empty cell beside "z" is in it.
+    expect(grid(on.live)).toEqual([["1", "2", "b"], ["1", "2", "d"], ["1", "2", "f"], ["", "", "y"], ["", "", "z"]]);
+  });
+
+  it("keeps a header column one, and a column's alignment, in the cells it adds", () => {
+    const live = jsonToYDoc({ type: "doc", content: [{ type: "table", attrs: { id: "aligned" }, content: [1, 2, 3].map(() => ({ type: "tableRow", content: [true, false].map((header) => ({ type: "tableCell", attrs: { header, align: header ? null : "right" }, content: [{ type: "paragraph", attrs: { id: `p_${n++}` } }] })) })) }] });
+    const gate = new UpdateGate(live);
+    gates.push(gate);
+    const [one, two] = [copyDoc(live), copyDoc(live)];
+    gate.check(edit(one, () => {
+      addRow(3, ["", ""])(one);
+      (rowsOf(one)[3]!.get(0) as Y.XmlElement).setAttribute("header", true as unknown as string);
+    }));
+    gate.check(edit(two, () => rowsOf(two).forEach((row) => {
+      (row.get(0) as Y.XmlElement).setAttribute("header", false as unknown as string);
+      const [first, last] = [tableCell("", true), tableCell("")];
+      last.setAttribute("align", "center");
+      row.insert(0, [first]);
+      row.insert(3, [last]);
+    })));
+    expect(headers(live)).toEqual([1, 2, 3, 4].map(() => [true, false, false, false]));
+    expect((rowsOf(live)[3]!.get(3) as Y.XmlElement).getAttribute("align")).toBe("center");
+    fullCheck(live);
+  });
+
+  it("takes back a column someone undoes though the row has words beside an empty cell", () => {
+    const on = setup([["a", "b", "c"], ["d", "e", "f"]]);
+    const [one, two] = on.people;
+    const undo = new Y.UndoManager(two.getXmlFragment(BODY), { trackedOrigins: new Set(["me"]) });
+    on.gate.check(edit(one, () => addRow(2, ["x", "y", ""])(one)));
+    const updates: Uint8Array[] = [];
+    two.on("update", (u: Uint8Array, origin: unknown) => origin !== "server" && updates.push(u));
+    two.transact(() => addColumn(1)(two), "me");
+    on.gate.check(updates.pop()!);
+    for (const u of on.sent) Y.applyUpdate(two, u, "server");
+    expect(grid(two)[2]).toEqual(["x", "", "y", ""]);
+    undo.undo();
+    on.gate.check(Y.mergeUpdates(updates));
+    expect(grid(on.live)).toEqual([["a", "b", "c"], ["d", "e", "f"], ["x", "y", ""]]);
+  });
+
   it("takes back a column someone undoes after it was given to another's row", () => {
     const on = setup(AB);
     const [one, two] = on.people;
@@ -171,13 +237,21 @@ describe("negative", () => {
       body.insert(0, [p]);
     }), /duplicate block id/);
 
-    const live = jsonToYDoc({ type: "doc", content: [1, 2].map(() => json(Array.from({ length: 51 }, () => ["x"]))) });
+    const live = jsonToYDoc({ type: "doc", content: [1, 2].map(() => json(Array.from({ length: 11 }, () => ["x"]))) });
     const gate = new UpdateGate(live);
     gates.push(gate);
     const widen = (cells: number) => edit(copyDoc(live), (body) => elements(body, "table").forEach((t) => (t.get(0) as Y.XmlElement).insert(0, Array.from({ length: cells }, () => tableCell("w")))));
     refused({ ...on, live, gate }, widen(60), /same width/);
     gate.check(widen(50));
     fullCheck(live);
+  });
+
+  it("refuses at once a change that would have it take out or put in far more", () => {
+    for (const rows of [3, 2_000]) {
+      const on = setup(Array.from({ length: rows }, () => ["x"]));
+      const update = edit(copyDoc(on.live), (body) => elements(body, "tableRow")[0]!.insert(0, Array.from({ length: 20_000 / (rows === 3 ? 1 : 10) }, () => tableCell(""))));
+      refused(on, update, /same width/);
+    }
   });
 
   it("counts what it adds towards the page's size", () => {
@@ -192,7 +266,7 @@ describe("negative", () => {
 describe("edge cases", () => {
   it("never takes out anything written: the other rows grow instead", () => {
     expect(atOnce(setup(AB), removeColumn(1), addRow(3, ["x", "y"]))).toEqual([["a", ""], ["c", ""], ["e", ""], ["x", "y"]]);
-    expect(atOnce(setup(AB), removeColumn(1), addRow(3, ["", "y"]))).toEqual([["a"], ["c"], ["e"], ["y"]]);
+    expect(atOnce(setup(AB), removeColumn(1), addRow(3, ["", "y"]))).toEqual([["a", ""], ["c", ""], ["e", ""], ["", "y"]]);
   });
 
   it("keeps a cell with only a line break or a mention in it", () => {
@@ -219,7 +293,7 @@ describe("edge cases", () => {
     expect(atOnce(setup([["a", "b"], ["c", "d"]]), removeColumn(0), removeColumn(1))).toEqual([[""], [""]]);
   });
 
-  it("takes the wider of two widths as common, so a column added to a table of one row stays", () => {
+  it("keeps a column added to a table of one row while another adds a row", () => {
     expect(atOnce(setup([["a"]]), addRow(1, [""]), addColumn(1))).toEqual([["a", ""], ["", ""]]);
   });
 
@@ -251,6 +325,56 @@ describe("edge cases", () => {
     });
     expect(() => again.gate.check(bad)).toThrow(GateRejection);
     expect(atOnce(again, addRow(0, ["", ""]), addColumn(2))).toEqual([["", "", ""], ["a", "b", ""], ["c", "d", ""], ["e", "f", ""]]);
+  });
+
+  it("keeps what is typed in the column it was typed in, through 1,200 changes by three people who are behind each other", () => {
+    let [words, mended] = [0, 0];
+    for (let seed = 1; seed <= 12; seed++) {
+      const r = rand(seed);
+      // The first row names the columns, and what is typed says which it was typed in.
+      const on = setup([["A", "B"], ["", ""]]);
+      const people = [0, 1, 2].map(() => ({ doc: copyDoc(on.live), seen: 0, out: [] as Uint8Array[], added: false }));
+      const send = (person: (typeof people)[number]) => person.out.splice(0).forEach((update) => on.gate.check(update));
+      const read = (person: (typeof people)[number]) => {
+        for (; person.seen < on.sent.length; person.seen++) Y.applyUpdate(person.doc, on.sent[person.seen]!);
+        person.added = false;
+      };
+      for (let i = 0; i < 100; i++) {
+        const person = r.pick(people);
+        const { doc } = person;
+        send(person);
+        // Which of the two columns a row lacks can't be told when its author has only the later one (decision 0205).
+        if (r.chance(0.4) || person.added) read(person);
+        const cells = grid(doc);
+        if (cells.some((row) => row.length !== cells[0]!.length)) read(person);
+        const [height, width] = [cells.length, cells[0]!.length];
+        const [row, column] = [1 + Math.floor(r.int(height - 1)), Math.floor(r.int(width))];
+        const change = r.pick(["row", "column", "type", "type", "type", "remove column"]);
+        person.out.push(edit(doc, () => {
+          if (change === "row" || height === 1) addRow(1 + Math.floor(r.int(height)), Array.from({ length: width }, () => ""))(doc);
+          else if (change === "column") {
+            person.added = true;
+            rowsOf(doc).forEach((element, at) => element.insert(column, [tableCell(at === 0 ? `K${i}` : "")]));
+          } else if (change === "remove column" && width > 1 && cells.slice(1).every((each) => each[column] === "")) removeColumn(column)(doc);
+          else if (cells[0]![column] !== "") ((rowsOf(doc)[row]!.get(column) as Y.XmlElement).get(0) as Y.XmlElement).push([new Y.XmlText(`${cells[0]![column]!};`)]);
+        }));
+      }
+      people.forEach(send);
+      people.forEach(read);
+      fullCheck(on.live);
+      const after = grid(on.live);
+      after[0]!.forEach((name, c) => {
+        const typed = new Set(after.slice(1).flatMap((row) => row[c]!.split(";").filter(Boolean)));
+        words += typed.size;
+        expect(typed.size, `${seed}: ${JSON.stringify(after)}`).toBeLessThanOrEqual(1);
+        // A column one person took out and another typed in has lost its name.
+        if (name !== "" && typed.size === 1) expect([...typed]).toEqual([name]);
+      });
+      mended += ids(on.live).filter((id) => id?.startsWith("b_")).length;
+      for (const person of people) expect(grid(person.doc)).toEqual(after);
+    }
+    expect(words).toBeGreaterThan(30);
+    expect(mended).toBeGreaterThan(20);
   });
 
   it("keeps the table even and everyone's text through 400 changes by three people who are behind each other", () => {

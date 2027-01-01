@@ -1,4 +1,4 @@
-import { growTable, runTableAction, tableActions, tableAtCursor, type TableLine } from "@workspace/editor/tiptap";
+import { growTable, runTableAction, tableActions, tableAtCursor, type TableAction, type TableLine } from "@workspace/editor/tiptap";
 import { useEffect, useRef, useState } from "react";
 import { Icon, type IconName } from "../ui/Icon.tsx";
 import { Menu } from "../ui/Menu.tsx";
@@ -6,7 +6,7 @@ import { Menu } from "../ui/Menu.tsx";
 type Editor = Parameters<typeof growTable>[0];
 type Box = { left: number; top: number; width: number; height: number };
 /** What is shown: the table's edges, and the cursor's row and column if it is in one, all from the pane's corner. */
-type Shown = { tablePos: number; table: Box; /** Where its right edge has the button to add a column; null while that is out of sight. */ end: number | null; line: { row: number; column: number; top: number; left: number | null } | null };
+type Shown = { tablePos: number; table: Box; /** Where its right edge has the button to add a column; null while that is out of sight. */ end: number | null; line: { row: number; column: number; top: number; left: number | null; /** What each menu lists. */ can: Record<TableLine, TableAction[]> } | null };
 
 const ICONS: Record<string, IconName> = { "row-before": "up", "row-after": "down", "row-back": "up", "row-forward": "down", "column-before": "back", "column-after": "move", "column-back": "back", "column-forward": "move" };
 
@@ -32,6 +32,8 @@ export function TableControls({ editor }: { editor: Editor }) {
     const pane = root.current!.parentElement!;
     let active = editor.view.hasFocus();
     let over: Element | null = null;
+    /** Whether the last press was neither in the page nor on these buttons. */
+    let away = false;
     const last = { now: "null" };
 
     const ours = (target: EventTarget | null) => target instanceof Element && (root.current?.contains(target) === true || target.closest(".menu") !== null);
@@ -72,7 +74,7 @@ export function TableControls({ editor }: { editor: Editor }) {
         const spot = box(cell);
         // By the first lines of a tall row, where its button is most likely in sight.
         const middle = spot.left + spot.width / 2;
-        line = { row: at.row, column: at.column, top: spot.top + Math.min(spot.height / 2, 24), left: middle < edges.left || middle > edges.left + edges.width ? null : middle };
+        line = { row: at.row, column: at.column, top: spot.top + Math.min(spot.height / 2, 24), left: middle < edges.left || middle > edges.left + edges.width ? null : middle, can: { row: tableActions(editor.state, "row"), column: tableActions(editor.state, "column") } };
       }
       return { tablePos: editor.view.posAtDOM(table, 0) - 1, table: edges, end, line };
     };
@@ -83,15 +85,30 @@ export function TableControls({ editor }: { editor: Editor }) {
       measure();
     };
     const onPress = (e: PointerEvent) => {
-      if (page.contains(e.target as Node) || ours(e.target)) return;
+      const inPage = page.contains(e.target as Node);
+      away = !inPage && !ours(e.target);
+      if (inPage) active = true;
+      else if (away) {
+        over = null;
+        // A toolbar or the slash menu leaves the page the keyboard, and then the buttons stay (`onBlur` tells).
+        if (!editor.view.hasFocus()) active = false;
+      }
+      measure();
+    };
+    const onBlur = () => {
+      if (!away) return;
       active = false;
-      over = null;
       measure();
     };
     const onMove = (e: PointerEvent) => {
       if (e.pointerType !== "mouse" || ours(e.target)) return;
       const table = e.target instanceof Element && page.contains(e.target) ? e.target.closest("table") : null;
       if (table === over) return;
+      // On the way to a button, which is a little off the table.
+      if (table === null && over !== null) {
+        const { left, right, top, bottom } = over.getBoundingClientRect();
+        if (e.clientX >= left - 6 && e.clientX <= right + 6 && e.clientY >= top - 6 && e.clientY <= bottom + 6) return;
+      }
       over = table;
       measure();
     };
@@ -99,6 +116,7 @@ export function TableControls({ editor }: { editor: Editor }) {
     // Told of a change between editing and only reading.
     editor.on("update", measure);
     document.addEventListener("focusin", onFocus);
+    page.addEventListener("focusout", onBlur);
     document.addEventListener("pointerdown", onPress, true);
     document.addEventListener("pointermove", onMove);
     window.addEventListener("resize", measure);
@@ -111,6 +129,7 @@ export function TableControls({ editor }: { editor: Editor }) {
       editor.off("transaction", measure);
       editor.off("update", measure);
       document.removeEventListener("focusin", onFocus);
+      page.removeEventListener("focusout", onBlur);
       document.removeEventListener("pointerdown", onPress, true);
       document.removeEventListener("pointermove", onMove);
       window.removeEventListener("resize", measure);
@@ -119,12 +138,12 @@ export function TableControls({ editor }: { editor: Editor }) {
     };
   }, [editor]);
 
-  const menu = (line: TableLine, number: number, style: { left: number; top: number }) => (
+  const menu = (line: TableLine, number: number, can: TableAction[], style: { left: number; top: number }) => (
     <div className="table-place" style={{ position: "absolute", ...style }}>
       <Menu
         className={`table-button ${line}`}
         label={`${line === "row" ? "Row" : "Column"} ${number + 1}`}
-        items={tableActions(editor.state, line).map(({ id, label }) => ({
+        items={can.map(({ id, label }) => ({
           label,
           ...(ICONS[id] === undefined ? {} : { icon: ICONS[id] }),
           ...(id.endsWith("-back") || id.endsWith("-header") || id.endsWith("-delete") ? { apart: true } : {}),
@@ -166,8 +185,8 @@ export function TableControls({ editor }: { editor: Editor }) {
         <>
           {shown.line === null ? null : (
             <>
-              {menu("row", shown.line.row, { left: shown.table.left, top: shown.line.top })}
-              {shown.line.left === null ? null : menu("column", shown.line.column, { left: shown.line.left, top: shown.table.top })}
+              {menu("row", shown.line.row, shown.line.can.row, { left: shown.table.left, top: shown.line.top })}
+              {shown.line.left === null ? null : menu("column", shown.line.column, shown.line.can.column, { left: shown.line.left, top: shown.table.top })}
             </>
           )}
           {shown.end === null ? null : add("column", shown.tablePos, { left: shown.end, top: shown.table.top, height: shown.table.height })}

@@ -104,6 +104,8 @@ function changed(rows: Grid, kind: string, index: number): { rows: Grid; index: 
       break;
     case "header":
       if (index !== 0) return null;
+      // All of them headers, as some pasted tables have it: nothing says which are the row's, so the first column is left.
+      if (rows.length > 1 && rows.every((row) => row.every((cell) => cell.attrs["header"] === true))) return { rows: rows.map((row) => row.map((cell, c) => withHeader(cell, c === 0 && row.length > 1))), index };
       return { rows: [rows[0]!.map((cell, c) => withHeader(cell, !top || inHeaderColumn(rows, c))), ...rows.slice(1)], index };
     default:
       return { rows: rows.filter((_, r) => r !== index), index: Math.min(index, rows.length - 2) };

@@ -46,7 +46,7 @@ const choose = (name: string, item: string) => {
   act(() => fireEvent.click(screen.getByRole("menuitem", { name: item })));
 };
 const cellDom = (editor: Editor, text: string) => [...editor.view.dom.querySelectorAll("td")].find((td) => td.textContent === text)!;
-const move = (target: Element, pointerType = "mouse") => act(() => fireEvent.pointerMove(target, { pointerType }));
+const move = (target: Element, pointerType = "mouse") => act(() => fireEvent.pointerMove(target, { pointerType, clientX: 500, clientY: 500 }));
 const ALL = ["Row 2", "Column 1", "Add a column", "Add a row"];
 
 describe("positive", () => {
@@ -112,7 +112,8 @@ describe("negative", () => {
     caret(editor, "below");
     expect(buttons()).toEqual([]);
     caret(editor, "c");
-    act(() => fireEvent.pointerDown(document.body));
+    // As a browser does it: the press, and then the page loses the keyboard.
+    act(() => void (fireEvent.pointerDown(document.body), editor.view.dom.blur()));
     expect(buttons()).toEqual([]);
     caret(editor, "c");
     act(() => fireEvent.focusIn(field));
@@ -142,6 +143,47 @@ describe("edge cases", () => {
     act(() => fireEvent.click(item));
     expect(grids(editor)[0]).toEqual([["c", "d"], ["a", "b"]]);
     expect(buttons()).toEqual(["Row 1", ...ALL.slice(1)]);
+  });
+
+  it("stays after a press that leaves the page the keyboard, as on a toolbar or in the slash menu, and comes back with a press in a cell", () => {
+    const { editor } = setup();
+    caret(editor, "c");
+    act(() => fireEvent.pointerDown(document.body));
+    expect(buttons()).toEqual(ALL);
+    act(() => editor.view.dom.blur());
+    expect(buttons()).toEqual([]);
+    act(() => fireEvent.pointerDown(cellDom(editor, "c")));
+    expect(buttons()).toEqual(ALL);
+    // The keyboard leaving because one of the buttons was pressed (Safari gives a button none).
+    act(() => void (fireEvent.pointerDown(screen.getByRole("button", { name: "Row 2" })), editor.view.dom.blur()));
+    expect(buttons()).toEqual(ALL);
+    act(() => fireEvent.pointerDown(document.body));
+    expect(buttons()).toEqual([]);
+  });
+
+  it("lists what can be done now, though nothing has moved", () => {
+    const { editor } = setup();
+    caret(editor, "a");
+    choose("Row 1", "Use as a header");
+    press("Row 1");
+    expect(screen.getByRole("menuitem", { name: "Stop using as a header" })).toBeTruthy();
+  });
+
+  it("keeps the plus buttons while the mouse crosses to them, and no further off", () => {
+    const { editor } = setup();
+    const x = cellDom(editor, "x").closest("table")!;
+    vi.spyOn(x, "getBoundingClientRect").mockReturnValue({ left: 100, right: 200, top: 100, bottom: 140, width: 100, height: 40 } as DOMRect);
+    const at = (clientX: number, clientY: number) => act(() => fireEvent.pointerMove(editor.view.dom, { pointerType: "mouse", clientX, clientY }));
+    for (const [cx, cy] of [[206, 120], [150, 146], [94, 120], [150, 94]] as const) {
+      move(cellDom(editor, "x"));
+      at(cx, cy);
+      expect(buttons(), `${cx},${cy}`).toHaveLength(2);
+    }
+    for (const [cx, cy] of [[207, 120], [150, 147], [93, 120], [150, 93]] as const) {
+      move(cellDom(editor, "x"));
+      at(cx, cy);
+      expect(buttons(), `${cx},${cy}`).toEqual([]);
+    }
   });
 
   it("goes with the table: its last row, or someone taking out the one under the mouse", () => {

@@ -863,9 +863,9 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
   .sidebar .nav-row, .page-view > header .more, .page-view > header .star, .path .between button { min-height: 44px; }
   .page-view > header .more, .page-view > header .star, .path .between button { min-width: 44px; }
   .sidebar .add, .database .title-cell .link { visibility: visible; min-width: 44px; }
-  /* Room around a table that can be changed, or its buttons would be over the words beside it. */
   /* A table too wide for the screen scrolls here, and doesn't take the whole app sideways. */
-  .editor .ProseMirror { overflow-x: auto; }
+  .editor .ProseMirror:has(table) { overflow-x: auto; }
+  /* Room around a table that can be changed, or its buttons would be over the words beside it. */
   .editor .ProseMirror[contenteditable="true"] table { width: calc(100% - 40px); margin: 28px 28px 32px 12px; }
   .table-button.row { width: 44px; height: 44px; transform: translate(-28px, -50%); }
   .table-button.column { width: 44px; height: 44px; transform: translate(-50%, -34px); }
@@ -875,6 +875,10 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
   .table-button.column .knob { width: 28px; height: 24px; align-self: end; }
   .table-button.add-row .knob { height: 24px; align-self: start; margin-top: 4px; }
   .table-button.add-column .knob { width: 24px; justify-self: start; margin-left: 4px; }
+}
+@media print {
+  .table-button { display: none; }
+  .editor .ProseMirror:has(table) { overflow-x: visible; }
 }
 
 /* AI (M6 PR 1): the screen beside Members, the selection toolbar and the inline panel. */
