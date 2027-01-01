@@ -391,8 +391,8 @@ export const Tables = Extension.create({
           },
           handleKeyDown: (view, event) => {
             const { $from, $to } = view.state.selection;
-            if (event.key === "Enter" && (tableAround($from) !== tableAround($to) || across($from, $to) !== null)) {
-              // Between cells, or a table and what is outside it, there is no line to split.
+            if (event.key === "Enter" && tableAround($from) !== tableAround($to)) {
+              // From outside a table into it: once what is selected is out, there is no line to split.
               view.dispatch(view.state.tr.deleteSelection().scrollIntoView());
               return true;
             }
