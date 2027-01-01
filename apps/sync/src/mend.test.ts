@@ -2,7 +2,7 @@ import { BODY, jsonToYDoc } from "@workspace/editor";
 import { afterEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { rand } from "./fuzz.ts";
-import { copyDoc, fullCheck, GateRejection, PAGE_FULL, REJECTED, UpdateGate } from "./gate.ts";
+import { copyDoc, fullCheck, GateRejection, PAGE_FULL, RANGE_BYTES, REJECTED, UpdateGate } from "./gate.ts";
 import { MAX_MENDED } from "./mend.ts";
 import { edit, elements, firstText, tableCell } from "./testkit.ts";
 
@@ -236,12 +236,27 @@ describe("edge cases", () => {
     expect(widths).toEqual([[3, 3, 3], [3, 3, 3], [2, 2, 2]]);
   });
 
+  it("counts all a change deletes, and not only what mending did", () => {
+    const live = jsonToYDoc({ type: "doc", content: [json(AB), { type: "paragraph", attrs: { id: "busy" }, content: [{ type: "text", text: "x" }] }] });
+    const gate = new UpdateGate(live);
+    gates.push(gate);
+    // Typed in by 40 people in turn, so that deleting it deletes 40 ranges.
+    for (let i = 0; i < 40; i++) gate.check(edit(copyDoc(live), (body) => firstText(body.get(1) as Y.XmlElement).insert(0, String(i % 10))));
+    const size = () => (gate as unknown as { size: number }).size;
+    const before = size();
+    gate.check(edit(copyDoc(live), (body) => {
+      elements(body, "tableRow")[0]!.insert(0, [tableCell("w")]);
+      body.delete(1, 1);
+    }));
+    fullCheck(live);
+    expect(size() - before).toBeGreaterThan(40 * RANGE_BYTES);
+  });
+
   it("leaves a table alone that the same change takes out, and goes on after a refusal", () => {
     const on = setup(AB);
-    on.gate.check(edit(on.people[0], (body) => {
-      elements(body, "tableRow")[0]!.insert(0, [tableCell("w")]);
-      body.delete(0, 1);
-    }));
+    // In two steps sent as one, as from someone who was offline: a cell put in and taken out in one step isn't sent.
+    const widened = edit(on.people[0], (body) => elements(body, "tableRow")[0]!.insert(0, [tableCell("w")]));
+    on.gate.check(Y.mergeUpdates([widened, edit(on.people[0], (body) => body.delete(0, 1))]));
     expect(elements(on.live.getXmlFragment(BODY), "table")).toHaveLength(0);
     // Nothing was made for it: only the page's first author and the person are in it.
     expect(on.live.store.clients.size).toBe(2);

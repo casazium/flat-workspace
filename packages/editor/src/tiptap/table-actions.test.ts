@@ -304,14 +304,20 @@ describe("edge cases", () => {
       ((other.getXmlFragment(BODY).get(1) as Y.XmlElement).get(1) as Y.XmlElement).delete(0, 2);
       Y.applyUpdate(ydoc, Y.encodeStateAsUpdate(other), "remote");
       expect(editor.state.doc.child(1).child(1).childCount).toBe(1);
-      // By the table's width, not the short row's.
-      cursorIn(editor, "f");
-      expect(labels(editor, "column")).toContain("Move right");
-      cursorIn(editor, "c");
       expect(runTableAction(editor, action), action).toBe(true);
       const rows = saved(mounted)!;
       expect(new Set(rows.map((r) => r.length)).size, action).toBe(1);
     }
+  });
+
+  it("lists by the table's width when its first row is the short one", () => {
+    const { editor, ydoc } = on(ABC, "e");
+    const other = new Y.Doc();
+    Y.applyUpdate(other, Y.encodeStateAsUpdate(ydoc));
+    ((other.getXmlFragment(BODY).get(1) as Y.XmlElement).get(0) as Y.XmlElement).delete(0, 2);
+    Y.applyUpdate(ydoc, Y.encodeStateAsUpdate(other), "remote");
+    cursorIn(editor, "e");
+    expect(labels(editor, "column")).toEqual(["Insert left", "Insert right", "Move left", "Move right", "Delete column"]);
   });
 
   it("keeps the table whole, the page saved and every word through 300 random changes", () => {
