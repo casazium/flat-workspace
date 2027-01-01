@@ -4,6 +4,7 @@ import type pg from "pg";
 import { InviteError } from "./invites.ts";
 import { checkSeat } from "./plans/plans.ts";
 import { hashSecret, isSecret, newSecret } from "./secrets.ts";
+import { Refusal } from "./upload/changes.ts";
 import { refreshGuestRows } from "./upload/guests.ts";
 import { lockWorkspaces } from "./upload/store.ts";
 
@@ -122,6 +123,8 @@ export async function redeem(pool: pg.Pool, secret: string | undefined, userId: 
     return { workspace: pending.workspace, role: pending.role };
   } catch (error) {
     await client.query("ROLLBACK");
+    // A guest-table cap, met by what was shared with them before.
+    if (error instanceof Refusal) throw new AccountError(409, `more is shared with you here than a guest can have (${error.message}); ask the person who invited you to share less`);
     throw error;
   } finally {
     client.release();

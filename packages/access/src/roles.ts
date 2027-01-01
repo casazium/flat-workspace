@@ -51,7 +51,7 @@ export const ROLE_TABLE: Readonly<Record<Role, ReadonlySet<Capability>>> = {
 
 export const ROLES: readonly Role[] = ["owner", "admin", "member", "guest"];
 
-/** A user may be in at most this many workspaces: one sync parameter result each, against PowerSync's 1,000. */
+/** A user may be in at most this many workspaces: up to two sync parameter results each, of PowerSync's 2,500 (decision 0201). */
 export const MAX_WORKSPACES_PER_USER = 500;
 
 /** May someone with this role (or none) do this? */

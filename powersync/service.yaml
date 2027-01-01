@@ -29,6 +29,11 @@ client_auth:
 
 api:
   tokens: [!env PS_API_TOKEN]
+  # Someone past either limit receives nothing at all (PSYNC_S2305). PowerSync's own is 1,000, which people within our caps
+  # could pass; those caps (packages/access) add up to 2,400 (decision 0201; apps/server/src/sync-limits.test.ts).
+  parameters:
+    max_parameter_query_results: 2500
+    max_buckets_per_connection: 2500
 
 telemetry:
   disable_telemetry_sharing: true

@@ -1,7 +1,7 @@
 import { guestRowId, guestRowsFor, guestUpdate, viewOf, type GuestRow } from "@workspace/access";
 import type pg from "pg";
 import { Refusal } from "./changes.ts";
-import { databaseTotals, flush, guestRowsOf, guestTotals, loadWorld } from "./store.ts";
+import { databaseTotals, flush, guestRowsOf, guestTotals, loadWorld, relationsRefusal } from "./store.ts";
 
 /**
  * Brings the guest rows of these pages up to date after a write that didn't come through the upload endpoint, such as
@@ -26,5 +26,9 @@ export async function refreshGuestRows(db: pg.ClientBase, workspaceId: string, p
   const after = new Map<string, GuestRow>(before);
   for (const key of plan.remove) after.delete(guestRowId(key));
   for (const row of plan.put) after.set(guestRowId(row), row);
+  const isDatabase = (id: string) => world.pages.get(id)?.kind === "database";
+  const gaining = new Set(plan.put.filter((r) => !before.has(guestRowId(r)) && isDatabase(r.pageId)).map((r) => r.userId));
+  const refused = await relationsRefusal(db, [...gaining], before, before, after);
+  if (refused !== null) throw new Refusal("too_large", refused);
   await flush(db, { before: world, after: world, deleted: new Set(), touched: new Set(), guestBefore: before, guestAfter: after, recheck: new Set() });
 }

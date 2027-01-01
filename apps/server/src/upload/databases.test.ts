@@ -1,4 +1,4 @@
-import type { Role } from "@workspace/access";
+import { MAX_RELATIONS_PER_GUEST, type Role } from "@workspace/access";
 import { testDatabase } from "@workspace/db/testing";
 import { titlePropertyId } from "@workspace/schema/title";
 import { afterAll, describe, expect, it } from "vitest";
@@ -29,7 +29,7 @@ async function person(ws: string | null, role: Role = "member"): Promise<string>
   return user;
 }
 
-type Table = "page" | "database_property" | "formula_definition" | "database_view" | "row_values" | "relation_edge" | "property_conflicts";
+type Table = "page" | "page_share" | "database_property" | "formula_definition" | "database_view" | "row_values" | "relation_edge" | "property_conflicts";
 type RawOp = { op: "PUT" | "PATCH" | "DELETE"; table: Table; id: string; data?: Record<string, unknown>; opId?: string; meta?: Record<string, unknown> };
 let opCount = 0;
 const raw = (o: RawOp) => ({
@@ -112,6 +112,29 @@ async function setup(rows = 2): Promise<Db> {
   ]);
   expect(new Set(statuses(result))).toEqual(new Set(["applied"]));
   return { ws, owner, database, text, num, sel, rows: rowIds };
+}
+/** `count` relations of a database to itself, straight into Postgres: a guest who reads the database has them all. */
+const selfRelations = (d: { ws: string }, database: string, count: number) =>
+  pool.query(
+    `INSERT INTO app.database_property (id, database_id, workspace_id, position, property)
+     SELECT x.id, $1, $2, 'a', jsonb_build_object('id', x.id, 'name', 'R' || g, 'type', 'relation', 'targetDatabaseId', $1::text)
+       FROM generate_series(1, $3::int) g, LATERAL (SELECT rpad('p_' || $1 || '_' || g, 22, '_') AS id) x`,
+    [database, d.ws, count],
+  );
+const shareWith = (guest: string, page: string, level = "view"): RawOp => ({ op: "PUT", table: "page_share", id: `${guest}:${page}`, data: { level } });
+const unshare = (guest: string, page: string): RawOp => ({ op: "DELETE", table: "page_share", id: `${guest}:${page}` });
+const relationsOf = async (guest: string) => (await pool.query<{ n: number }>("SELECT count(*)::int AS n FROM app.guest_relation WHERE user_id = $1", [guest])).rows[0]!.n;
+/** A guest, and pages to share with them, each with a database of so many relations; over 100, spread over more databases. */
+async function sharing(...relations: number[]) {
+  const d = await setup(0);
+  const guest = await person(d.ws, "guest");
+  const made = relations.map((count) => ({ page: id("p"), count, databases: Array.from({ length: Math.max(1, Math.ceil(count / 100)) }, () => id("db")) }));
+  for (const m of made) {
+    const ops = [newPage(m.page, d.ws, "page"), ...m.databases.map((x) => newPage(x, d.ws, "database", m.page))];
+    expect(new Set(statuses(await upload(d.owner, ops)))).toEqual(new Set(["applied"]));
+    for (const [i, x] of m.databases.entries()) await selfRelations(d, x, Math.min(100, m.count - i * 100));
+  }
+  return { ws: d.ws, owner: d.owner, guest, pages: made.map((m) => m.page), first: made.map((m) => m.databases[0]!) };
 }
 const cellsOf = async (row: string) =>
   (await pool.query<{ cells: Record<string, unknown>; unconverted: Record<string, unknown> }>("SELECT cells, unconverted FROM app.row_values WHERE id = $1", [row])).rows[0];
@@ -286,6 +309,41 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("refuses a share that would give a guest too many relations, and gives them none of it", async () => {
+    const { owner, guest, pages, first } = await sharing(MAX_RELATIONS_PER_GUEST, 1, 0);
+    const [full, one, none] = pages as [string, string, string];
+    expect(statuses(await upload(owner, [shareWith(guest, full)]))).toEqual(["applied"]);
+    const results = await upload(owner, [shareWith(guest, one), shareWith(guest, none)]);
+    expect(results).toMatchObject([
+      { status: "rejected:too_large", reason: `a guest would see ${MAX_RELATIONS_PER_GUEST + 1} relations between databases, deleted ones included; at most ${MAX_RELATIONS_PER_GUEST}` },
+      { status: "applied" },
+    ]);
+    expect(await relationsOf(guest)).toBe(MAX_RELATIONS_PER_GUEST);
+    const seen = (await pool.query("SELECT page_id FROM app.guest_page WHERE user_id = $1", [guest])).rows.map((r) => r.page_id);
+    expect(seen).toEqual(expect.arrayContaining([full, first[0], none, first[2]]));
+    expect(seen).not.toContain(one);
+    expect(seen).not.toContain(first[1]);
+    expect((await pool.query("SELECT 1 FROM app.page_share WHERE user_id = $1 AND page_id = $2", [guest, one])).rows).toEqual([]);
+  });
+
+  it("refuses a relation that would be one too many for a guest, not other properties or relations they don't read", async () => {
+    const { owner, guest, pages, first } = await sharing(MAX_RELATIONS_PER_GUEST - 1, 0);
+    const [full, hidden] = first as [string, string];
+    expect(statuses(await upload(owner, [shareWith(guest, pages[0]!)]))).toEqual(["applied"]);
+    const [last, extra, text, out, back] = [pid("last"), pid("extra"), pid("text"), pid("out"), pid("back")];
+    expect(statuses(await upload(owner, [newProp(full, prop(last, "relation", { targetDatabaseId: full }))]))).toEqual(["applied"]);
+    const results = await upload(owner, [
+      newProp(full, prop(extra, "relation", { targetDatabaseId: full })),
+      newProp(full, prop(text, "text")),
+      newProp(full, prop(out, "relation", { targetDatabaseId: hidden })),
+      newProp(hidden, prop(back, "relation", { targetDatabaseId: hidden })),
+    ]);
+    expect(statuses(results)).toEqual(["rejected:too_large", "applied", "applied", "applied"]);
+    expect(results[0]!.reason).toBe(`a guest would see ${MAX_RELATIONS_PER_GUEST + 1} relations between databases, deleted ones included; at most ${MAX_RELATIONS_PER_GUEST}`);
+    expect((await pool.query("SELECT 1 FROM app.database_property WHERE id = $1", [extra])).rows).toEqual([]);
+    expect(await relationsOf(guest)).toBe(MAX_RELATIONS_PER_GUEST);
+  });
+
   it("tells strangers and other members' Private databases apart from nothing, and refuses a guest who may only view", async () => {
     const d = await setup();
     const stranger = await person(null);
@@ -563,6 +621,75 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("counts what one upload has already shared and unshared toward a guest's relations", async () => {
+    const half = MAX_RELATIONS_PER_GUEST / 2;
+    const { owner, guest, pages } = await sharing(half, half, 1, 1);
+    const [a, b, c, d] = pages as [string, string, string, string];
+    // Two halves are exactly the most; one more is refused, until one of them goes, in the same upload.
+    expect(statuses(await upload(owner, [shareWith(guest, a), shareWith(guest, b), shareWith(guest, c), unshare(guest, a), shareWith(guest, d)]))).toEqual([
+      "applied", "applied", "rejected:too_large", "applied", "applied",
+    ]);
+    expect(await relationsOf(guest)).toBe(half + 1);
+    // As stored now, so a later upload counts the same.
+    expect(statuses(await upload(owner, [shareWith(guest, a)]))).toEqual(["rejected:too_large"]);
+    expect(statuses(await upload(owner, [unshare(guest, d), shareWith(guest, a)]))).toEqual(["applied", "applied"]);
+    expect(await relationsOf(guest)).toBe(MAX_RELATIONS_PER_GUEST);
+  });
+
+  it("counts what this upload shared before an operation on a database wrote it out", async () => {
+    const { owner, guest, pages, first } = await sharing(MAX_RELATIONS_PER_GUEST, 1);
+    const results = await upload(owner, [shareWith(guest, pages[0]!), newProp(first[0]!, prop(pid("text"), "text")), shareWith(guest, pages[1]!)]);
+    expect(statuses(results)).toEqual(["applied", "applied", "rejected:too_large"]);
+    expect(await relationsOf(guest)).toBe(MAX_RELATIONS_PER_GUEST);
+  });
+
+  it("counts a relation once both its databases are shared, and only against guests who gain by it", async () => {
+    const { ws, owner, guest, pages, first } = await sharing(MAX_RELATIONS_PER_GUEST, 0);
+    const fresh = await person(ws, "guest");
+    const across = newProp(first[0]!, prop(pid("across"), "relation", { targetDatabaseId: first[1]! }));
+    expect(statuses(await upload(owner, [across, shareWith(guest, pages[0]!), shareWith(fresh, pages[1]!)]))).toEqual(["applied", "applied", "applied"]);
+    // The second has no relation of its own, but brings the one from the first with it.
+    expect(statuses(await upload(owner, [shareWith(guest, pages[1]!)]))).toEqual(["rejected:too_large"]);
+    expect(await relationsOf(guest)).toBe(MAX_RELATIONS_PER_GUEST);
+    expect(await relationsOf(fresh)).toBe(0);
+  });
+
+  it("counts relations already naming the id of a database being made, as one deleted for good leaves them", async () => {
+    const { ws, owner, guest, pages, first } = await sharing(MAX_RELATIONS_PER_GUEST, 0);
+    const [again, fresh] = [id("db"), id("db")];
+    await pool.query(
+      `INSERT INTO app.database_property (id, database_id, workspace_id, position, property) VALUES ($1, $2, $3, 'z', jsonb_build_object('id', $1::text, 'name', 'Left', 'type', 'relation', 'targetDatabaseId', $4::text))`,
+      [pid("left"), first[0], ws, again],
+    );
+    expect(statuses(await upload(owner, [shareWith(guest, pages[0]!), newPage(again, ws, "database", pages[0]!), newPage(fresh, ws, "database", pages[0]!)]))).toEqual(["applied", "rejected:too_large", "applied"]);
+    expect(await relationsOf(guest)).toBe(MAX_RELATIONS_PER_GUEST);
+  });
+
+  it("goes on counting a deleted relation, whose links PowerSync still looks up", async () => {
+    const { owner, guest, pages, first } = await sharing(MAX_RELATIONS_PER_GUEST - 1, 0);
+    const [last, more] = [prop(pid("last"), "relation", { targetDatabaseId: first[0] }), prop(pid("more"), "relation", { targetDatabaseId: first[0] })];
+    expect(statuses(await upload(owner, [shareWith(guest, pages[0]!), newProp(first[0]!, last)]))).toEqual(["applied", "applied"]);
+    expect(statuses(await upload(owner, [setProp({ ...last, deletedAt: "2026-12-11T00:00:00Z" }), newProp(first[0]!, more)]))).toEqual(["applied", "rejected:too_large"]);
+    expect(await relationsOf(guest)).toBe(MAX_RELATIONS_PER_GUEST);
+  });
+
+  it("lets a guest already past the most change level, gain a database without relations and lose some, but gain no relation", async () => {
+    const { ws, owner, guest, pages, first } = await sharing(MAX_RELATIONS_PER_GUEST, 0, 3);
+    const [full, none, few] = pages as [string, string, string];
+    expect(statuses(await upload(owner, [shareWith(guest, full)]))).toEqual(["applied"]);
+    // Past it, as a guest from before the cap could be.
+    await pool.query(
+      `INSERT INTO app.database_property (id, database_id, workspace_id, position, property)
+       SELECT x.id, $1, $2, 'b', jsonb_build_object('id', x.id, 'name', 'Old ' || g, 'type', 'relation', 'targetDatabaseId', $1::text) FROM generate_series(1, 5) g, LATERAL (SELECT rpad('p_old_' || $1 || '_' || g, 22, '_') AS id) x`,
+      [first[0], ws],
+    );
+    expect(await relationsOf(guest)).toBe(MAX_RELATIONS_PER_GUEST + 5);
+    expect(statuses(await upload(owner, [shareWith(guest, none), shareWith(guest, full, "edit"), shareWith(guest, few)]))).toEqual(["applied", "applied", "rejected:too_large"]);
+    expect(await relationsOf(guest)).toBe(MAX_RELATIONS_PER_GUEST + 5);
+    expect(statuses(await upload(owner, [unshare(guest, full), shareWith(guest, few)]))).toEqual(["applied", "applied"]);
+    expect(await relationsOf(guest)).toBe(3);
+  });
+
   it("stops at each cap, and the next one over is refused", async () => {
     const d = await setup(0);
     await pool.query(
