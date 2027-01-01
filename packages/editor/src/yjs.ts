@@ -2,7 +2,7 @@ import type { Node as PMNode } from "prosemirror-model";
 import { prosemirrorToYXmlFragment, yXmlFragmentToProsemirror } from "y-prosemirror";
 import * as Y from "yjs";
 import { schema } from "./schema.ts";
-import { DocumentError, parseDoc } from "./validate.ts";
+import { DocumentError, parseDoc, type ParseOptions } from "./validate.ts";
 
 /**
  * A page body is one Y.Doc holding our ProseMirror schema in an XmlFragment named "body".
@@ -29,7 +29,7 @@ export const emptyDoc = (): PMNode => schema.node("doc", null, [schema.node("par
  * Read the page body back out of a Y.Doc and validate it. Updates from other clients are untrusted,
  * so the result goes through parseDoc like any stored document. An empty body reads as a new page.
  */
-export function yDocToDoc(ydoc: Y.Doc): PMNode {
+export function yDocToDoc(ydoc: Y.Doc, options: ParseOptions = {}): PMNode {
   const fragment = ydoc.getXmlFragment(BODY);
   if (fragment.length === 0) return emptyDoc();
   let node: PMNode;
@@ -38,7 +38,7 @@ export function yDocToDoc(ydoc: Y.Doc): PMNode {
   } catch (error) {
     throw new DocumentError(`invalid Yjs body: ${(error as Error).message}`);
   }
-  return parseDoc(node.toJSON());
+  return parseDoc(node.toJSON(), options);
 }
 
 /** Encode the whole document as one Yjs update (what the server stores as a snapshot). */

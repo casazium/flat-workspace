@@ -77,6 +77,20 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("takes and paints a page with a table two people changed at once, which the page service will mend", () => {
+    const cell = (id: string) => ({ type: "tableCell", attrs: { header: false, align: null }, content: [{ type: "paragraph", attrs: { id } }] });
+    const doc = jsonToYDoc({ type: "doc", content: [{ type: "table", attrs: { id: "t" }, content: [{ type: "tableRow", content: [cell("a"), cell("b")] }, { type: "tableRow", content: [cell("c"), cell("d")] }] }] });
+    const row = (doc.getXmlFragment("body").get(0) as Y.XmlElement).get(0) as Y.XmlElement;
+    row.delete(0, 1);
+    expect(isValidBody(doc)).toBe(true);
+    const target = document.createElement("div");
+    expect(paintPreview(target, doc)).toBe(true);
+    expect(target.querySelectorAll("td")).toHaveLength(3);
+    // Nothing else is let past: a row without a cell, or one id twice.
+    row.delete(0, 1);
+    expect(isValidBody(doc)).toBe(false);
+  });
+
   it("encodes ids so a colon in one can't make a name match another user", () => {
     expect(localName("a:b", "s", "p:1")).toBe("fw1:a%3Ab:s:p%3A1");
     expect(ofUser("a")(localName("a:b", "s", "p"))).toBe(false);

@@ -6,6 +6,7 @@ import { hasContent, isValidBody, paintPreview, recoverText, takeOver, type Loca
 import type { Connect, PageConnection } from "./connection.ts";
 import { MentionMenu } from "./MentionMenu.tsx";
 import { SlashMenu } from "./SlashMenu.tsx";
+import { TableControls } from "./TableControls.tsx";
 
 type Editor = ReturnType<typeof mountEditor>;
 
@@ -447,6 +448,7 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
         <>
           <SlashMenu editor={editor} refs={refs} {...(source === undefined ? {} : { attachments: source })} />
           <MentionMenu editor={editor} />
+          <TableControls editor={editor} />
           {hasTitles ? <LinkOfferButton editor={editor} /> : null}
         </>
       )}

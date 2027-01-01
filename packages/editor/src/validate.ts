@@ -120,7 +120,13 @@ export function checkTableWidths(rowCellCounts: readonly number[], at = "table")
   });
 }
 
-function checkNode(node: PMNode, path: string, seenIds: Set<string>): void {
+/**
+ * `unevenTables`: take tables whose rows differ in width. Only for a page as a device has it: when two people change one
+ * table at once, it is uneven there until the page service's mended one arrives (decision 0205).
+ */
+export type ParseOptions = { unevenTables?: boolean };
+
+function checkNode(node: PMNode, path: string, seenIds: Set<string>, options: ParseOptions): void {
   const at = `${path} (${node.type.name})`;
   checkNodeLocal(node, at);
   const id = node.attrs["id"];
@@ -128,12 +134,12 @@ function checkNode(node: PMNode, path: string, seenIds: Set<string>): void {
     if (seenIds.has(id)) throw new DocumentError(`${at}: duplicate block id "${id}"`);
     seenIds.add(id);
   }
-  if (node.type.name === "table") {
+  if (node.type.name === "table" && options.unevenTables !== true) {
     const counts: number[] = [];
     node.forEach((row) => counts.push(row.childCount));
     checkTableWidths(counts, at);
   }
-  node.forEach((child, _offset, index) => checkNode(child, `${path}/${index}`, seenIds));
+  node.forEach((child, _offset, index) => checkNode(child, `${path}/${index}`, seenIds, options));
 }
 
 /**
@@ -141,7 +147,7 @@ function checkNode(node: PMNode, path: string, seenIds: Set<string>): void {
  * unknown node types, invalid nesting, nesting deeper than MAX_DEPTH, unsafe URLs, bad attributes,
  * ragged tables, malformed UTF-16 text or duplicate block ids.
  */
-export function parseDoc(json: unknown): PMNode {
+export function parseDoc(json: unknown, options: ParseOptions = {}): PMNode {
   if (json === null || typeof json !== "object" || Array.isArray(json)) {
     throw new DocumentError("document must be a JSON object");
   }
@@ -154,6 +160,6 @@ export function parseDoc(json: unknown): PMNode {
     throw new DocumentError(`invalid document: ${(error as Error).message}`);
   }
   if (doc.type !== schema.topNodeType) throw new DocumentError(`top node must be doc, got ${doc.type.name}`);
-  checkNode(doc, "doc", new Set());
+  checkNode(doc, "doc", new Set(), options);
   return doc;
 }

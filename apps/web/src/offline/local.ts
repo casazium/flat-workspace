@@ -364,10 +364,13 @@ export async function finishDiscards(local: LocalServices, removeRows: (userId: 
   return people;
 }
 
+/** The page as this device has it: a table in it may be uneven until the page service mends it (decision 0205). */
+const bodyOf = (doc: Y.Doc) => yDocToDoc(doc, { unevenTables: true });
+
 /** Whether the body passes our validation; a local copy that doesn't is never mounted. */
 export function isValidBody(doc: Y.Doc): boolean {
   try {
-    yDocToDoc(doc);
+    bodyOf(doc);
     return true;
   } catch {
     return false;
@@ -383,7 +386,7 @@ export const hasContent = (doc: Y.Doc): boolean => doc.getXmlFragment(BODY).leng
 export function paintPreview(target: HTMLElement, doc: Y.Doc): boolean {
   let node;
   try {
-    node = yDocToDoc(doc);
+    node = bodyOf(doc);
   } catch {
     return false;
   }
@@ -397,7 +400,7 @@ export function paintPreview(target: HTMLElement, doc: Y.Doc): boolean {
  */
 export function recoverText(doc: Y.Doc): string {
   try {
-    const node = yDocToDoc(doc);
+    const node = bodyOf(doc);
     return node.textBetween(0, node.content.size, "\n\n", (leaf) => (leaf.type.name === "hardBreak" ? "\n" : ""));
   } catch {
     return doc

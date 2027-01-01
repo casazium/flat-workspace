@@ -19,10 +19,10 @@ import { CELLS_BEFORE, MAX_FILLED, clipboardParser, forCell } from "./table-html
  */
 export const tablesKey = new PluginKey("tables");
 
-type Place = { table: PMNode; tablePos: number; row: number; column: number; cellDepth: number };
+export type Place = { table: PMNode; tablePos: number; row: number; column: number; cellDepth: number };
 
 /** The cell a position is in. */
-function cellAt($pos: ResolvedPos): Place | null {
+export function cellAt($pos: ResolvedPos): Place | null {
   for (let d = $pos.depth; d > 2; d--) {
     if ($pos.node(d).type.name !== "tableCell") continue;
     return { table: $pos.node(d - 2), tablePos: $pos.before(d - 2), row: $pos.index(d - 2), column: $pos.index(d - 1), cellDepth: d };
@@ -43,7 +43,7 @@ function across($from: ResolvedPos, $to: ResolvedPos): { from: Place; to: Place 
 }
 
 /** Where a place's cell is in `doc`, its table being where it was. */
-function cellPos(doc: PMNode, { tablePos, row, column }: Place): number {
+export function cellPos(doc: PMNode, { tablePos, row, column }: Place): number {
   const table = doc.nodeAt(tablePos)!;
   const sizes = (nodes: readonly PMNode[]): number => nodes.reduce((n, node) => n + node.nodeSize, 0);
   return tablePos + 2 + sizes(table.children.slice(0, row)) + sizes(table.child(row).children.slice(0, column));
@@ -56,7 +56,7 @@ const blank = (node: PMNode): boolean => node.textContent.trim() === "" && !node
 const widthOf = (table: PMNode): number => table.children.reduce((most, row) => Math.max(most, row.childCount), 0);
 
 /** The table with every row as wide as the widest, and a paragraph in every cell; itself when it is so already. */
-function squared(table: PMNode, width = widthOf(table)): PMNode {
+export function squared(table: PMNode, width = widthOf(table)): PMNode {
   const { schema } = table.type;
   if (table.children.every((row) => row.childCount === width && row.children.every((cell) => cell.childCount > 0))) return table;
   return table.copy(Fragment.from(table.children.map((row) => row.copy(Fragment.from([...row.children.map((cell) => (cell.childCount > 0 ? cell : cell.copy(Fragment.from(schema.nodes["paragraph"]!.create())))), ...emptyCells(schema, width - row.childCount)])))));

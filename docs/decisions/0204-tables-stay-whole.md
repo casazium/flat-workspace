@@ -35,6 +35,6 @@ Every row of a table on a page has as many cells as the others, and a cell holds
 ## Consequences
 
 - Pasting a table over cells replaces what they hold, as a spreadsheet does. One undo brings it back.
-- When two people change the shape of one table at the same moment, the joined result can still be uneven. That was so before, and is rarer than what this mends.
+- When two people change the shape of one table at the same moment, the joined result can still be uneven. That was so before, and is rarer than what this mends. [0205](0205-table-buttons.md) mends it.
 - Deleting from inside one table into another joins the two rows, which can make a table wider.
 - What a merged cell looked like is lost.

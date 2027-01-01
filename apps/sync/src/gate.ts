@@ -1,6 +1,7 @@
 import { BODY, checkNodeLocal, checkTableWidths, DocumentError, MAX_DEPTH, schema, yDocToDoc } from "@workspace/editor";
 import type { Node as PMNode } from "prosemirror-model";
 import * as Y from "yjs";
+import { MAX_MENDED, mendTable, sketchTables, type Columns, type Sketch } from "./mend.ts";
 import { allTypes, checkAllStructure, checkRoots, checkStructure, markName, nodeTypeOf } from "./structure.ts";
 
 /**
@@ -133,8 +134,14 @@ function partsOf(update: Uint8Array, doc: Y.Doc, decoded: Decoded): { growth: nu
   return { growth: update.length - deleteSetBytes(decoded) + SPLIT_BYTES * structs + RANGE_BYTES * ranges, ranges };
 }
 
+/** The most a mended table can grow the page by: more than it does, so that the page is measured again in time. */
+const growthOfMend = (update: Uint8Array): number => {
+  const decoded = Y.decodeUpdate(update);
+  return update.length + SPLIT_BYTES * decoded.structs.length + RANGE_BYTES * rangesIn(decoded.ds);
+};
+
 /** The ranges in a delete set. */
-function rangesIn(ds: Y.Transaction["deleteSet"]): number {
+function rangesIn(ds: { clients: Map<number, readonly unknown[]> }): number {
   let n = 0;
   for (const items of ds.clients.values()) n += items.length;
   return n;
@@ -163,6 +170,8 @@ type Changes = {
   changed: Map<Y.AbstractType<any>, Set<string | null>>;
   created: Y.AbstractType<any>[];
   deleted: Y.XmlElement[];
+  /** The tables it touched that were there before. */
+  tables: Sketch[];
 };
 
 const GATE = Symbol("gate");
@@ -291,6 +300,12 @@ function checkTable(table: Y.XmlElement): void {
   );
 }
 
+/** How many tables' columns a page's gate remembers, those changed last, and of how many columns each at the most. */
+const MAX_TABLES = 200;
+const MAX_COLUMNS = 1_000;
+/** A change with what evens out the tables it left uneven (`update`, if it took any), and those tables' columns after it. */
+type Mend = { changes: Changes; update: Uint8Array | null; columns: Map<string, Columns> };
+
 /** Block id of an element, if it has one. */
 const idOf = (element: Y.XmlElement): string | undefined => {
   const id = element.getAttribute("id") as unknown;
@@ -314,6 +329,12 @@ export class UpdateGate {
   private trimmed = false;
   /** The ranges the last update applied to the shadow deleted, a deleted element's children included. */
   private deletedRanges = 0;
+  /**
+   * Which columns of each table came and went since the page was opened, to place rows from people who hadn't seen it: by
+   * the table's own Yjs id, as a refusal makes the shadow anew, and the tables changed last at the end.
+   */
+  private readonly columns = new Map<string, Columns>();
+  private changeCount = 0;
   private readonly onLiveUpdate = () => {
     this.revision++;
   };
@@ -379,10 +400,13 @@ export class UpdateGate {
   /** Validate an update whose history is present against the shadow, then apply it to the live document. */
   private admit(update: Uint8Array, origin: unknown): void {
     let changes: Changes;
+    let mend: Mend;
     try {
       changes = this.applyToShadow(update);
       // missesHistory found nothing missing, so anything parked now is a malformed update (a dependency cycle).
       if (pendingBytes(this.shadow) > 0) throw new DocumentError("update has unresolvable dependencies");
+      mend = this.mend(changes);
+      changes = mend.changes;
       this.validate(changes);
     } catch (error) {
       this.rebuild();
@@ -397,8 +421,55 @@ export class UpdateGate {
     for (const [element, id] of staged.removed) if (this.elementIds.get(element) === id) this.elementIds.delete(element);
     for (const [element, id] of staged.added) this.elementIds.set(element, id);
     this.idCounts = staged.counts;
-    Y.applyUpdate(this.live, update, origin);
+    // One update, so that it is stored and sent on with what mends it.
+    Y.applyUpdate(this.live, mend.update === null ? update : Y.mergeUpdates([update, mend.update]), origin);
+    if (mend.update !== null) this.size += growthOfMend(mend.update);
+    for (const [table, columns] of mend.columns) {
+      this.columns.delete(table);
+      if (columns.length <= MAX_COLUMNS) this.columns.set(table, columns);
+    }
+    for (const table of this.columns.keys()) {
+      if (this.columns.size <= MAX_TABLES) break;
+      this.columns.delete(table);
+    }
     this.accepted++;
+  }
+
+  /**
+   * Evens out the tables a change left uneven, in the shadow (decision 0205): a table changed by two people at once.
+   * A table the change brings whole isn't one, and is left for `validate` to refuse.
+   */
+  private mend(changes: Changes): Mend {
+    const columns = new Map<string, Columns>();
+    if (changes.tables.length === 0) return { changes, update: null, columns };
+    this.changeCount++;
+    let update: Uint8Array | null = null;
+    const keep = (made: Uint8Array) => void (update = made);
+    const ranges = this.deletedRanges;
+    this.capture = null;
+    this.shadow.on("update", keep);
+    try {
+      this.shadow.transact(() => {
+        let left = MAX_MENDED;
+        for (const sketch of changes.tables) {
+          const { client, clock } = sketch.table._item!.id;
+          const table = `${client}:${clock}`;
+          const mended = mendTable(sketch, this.columns.get(table), this.changeCount, left);
+          if (mended === null) continue;
+          left -= mended.cells;
+          columns.set(table, mended.columns);
+        }
+      }, GATE);
+    } finally {
+      this.shadow.off("update", keep);
+      // Counted apart, with `growthOfMend`.
+      this.deletedRanges = ranges;
+    }
+    const more = this.capture as Changes | null;
+    if (update === null || more === null) return { changes, update: null, columns };
+    const changed = new Map(changes.changed);
+    for (const [type, keys] of more.changed) changed.set(type, new Set([...(changed.get(type) ?? []), ...keys]));
+    return { update, columns, changes: { changed, created: [...changes.created, ...more.created], deleted: [...changes.deleted, ...more.deleted], tables: [] } };
   }
 
   /** True when the shadow and live document hold the same content, deletions and parked content. */
@@ -446,7 +517,7 @@ export class UpdateGate {
     this.capture = null;
     this.deletedRanges = 0;
     Y.applyUpdate(this.shadow, update, GATE);
-    return this.capture ?? { changed: new Map(), created: [], deleted: [] };
+    return this.capture ?? { changed: new Map(), created: [], deleted: [], tables: [] };
   }
 
   private validate(changes: Changes): void {
@@ -535,5 +606,5 @@ function collect(tr: Y.Transaction): Changes {
       deleted.push(struct.content.type);
     }
   });
-  return { changed, created, deleted };
+  return { changed, created, deleted, tables: sketchTables(tr) };
 }
