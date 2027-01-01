@@ -1,6 +1,7 @@
 import { BODY, checkNodeLocal, checkTableWidths, DocumentError, MAX_DEPTH, schema, yDocToDoc } from "@workspace/editor";
 import type { Node as PMNode } from "prosemirror-model";
 import * as Y from "yjs";
+import { isEven, MAX_MENDED, mendTable } from "./mend.ts";
 import { allTypes, checkAllStructure, checkRoots, checkStructure, markName, nodeTypeOf } from "./structure.ts";
 
 /**
@@ -133,8 +134,14 @@ function partsOf(update: Uint8Array, doc: Y.Doc, decoded: Decoded): { growth: nu
   return { growth: update.length - deleteSetBytes(decoded) + SPLIT_BYTES * structs + RANGE_BYTES * ranges, ranges };
 }
 
+/** The most a mended table can grow the page by: more than it does, so that the page is measured again in time. */
+const growthOfMend = (update: Uint8Array): number => {
+  const decoded = Y.decodeUpdate(update);
+  return update.length + SPLIT_BYTES * decoded.structs.length + RANGE_BYTES * rangesIn(decoded.ds);
+};
+
 /** The ranges in a delete set. */
-function rangesIn(ds: Y.Transaction["deleteSet"]): number {
+function rangesIn(ds: { clients: Map<number, readonly unknown[]> }): number {
   let n = 0;
   for (const items of ds.clients.values()) n += items.length;
   return n;
@@ -379,10 +386,13 @@ export class UpdateGate {
   /** Validate an update whose history is present against the shadow, then apply it to the live document. */
   private admit(update: Uint8Array, origin: unknown): void {
     let changes: Changes;
+    let mend: { changes: Changes; update: Uint8Array } | null;
     try {
       changes = this.applyToShadow(update);
       // missesHistory found nothing missing, so anything parked now is a malformed update (a dependency cycle).
       if (pendingBytes(this.shadow) > 0) throw new DocumentError("update has unresolvable dependencies");
+      mend = this.mend(changes);
+      if (mend !== null) changes = mend.changes;
       this.validate(changes);
     } catch (error) {
       this.rebuild();
@@ -397,8 +407,46 @@ export class UpdateGate {
     for (const [element, id] of staged.removed) if (this.elementIds.get(element) === id) this.elementIds.delete(element);
     for (const [element, id] of staged.added) this.elementIds.set(element, id);
     this.idCounts = staged.counts;
-    Y.applyUpdate(this.live, update, origin);
+    // One update, so that it is stored and sent on with what mends it.
+    Y.applyUpdate(this.live, mend === null ? update : Y.mergeUpdates([update, mend.update]), origin);
+    if (mend !== null) this.size += growthOfMend(mend.update);
     this.accepted++;
+  }
+
+  /**
+   * Evens out the tables a change left uneven, in the shadow (decision 0205): a table changed by two people at once.
+   * A table the change brings whole isn't one, and is left for `validate` to refuse. Null when there was none to mend.
+   */
+  private mend(changes: Changes): { changes: Changes; update: Uint8Array } | null {
+    const created = new Set<Y.AbstractType<any>>(changes.created);
+    const tables = new Set<Y.XmlElement>();
+    for (const type of changes.changed.keys()) {
+      if (!(type instanceof Y.XmlElement)) continue;
+      const table = type.nodeName === "tableRow" ? type.parent : type;
+      if (table instanceof Y.XmlElement && table.nodeName === "table" && !created.has(table)) tables.add(table);
+    }
+    const uneven = [...tables].filter((table) => isLive(table) && !isEven(table));
+    if (uneven.length === 0) return null;
+    let update: Uint8Array | null = null;
+    const keep = (made: Uint8Array) => void (update = made);
+    const ranges = this.deletedRanges;
+    this.capture = null;
+    this.shadow.on("update", keep);
+    try {
+      this.shadow.transact(() => {
+        let left = MAX_MENDED;
+        for (const table of uneven) left -= mendTable(table, (element) => created.has(element), left) ?? 0;
+      }, GATE);
+    } finally {
+      this.shadow.off("update", keep);
+      // Counted apart, with `growthOfMend`.
+      this.deletedRanges = ranges;
+    }
+    const more = this.capture as Changes | null;
+    if (update === null || more === null) return null;
+    const changed = new Map(changes.changed);
+    for (const [type, keys] of more.changed) changed.set(type, new Set([...(changed.get(type) ?? []), ...keys]));
+    return { update, changes: { changed, created: [...changes.created, ...more.created], deleted: [...changes.deleted, ...more.deleted] } };
   }
 
   /** True when the shadow and live document hold the same content, deletions and parked content. */

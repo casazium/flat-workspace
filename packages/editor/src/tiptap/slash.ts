@@ -3,6 +3,8 @@ import { Fragment, type Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { isWebUrl } from "../validate.ts";
 import { askForTitle } from "./link-previews.ts";
+import { tableActions, tableChange, type TableActionId } from "./table-actions.ts";
+import { cellAt } from "./tables.ts";
 
 /**
  * The slash menu (M1 plan, step 7): typing "/" in an empty paragraph lists the blocks it can become, filtered by what
@@ -11,7 +13,7 @@ import { askForTitle } from "./link-previews.ts";
  */
 /** `asks` names what the menu must ask before making the block: a web link, a page of this workspace, or files to upload. */
 export type SlashItem = { id: SlashItemId; label: string; hint: string; keywords: string[]; asks?: "url" | "page" | "file" | "ai" };
-export type SlashItemId = "ai" | "upload" | "text" | "h1" | "h2" | "h3" | "bullets" | "numbers" | "todo" | "toggle" | "quote" | "callout" | "code" | "divider" | "table" | "image" | "linkCard" | "pageLink";
+export type SlashItemId = TableActionId | "ai" | "upload" | "text" | "h1" | "h2" | "h3" | "bullets" | "numbers" | "todo" | "toggle" | "quote" | "callout" | "code" | "divider" | "table" | "image" | "linkCard" | "pageLink";
 
 export const SLASH_ITEMS: readonly SlashItem[] = [
   { id: "text", label: "Text", hint: "A plain paragraph", keywords: ["paragraph", "plain"] },
@@ -41,9 +43,16 @@ export const UPLOAD_ITEM: SlashItem = { id: "upload", label: "Upload", hint: "An
  */
 export const AI_ITEM: SlashItem = { id: "ai", label: "Ask AI", hint: "Work on the text above with AI", keywords: ["ai", "assist"], asks: "ai" };
 
+/** What a table's cell lists (decision 0205): a cell holds only paragraphs, so none of the blocks could go there. */
+function cellItems(state: EditorState): SlashItem[] {
+  return (["row", "column"] as const).flatMap((line) =>
+    tableActions(state, line).map(({ id, full }) => ({ id, label: full, hint: "In this table", keywords: id.endsWith("-delete") ? ["remove"] : id.endsWith("-before") || id.endsWith("-after") ? ["add", "new"] : [] })),
+  );
+}
+
 /** Items whose label or keywords start with the query, ignoring case; the order stays fixed. */
-export function filterSlashItems(query: string, uploads = false, ai = false): SlashItem[] {
-  const listed = uploads ? SLASH_ITEMS.flatMap((item) => (item.id === "image" ? [item, UPLOAD_ITEM] : [item])) : SLASH_ITEMS;
+export function filterSlashItems(query: string, uploads = false, ai = false, inCell: readonly SlashItem[] = []): SlashItem[] {
+  const listed = inCell.length > 0 ? inCell : uploads ? SLASH_ITEMS.flatMap((item) => (item.id === "image" ? [item, UPLOAD_ITEM] : [item])) : SLASH_ITEMS;
   const all = ai ? [...listed, AI_ITEM] : listed;
   const q = query.trim().toLowerCase();
   if (q === "") return [...all];
@@ -73,7 +82,7 @@ function next(prev: SlashState, meta: SlashMeta | undefined, state: EditorState,
   if (found === null) return INACTIVE;
   if (meta !== undefined && "close" in meta) return { active: false, dismissedAt: found.from };
   if (!prev.active && prev.dismissedAt === found.from) return prev;
-  const items = filterSlashItems(found.query, uploads, ai);
+  const items = filterSlashItems(found.query, uploads, ai, cellItems(state));
   const same = prev.active && prev.from === found.from && prev.query === found.query;
   let index = same ? prev.index : 0;
   let asking = prev.active && prev.from === found.from ? prev.asking : null;
@@ -112,6 +121,21 @@ export function runSlashItem(editor: Editor, id: SlashItemId, options: { url?: s
   const paragraph = () => n["paragraph"]!.create();
 
   // The paragraph is empty once "/query" goes; these replace it with new blocks and put the cursor in one of them.
+  const inCell = cellAt(editor.state.doc.resolve(menu.from));
+  if (inCell !== null) {
+    if (!menu.items.some((item) => item.id === id && item.asks === undefined)) return false;
+    // The line the menu was opened on goes, unless it is the cell's only one.
+    const $line = editor.state.doc.resolve(menu.from);
+    const tr = editor.state.tr;
+    if ($line.node(inCell.cellDepth).childCount > 1) {
+      tr.delete($line.before(), $line.after());
+      tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min($line.before(), tr.doc.content.size)), $line.index(inCell.cellDepth) === 0 ? 1 : -1));
+    } else tr.delete(menu.from, menu.to);
+    const done = tableChange(editor.state, id as TableActionId, tr);
+    if (done === null) return false;
+    editor.view.dispatch(done.scrollIntoView());
+    return true;
+  }
   const replaceWith = (blocks: PMNode[], cursorOffset: number, then: (tr: Transaction, start: number) => void = () => {}): boolean => {
     const tr = editor.state.tr.delete(menu.from, menu.to);
     const $at = tr.doc.resolve(menu.from);
@@ -173,6 +197,8 @@ export function runSlashItem(editor: Editor, id: SlashItemId, options: { url?: s
       // Files come from a picker and take a while to store: attachments.ts's uploadFromSlash makes their blocks.
       return false;
     case "ai":
+    default:
+      // A table's own are only in its cells, above.
       // The app opens its AI panel on the text above: takeSlashQuery clears the line first.
       return false;
   }

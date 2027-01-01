@@ -397,6 +397,15 @@ describe("parseDoc", () => {
       expect(parseDoc(doc({ type: "table", content: [row(3), row(3)] })).firstChild?.firstChild?.childCount).toBe(3);
     });
 
+    it("takes ragged tables only when asked to, as a device does until the page service has mended one, and nothing else", () => {
+      const cells = (ids: string[]) => ({ type: "tableRow", content: ids.map((id) => ({ type: "tableCell", content: [{ type: "paragraph", attrs: { id } }] })) });
+      const ragged = (id: string) => doc({ type: "table", content: [cells(["a"]), cells(["b", id])] });
+      expect(() => parseDoc(ragged("c"), { unevenTables: false })).toThrow(/same width/);
+      expect(parseDoc(ragged("c"), { unevenTables: true }).firstChild!.childCount).toBe(2);
+      expect(() => parseDoc(ragged("a"), { unevenTables: true })).toThrow(/duplicate block id/);
+      expect(() => parseDoc(doc({ type: "table", content: [cells([])] }), { unevenTables: true })).toThrow(DocumentError);
+    });
+
     it("rejects ragged tables, whether a later row is wider or narrower", () => {
       const cell = { type: "tableCell", content: [p()] };
       const row = (n: number) => ({ type: "tableRow", content: Array.from({ length: n }, () => cell) });

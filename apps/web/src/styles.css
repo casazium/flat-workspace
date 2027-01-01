@@ -273,7 +273,19 @@ form input, form select, form textarea { font-weight: 400; }
 .editor div[data-type="toggle"][data-open="false"] > .toggle-content > :not(:first-child) { display: none; }
 .editor table { border-collapse: collapse; width: 100%; margin: 8px 0; }
 .editor td, .editor th { border: 1px solid var(--line); padding: 4px 8px; vertical-align: top; }
+/* An empty column is still wide enough to click in. */
+.editor td, .editor th { min-width: 40px; }
 .editor td > p, .editor th > p { margin: 0; }
+/* A table's buttons (TableControls.tsx): over its edges, and placed by the component. A knob is what is seen of one, and a
+   finger's place is larger. */
+.editor-pane { position: relative; }
+.table-button { position: absolute; z-index: 2; display: grid; place-items: center; box-sizing: border-box; min-height: 0; padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; }
+.table-button .knob { display: grid; place-items: center; box-sizing: border-box; width: 100%; height: 100%; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; font-size: 12px; line-height: 1; }
+.table-button:hover .knob, .table-button[aria-expanded="true"] .knob { background: var(--hover); color: var(--ink); }
+.table-button.row { width: 16px; height: 24px; transform: translate(-65%, -50%); }
+.table-button.column { width: 24px; height: 16px; transform: translate(-50%, -75%); }
+.table-button.add-row { height: 16px; transform: translateY(2px); }
+.table-button.add-column { width: 16px; transform: translateX(2px); }
 .editor figure[data-type="image"] { margin: 12px 0; }
 .editor figure[data-type="image"] img { max-width: 100%; height: auto; border-radius: 6px; }
 .editor .file-block { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
@@ -851,6 +863,18 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
   .sidebar .nav-row, .page-view > header .more, .page-view > header .star, .path .between button { min-height: 44px; }
   .page-view > header .more, .page-view > header .star, .path .between button { min-width: 44px; }
   .sidebar .add, .database .title-cell .link { visibility: visible; min-width: 44px; }
+  /* Room around a table that can be changed, or its buttons would be over the words beside it. */
+  /* A table too wide for the screen scrolls here, and doesn't take the whole app sideways. */
+  .editor .ProseMirror { overflow-x: auto; }
+  .editor .ProseMirror[contenteditable="true"] table { width: calc(100% - 40px); margin: 28px 28px 32px 12px; }
+  .table-button.row { width: 44px; height: 44px; transform: translate(-28px, -50%); }
+  .table-button.column { width: 44px; height: 44px; transform: translate(-50%, -34px); }
+  .table-button.add-row { height: 44px; transform: none; }
+  .table-button.add-column { width: 44px; transform: none; }
+  .table-button.row .knob { width: 24px; height: 28px; }
+  .table-button.column .knob { width: 28px; height: 24px; align-self: end; }
+  .table-button.add-row .knob { height: 24px; align-self: start; margin-top: 4px; }
+  .table-button.add-column .knob { width: 24px; justify-self: start; margin-left: 4px; }
 }
 
 /* AI (M6 PR 1): the screen beside Members, the selection toolbar and the inline panel. */

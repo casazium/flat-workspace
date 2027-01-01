@@ -26,7 +26,8 @@ export function mountEditor({ element, ydoc, editable = true, onValidated, exten
       throw new Error(`mountEditor: extension "${extra.name}" would change the document schema`);
     }
   }
-  yDocToDoc(ydoc);
+  // A table two people just changed at once may be uneven until the page service mends it (decision 0205).
+  yDocToDoc(ydoc, { unevenTables: true });
   onValidated?.();
   return new Editor({
     element,

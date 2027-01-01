@@ -2,7 +2,7 @@ import { BODY, decodeDoc, DocumentError, MAX_DEPTH } from "@workspace/editor";
 import { afterEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { addsContent, copyDoc, fullCheck, GateRejection, growthOf, MAX_PAGE_BYTES, missesHistory, PAGE_FULL, pendingBytes, REJECTED, RESYNC, SPLIT_BYTES, UpdateGate } from "./gate.ts";
-import { edit, elements, firstText, oracle, page, paragraph } from "./testkit.ts";
+import { edit, elements, firstText, oracle, page, paragraph, tableCell } from "./testkit.ts";
 
 /** Long synchronous work yields between steps, so Vitest's worker can answer its heartbeat on a slow CI machine. */
 const breathe = () => new Promise((resolve) => setImmediate(resolve));
@@ -515,17 +515,23 @@ describe("UpdateGate", () => {
       expect(gate.live.getXmlFragment(BODY).length).toBe(31);
     });
 
-    it("re-checks the whole table when one row gains a cell", () => {
+    it("refuses a new table whose rows differ in width, and mends one that was there (mend.test.ts)", () => {
       const { gate, client } = setup(40);
+      const row = (width: number) => {
+        const element = new Y.XmlElement("tableRow");
+        element.insert(0, Array.from({ length: width }, () => tableCell("x")));
+        return element;
+      };
       rejects(
         gate,
         edit(client(), (body) => {
-          const cell = new Y.XmlElement("tableCell");
-          cell.insert(0, [paragraph(null, "")]);
-          elements(body, "tableRow")[0]!.insert(0, [cell]);
+          const table = new Y.XmlElement("table");
+          table.insert(0, [row(1), row(2)]);
+          body.insert(0, [table]);
         }),
         /rows must be the same width/,
       );
+      accepts(gate, edit(client(), (body) => elements(body, "tableRow")[0]!.insert(0, [tableCell("x")])));
     });
 
     it("catches an empty text node hidden in a table row or the body once it fills", () => {
