@@ -21,4 +21,4 @@ export { linkCardView, mentionView, pageLinkView, WorkspaceRefs } from "./refvie
 export { DEFAULT_BUDGET, dormantCount, initialState, PartialMount, partialKey, wakeBlocks, type PartialOptions } from "./partial.ts";
 export { MarkdownShortcuts } from "./shortcuts.ts";
 export { AI_ITEM, filterSlashItems, runSlashItem, setSlash, SLASH_ITEMS, takeSlashQuery, SlashCommands, slashKey, slashState, UPLOAD_ITEM, type SlashItem, type SlashItemId, type SlashState } from "./slash.ts";
-export { growTable, runTableAction, tableActions, tableAtCursor, tableChange, type TableAction, type TableActionId, type TableLine } from "./table-actions.ts";
+export { growTable, runTableAction, tableActions, tableAtCursor, type TableAction, type TableActionId, type TableLine } from "./table-actions.ts";

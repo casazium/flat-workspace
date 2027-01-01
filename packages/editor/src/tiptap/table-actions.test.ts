@@ -7,7 +7,7 @@ import * as Y from "yjs";
 import { BODY, parseDoc, yDocToDoc } from "../index.ts";
 import { cursorIn, mountBlocks, p, unmountAll, type Mounted } from "./setup.ts";
 import { runSlashItem, slashState } from "./slash.ts";
-import { growTable, runTableAction, tableActions, tableAtCursor, tableChange, type TableActionId } from "./table-actions.ts";
+import { growTable, runTableAction, tableActions, tableAtCursor, type TableActionId } from "./table-actions.ts";
 import { MAX_FILLED } from "./table-html.ts";
 
 /** Adding, moving and taking out rows and columns (decision 0205). */
@@ -190,7 +190,6 @@ describe("negative", () => {
     const before = editor.state.doc;
     expect(tableActions(editor.state, "row")).toEqual([]);
     expect(tableAtCursor(editor.state)).toBeNull();
-    expect(tableChange(editor.state, "row-delete")).toBeNull();
     expect(runTableAction(editor, "row-delete")).toBe(false);
     expect(growTable(editor, 0, "row")).toBe(false);
     expect(growTable(editor, 99_999, "row")).toBe(false);

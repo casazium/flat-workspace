@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { rand } from "./fuzz.ts";
 import { copyDoc, fullCheck, GateRejection, PAGE_FULL, REJECTED, UpdateGate } from "./gate.ts";
-import { MAX_MENDED } from "./mend.ts";
+import { MAX_GONE, MAX_MENDED } from "./mend.ts";
 import { edit, elements, firstText, tableCell } from "./testkit.ts";
 
 /** Two people changing one table at once (decision 0205): the gate evens out what their changes make together. */
@@ -31,6 +31,7 @@ function setup(rows: string[][], { header = false, maxPageBytes }: { header?: bo
 const tableIn = (doc: Y.Doc) => doc.getXmlFragment(BODY).get(0) as Y.XmlElement;
 const rowsOf = (doc: Y.Doc) => tableIn(doc).toArray() as Y.XmlElement[];
 const textOf = (cell: Y.XmlElement) => (cell.toArray() as Y.XmlElement[]).map((p) => p.toArray().join("")).join("|");
+const rowsOf2 = (doc: Y.Doc, at: number) => (doc.getXmlFragment(BODY).get(at) as Y.XmlElement).toArray() as Y.XmlElement[];
 const grid = (doc: Y.Doc) => rowsOf(doc).map((row) => (row.toArray() as Y.XmlElement[]).map(textOf));
 const headers = (doc: Y.Doc) => rowsOf(doc).map((row) => (row.toArray() as Y.XmlElement[]).map((cell) => cell.getAttribute("header") as unknown));
 
@@ -62,6 +63,21 @@ function atOnce({ live, gate, sent, people }: ReturnType<typeof setup>, first: (
 }
 const AB = [["a", "b"], ["c", "d"], ["e", "f"]];
 const ids = (doc: Y.Doc) => elements(doc.getXmlFragment(BODY), "paragraph").map((p) => p.getAttribute("id"));
+
+/** The gate refuses it, and nothing changes. */
+const refuse = ({ gate, live }: ReturnType<typeof setup>, update: Uint8Array, reason: RegExp, code = REJECTED) => {
+  const before = Y.encodeStateAsUpdate(live);
+  let error: unknown;
+  try {
+    gate.check(update);
+  } catch (e) {
+    error = e;
+  }
+  expect(error).toBeInstanceOf(GateRejection);
+  expect(error).toMatchObject({ code, reason: expect.stringMatching(reason) });
+  expect(Y.encodeStateAsUpdate(live)).toEqual(before);
+  expect(gate.inSync()).toBe(true);
+};
 
 describe("positive", () => {
   it.each<[string, (doc: Y.Doc) => void, (doc: Y.Doc) => void, string[][]]>([
@@ -134,6 +150,57 @@ describe("positive", () => {
     on.gate.check(edit(one, () => addColumn(0, "1")(one)));
     on.gate.check(Y.mergeUpdates([addColumn(2, "n"), addRow(3, ["x", "y", "z"])].map((change) => edit(two, () => change(two)))));
     expect(grid(on.live)).toEqual([["1", "a", "b", "n"], ["1", "c", "d", "n"], ["1", "e", "f", "n"], ["", "x", "y", "z"]]);
+  });
+
+  it("places a row by what the table was when it was that wide, whatever came and went since", () => {
+    const go = (rows: string[][], texts: string[], ...steps: ((doc: Y.Doc) => void)[]) => {
+      const on = setup(rows);
+      const far = copyDoc(on.live);
+      for (const step of steps) {
+        const doc = copyDoc(on.live);
+        on.gate.check(edit(doc, () => step(doc)));
+        // Someone else's refused change, which has the gate start its copy of the page anew.
+        refuse(on, edit(copyDoc(on.live), (body) => body.insert(0, [new Y.XmlElement("script")])), /./);
+      }
+      on.gate.check(edit(far, () => addRow(rows.length, texts)(far)));
+      fullCheck(on.live);
+      return grid(on.live);
+    };
+    const two = [["A", "B"], ["a", "b"]];
+    expect(go(two, ["x", "y"], addColumn(2, "n"))).toEqual([["A", "B", "n"], ["a", "b", "n"], ["x", "y", ""]]);
+    expect(go(two, ["x", "y"], addColumn(1, "1"), addColumn(2, "2"), removeColumn(3))).toEqual([["A", "1", "2", ""], ["a", "1", "2", ""], ["x", "", "", "y"]]);
+    const three = [["A", "B", "C"], ["a", "b", "c"]];
+    expect(go(three, ["", "y", "z"], removeColumn(0))).toEqual([["B", "C"], ["b", "c"], ["y", "z"]]);
+    expect(go(three, ["x", "", ""], removeColumn(1), removeColumn(1), addColumn(1, "n"))).toEqual([["A", "n"], ["a", "n"], ["x", ""]]);
+  });
+
+  it("remembers the columns deleted last, wherever they were", () => {
+    const names = Array.from({ length: MAX_GONE + 3 }, (_, i) => `c${i}`);
+    const on = setup([names, names]);
+    const step = (change: (doc: Y.Doc) => void, doc = copyDoc(on.live)) => on.gate.check(edit(doc, () => change(doc)));
+    for (let i = 0; i < MAX_GONE; i++) step(removeColumn(3));
+    const far = copyDoc(on.live);
+    step(removeColumn(0));
+    step(addRow(2, ["", "x", "y"]), far);
+    expect(grid(on.live)).toEqual([["c1", "c2"], ["c1", "c2"], ["x", "y"]]);
+    const columns = [...(on.gate as unknown as { columns: Map<string, unknown[]> }).columns.values()];
+    expect(columns.map((each) => each.length)).toEqual([2 + MAX_GONE]);
+  });
+
+  it("remembers so many tables, those changed last, and nothing of a refused change", () => {
+    const live = jsonToYDoc({ type: "doc", content: Array.from({ length: 205 }, () => json([["x"]])) });
+    const gate = new UpdateGate(live);
+    gates.push(gate);
+    const { columns } = gate as unknown as { columns: Map<string, unknown[]> };
+    const bad = edit(copyDoc(live), (body) => {
+      addColumn(0)(body.doc!);
+      body.insert(0, [new Y.XmlElement("script")]);
+    });
+    expect(() => gate.check(bad)).toThrow(GateRejection);
+    expect(columns.size).toBe(0);
+    const id = (at: number) => Object.values((live.getXmlFragment(BODY).get(at) as Y.XmlElement)._item!.id).join(":");
+    for (let i = 0; i < 205; i++) gate.check(edit(copyDoc(live), (body) => ((body.get(i) as Y.XmlElement).get(0) as Y.XmlElement).insert(0, [tableCell("n")])));
+    expect([columns.size, columns.has(id(4)), columns.has(id(5)), columns.has(id(204))]).toEqual([200, false, true, true]);
   });
 
   it("leaves a new row of headers at the top as it is", () => {
@@ -227,23 +294,9 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
-  const refused = ({ gate, live }: ReturnType<typeof setup>, update: Uint8Array, reason: RegExp, code = REJECTED) => {
-    const before = Y.encodeStateAsUpdate(live);
-    let error: unknown;
-    try {
-      gate.check(update);
-    } catch (e) {
-      error = e;
-    }
-    expect(error).toBeInstanceOf(GateRejection);
-    expect(error).toMatchObject({ code, reason: expect.stringMatching(reason) });
-    expect(Y.encodeStateAsUpdate(live)).toEqual(before);
-    expect(gate.inSync()).toBe(true);
-  };
-
   it("leaves a new table that is uneven, and an uneven one with something else in it, to be refused", () => {
     const on = setup(AB);
-    refused(on, edit(on.people[0], (body) => {
+    refuse(on, edit(on.people[0], (body) => {
       const made = new Y.XmlElement("table");
       const [one, two] = [new Y.XmlElement("tableRow"), new Y.XmlElement("tableRow")];
       one.insert(0, [tableCell("x")]);
@@ -251,16 +304,16 @@ describe("negative", () => {
       made.insert(0, [one, two]);
       body.insert(0, [made]);
     }), /same width/);
-    refused(on, edit(copyDoc(on.live), (body) => (body.get(0) as Y.XmlElement).insert(0, [new Y.XmlElement("paragraph")])), /invalid content/);
-    refused(on, edit(copyDoc(on.live), (body) => elements(body, "tableRow")[0]!.insert(0, [new Y.XmlElement("paragraph")])), /invalid content/);
-    refused(on, edit(copyDoc(on.live), (body) => elements(body, "tableRow")[0]!.insert(0, [new Y.XmlElement("tableCell")])), /invalid content/);
+    refuse(on, edit(copyDoc(on.live), (body) => (body.get(0) as Y.XmlElement).insert(0, [new Y.XmlElement("paragraph")])), /invalid content/);
+    refuse(on, edit(copyDoc(on.live), (body) => elements(body, "tableRow")[0]!.insert(0, [new Y.XmlElement("paragraph")])), /invalid content/);
+    refuse(on, edit(copyDoc(on.live), (body) => elements(body, "tableRow")[0]!.insert(0, [new Y.XmlElement("tableCell")])), /invalid content/);
   });
 
   it("refuses a change that would take more cells than it may add, and takes one just under", () => {
     const rows = Array.from({ length: 51 }, () => ["x"]);
     const wide = (cells: number) => (body: Y.XmlFragment) => elements(body, "tableRow")[0]!.insert(0, Array.from({ length: cells }, () => tableCell("w")));
     const on = setup(rows);
-    refused(on, edit(copyDoc(on.live), wide(MAX_MENDED / 50 + 1)), /same width/);
+    refuse(on, edit(copyDoc(on.live), wide(MAX_MENDED / 50 + 1)), /same width/);
     on.gate.check(edit(copyDoc(on.live), wide(MAX_MENDED / 50)));
     expect(new Set(grid(on.live).map((row) => row.length))).toEqual(new Set([MAX_MENDED / 50 + 1]));
   });
@@ -269,7 +322,7 @@ describe("negative", () => {
     const on = setup(AB);
     atOnce(on, addRow(1, ["x", "y"]), addColumn(2));
     const made = ids(on.live).find((id) => id?.startsWith("b_"))!;
-    refused(on, edit(copyDoc(on.live), (body) => {
+    refuse(on, edit(copyDoc(on.live), (body) => {
       const p = new Y.XmlElement("paragraph");
       p.setAttribute("id", made);
       body.insert(0, [p]);
@@ -279,7 +332,7 @@ describe("negative", () => {
     const gate = new UpdateGate(live);
     gates.push(gate);
     const widen = (cells: number) => edit(copyDoc(live), (body) => elements(body, "table").forEach((t) => (t.get(0) as Y.XmlElement).insert(0, Array.from({ length: cells }, () => tableCell("w")))));
-    refused({ ...on, live, gate }, widen(60), /same width/);
+    refuse({ ...on, live, gate }, widen(60), /same width/);
     gate.check(widen(50));
     fullCheck(live);
   });
@@ -288,16 +341,42 @@ describe("negative", () => {
     for (const rows of [3, 2_000]) {
       const on = setup(Array.from({ length: rows }, () => ["x"]));
       const update = edit(copyDoc(on.live), (body) => elements(body, "tableRow")[0]!.insert(0, Array.from({ length: 20_000 / (rows === 3 ? 1 : 10) }, () => tableCell(""))));
-      refused(on, update, /same width/);
+      refuse(on, update, /same width/);
     }
   });
+
+  it("takes no longer for what a few bytes delete than for what the page holds", () => {
+    const many = (count: number, text = "") => Array.from({ length: count }, () => tableCell(text));
+    const live = jsonToYDoc({ type: "doc", content: [json([[""]]), json([[""]])] });
+    const gate = new UpdateGate(live);
+    gates.push(gate);
+    const person = copyDoc(live);
+    const wide = (at: number) => rowsOf2(person, at)[0]!;
+    gate.check(edit(person, () => [0, 1].forEach((at) => wide(at).insert(0, many(8_000)))));
+    // One of an even table, and one that rows come to in the same change: 8,000 columns gone, and 5,000 rows.
+    const started = performance.now();
+    gate.check(edit(person, () => wide(0).delete(0, 8_000)));
+    gate.check(edit(person, (body) => {
+      wide(1).delete(0, 8_000);
+      (body.get(1) as Y.XmlElement).insert(0, Array.from({ length: 5_000 }, (_, r) => {
+        const row = new Y.XmlElement("tableRow");
+        row.insert(0, many(r === 0 ? 2 : 1));
+        return row;
+      }));
+    }));
+    fullCheck(live);
+    // Rows times columns would be forty million, and take far longer, or all the memory there is.
+    expect(performance.now() - started).toBeLessThan(5_000);
+    const { columns } = gate as unknown as { columns: Map<string, unknown[]> };
+    expect(Math.max(...[...columns.values()].map((each) => each.length))).toBeLessThanOrEqual(MAX_GONE + 2);
+  }, 30_000);
 
   it("counts what it adds towards the page's size", () => {
     const rows = Array.from({ length: 201 }, () => ["x"]);
     const size = Y.encodeStateAsUpdate(setup(rows).live).length;
     const on = setup(rows, { maxPageBytes: size + 4_000 });
     on.gate.check(edit(copyDoc(on.live), (body) => elements(body, "tableRow")[0]!.insert(0, [tableCell("w")])));
-    refused(on, edit(copyDoc(on.live), (body) => firstText(body).insert(0, "more")), /page larger/, PAGE_FULL);
+    refuse(on, edit(copyDoc(on.live), (body) => firstText(body).insert(0, "more")), /page larger/, PAGE_FULL);
   });
 });
 

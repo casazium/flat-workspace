@@ -32,7 +32,7 @@ export function TableControls({ editor }: { editor: Editor }) {
     const pane = root.current!.parentElement!;
     let active = editor.view.hasFocus();
     let over: Element | null = null;
-    /** Whether the last press was neither in the page nor on these buttons. */
+    /** Whether the last thing done was a press neither in the page nor on these buttons. */
     let away = false;
     const last = { now: "null" };
 
@@ -59,6 +59,8 @@ export function TableControls({ editor }: { editor: Editor }) {
         return { left: left - from.left, top: top - from.top, width, height };
       };
       const edges = box(table);
+      // In a toggle that was closed.
+      if (edges.width === 0 && page.getBoundingClientRect().width > 0) return null;
       let end: number | null = edges.left + edges.width;
       // On a phone a wide table scrolls under the page's edges: the buttons stay within them, a finger's room from the screen's.
       const seen = getComputedStyle(page).overflowX === "auto" ? box(page) : null;
@@ -112,7 +114,12 @@ export function TableControls({ editor }: { editor: Editor }) {
       over = table;
       measure();
     };
-    editor.on("transaction", measure);
+    const onChange = ({ transaction }: { transaction: { docChanged: boolean; selectionSet: boolean } }) => {
+      // Losing the keyboard is one too, with neither.
+      if (transaction.docChanged || transaction.selectionSet) away = false;
+      measure();
+    };
+    editor.on("transaction", onChange);
     // Told of a change between editing and only reading.
     editor.on("update", measure);
     document.addEventListener("focusin", onFocus);
@@ -126,7 +133,7 @@ export function TableControls({ editor }: { editor: Editor }) {
     sizes?.observe(pane);
     measure();
     return () => {
-      editor.off("transaction", measure);
+      editor.off("transaction", onChange);
       editor.off("update", measure);
       document.removeEventListener("focusin", onFocus);
       page.removeEventListener("focusout", onBlur);

@@ -3,7 +3,7 @@ import { Fragment, type Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { isWebUrl } from "../validate.ts";
 import { askForTitle } from "./link-previews.ts";
-import { tableActions, tableChange, type TableActionId } from "./table-actions.ts";
+import { tableActions, applyTableAction, type TableActionId } from "./table-actions.ts";
 import { cellAt } from "./tables.ts";
 
 /**
@@ -131,10 +131,7 @@ export function runSlashItem(editor: Editor, id: SlashItemId, options: { url?: s
       tr.delete($line.before(), $line.after());
       tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min($line.before(), tr.doc.content.size)), $line.index(inCell.cellDepth) === 0 ? 1 : -1));
     } else tr.delete(menu.from, menu.to);
-    const done = tableChange(editor.state, id as TableActionId, tr);
-    if (done === null) return false;
-    editor.view.dispatch(done.scrollIntoView());
-    return true;
+    return applyTableAction(editor, id as TableActionId, tr);
   }
   const replaceWith = (blocks: PMNode[], cursorOffset: number, then: (tr: Transaction, start: number) => void = () => {}): boolean => {
     const tr = editor.state.tr.delete(menu.from, menu.to);

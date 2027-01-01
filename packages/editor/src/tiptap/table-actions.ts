@@ -6,7 +6,7 @@ import { cellAt, cellPos, squared, tablesKey, type Place } from "./tables.ts";
 
 /**
  * Adding, moving and taking out a table's rows and columns (decision 0205). The app draws the buttons and menus; the
- * slash menu lists the same things in a cell. Each is one change, so one undo takes it back.
+ * slash menu lists the same things in a cell. One undo takes each back.
  *
  * A header row or column stays where it is: what is added at the top of a table with a header row becomes the header,
  * and what was there an ordinary row. Only deleting takes it away.
@@ -48,7 +48,9 @@ export function tableActions(state: EditorState, line: TableLine): TableAction[]
 }
 
 type Grid = PMNode[][];
-const withHeader = (cell: PMNode, header: boolean): PMNode => (cell.attrs["header"] === header ? cell : cell.type.create({ ...cell.attrs, header }, cell.content, cell.marks));
+/** What a change does: the rows after it, of the cells there were and new ones, which cells there were turn into headers or back, and where the cursor's row then is. */
+type Change = { rows: Grid; headers: Map<PMNode, boolean>; index: number };
+const isHead = (cell: PMNode): boolean => cell.attrs["header"] === true;
 
 /** Puts `grid` in the table's place, changing no more of it than differs, and the cursor in the cell at `row` and `column`. */
 function write(tr: Transaction, at: Place, grid: Grid, row: number, column: number, offset: number | null): Transaction {
@@ -80,84 +82,114 @@ function withoutTable(tr: Transaction, { table, tablePos }: Place): Transaction 
 
 const turned = (grid: Grid): Grid => grid[0]!.map((_, c) => grid.map((row) => row[c]!));
 
-/** The cells with what `kind` does to the row at `index`, and where the row with the cursor then is. Columns are turned to rows first. */
-function changed(rows: Grid, kind: string, index: number): { rows: Grid; index: number } | null {
-  const top = rows[0]!.every((cell) => cell.attrs["header"] === true);
+/** What `kind` does to the row at `index`; null where it can't be done. Columns are turned to rows first. */
+function changed(rows: Grid, kind: string, index: number): Change | null {
+  const top = rows[0]!.every(isHead);
+  const headers = new Map<PMNode, boolean>();
+  const turn = (cells: PMNode[], header: (column: number) => boolean) => cells.forEach((cell, c) => isHead(cell) !== header(c) && headers.set(cell, header(c)));
+  const asBelow = (column: number) => inHeaderColumn(rows, column);
   const other = kind === "back" ? index - 1 : index + 1;
-  let out: Grid;
+  const out = [...rows];
   switch (kind) {
     case "before":
-    case "after": {
-      const place = kind === "before" ? index : index + 1;
-      // As the cells beside it are, but for the header, which is set below.
-      const blank = rows[index]!.map((cell, c) => withHeader(cell.type.create({ align: cell.attrs["align"] }, cell.type.schema.nodes["paragraph"]!.create()), inHeaderColumn(rows, c)));
-      out = [...rows.slice(0, place), blank, ...rows.slice(place)];
-      index = place;
+    case "after":
+      if (kind === "after") index++;
+      // As the cells beside it are. At the top of a table with a header row, it is the header.
+      out.splice(index, 0, rows[kind === "after" ? index - 1 : index]!.map((cell, c) => cell.type.create({ align: cell.attrs["align"], header: (top && index === 0) || asBelow(c) }, cell.type.schema.nodes["paragraph"]!.create())));
       break;
-    }
     case "back":
     case "forward":
       if (other < 0 || other >= rows.length) return null;
-      out = [...rows];
       [out[index], out[other]] = [rows[other]!, rows[index]!];
       index = other;
       break;
     case "header":
       if (index !== 0) return null;
       // All of them headers, as some pasted tables have it: nothing says which are the row's, so the first column is left.
-      if (rows.length > 1 && rows.every((row) => row.every((cell) => cell.attrs["header"] === true))) return { rows: rows.map((row) => row.map((cell, c) => withHeader(cell, c === 0 && row.length > 1))), index };
-      return { rows: [rows[0]!.map((cell, c) => withHeader(cell, !top || inHeaderColumn(rows, c))), ...rows.slice(1)], index };
+      if (rows.length > 1 && rows.every((row) => row.every(isHead))) for (const row of rows) turn(row, (c) => c === 0 && row.length > 1);
+      else turn(rows[0]!, (c) => !top || asBelow(c));
+      break;
     default:
-      return { rows: rows.filter((_, r) => r !== index), index: Math.min(index, rows.length - 2) };
+      out.splice(index, 1);
+      return { rows: out, headers, index: Math.min(index, rows.length - 2) };
   }
   // The header stays at the top: the row that came there has it, and the one that left is as the rows below are.
-  if (top && out[0] !== rows[0]) out = out.map((row) => (row === out[0] ? row.map((cell) => withHeader(cell, true)) : row === rows[0] ? row.map((cell, c) => withHeader(cell, inHeaderColumn(rows, c))) : row));
-  return { rows: out, index };
+  if (top && out[0] !== rows[0]) {
+    if (rows.includes(out[0]!)) turn(out[0]!, () => true);
+    turn(rows[0]!, asBelow);
+  }
+  return { rows: out, headers, index };
 }
 /** Whether the cells under the first are all headers: with one row, nothing says so. */
-const inHeaderColumn = (rows: Grid, column: number): boolean => rows.length > 1 && rows.slice(1).every((row) => row[column]!.attrs["header"] === true);
+const inHeaderColumn = (rows: Grid, column: number): boolean => rows.length > 1 && rows.slice(1).every((row) => isHead(row[column]!));
 
-/** The change an action makes at the cursor, or null where it can't be done. */
-export function tableChange(state: EditorState, action: TableActionId, tr: Transaction = state.tr): Transaction | null {
-  const at = cellAt(tr.selection.$head);
-  if (at === null) return null;
+/**
+ * Does an action at the cursor, in `tr` with what is in it already, and then `after`; false where it can't be done, and
+ * then nothing is. Cells turn into headers or back first, and by themselves: when a cell changes in the same step as one
+ * is put in beside it, the shared document is written as if the new cell were the old one with its words taken out, and
+ * what another person types in it meanwhile lands there. One undo takes both back.
+ */
+export function applyTableAction(editor: Editor, action: TableActionId, tr: Transaction = editor.state.tr, after: (tr: Transaction) => void = () => {}): boolean {
+  const at = editor.isEditable ? cellAt(tr.selection.$head) : null;
+  if (at === null) return false;
   const [line, kind] = action.split("-") as [TableLine, string];
-  const grid: Grid = squared(at.table).children.map((row) => [...row.children]);
+  const grid = gridOf(at.table);
   const column = line === "column";
   const done = changed(column ? turned(grid) : grid, kind, column ? at.column : at.row);
-  if (done === null) return null;
-  if (done.rows.length === 0) return withoutTable(tr, at);
-  const after = column ? turned(done.rows) : done.rows;
+  if (done === null) return false;
+  if (done.rows.length === 0) {
+    editor.view.dispatch(withoutTable(tr, at).scrollIntoView());
+    return true;
+  }
+  const out = column ? turned(done.rows) : done.rows;
   const size = (cells: Grid) => cells.length * cells[0]!.length;
   // As many as a paste may make (decision 0204); a larger one that is there can still be made smaller.
-  if (size(after) > Math.max(size(grid), MAX_FILLED)) return null;
-  const fresh = kind === "before" || kind === "after" || kind === "delete";
-  const offset = fresh ? null : tr.selection.head - tr.selection.$head.before(at.cellDepth);
-  return write(tr, at, after, column ? at.row : done.index, column ? done.index : at.column, offset);
-}
-
-/** Does it, where the page can be edited. False when it can't be done. */
-export function runTableAction(editor: Editor, action: TableActionId): boolean {
-  if (!editor.isEditable) return false;
-  const tr = tableChange(editor.state, action);
-  if (tr === null) return false;
+  if (size(out) > Math.max(size(grid), MAX_FILLED)) return false;
+  const offset = ["before", "after", "delete"].includes(kind) ? null : tr.selection.head - tr.selection.$head.before(at.cellDepth);
+  const places = new Map(grid.flatMap((row, r) => row.map((cell, c) => [cell, [r, c]] as const)));
+  let pos = at.tablePos + 1;
+  for (const row of at.table.children) {
+    let cellAtPos = pos + 1;
+    for (const cell of row.children) {
+      const header = done.headers.get(cell);
+      if (header !== undefined) tr.setNodeMarkup(cellAtPos, null, { ...cell.attrs, header });
+      cellAtPos += cell.nodeSize;
+    }
+    pos += row.nodeSize;
+  }
+  if (done.headers.size > 0) {
+    editor.view.dispatch(tr.scrollIntoView());
+    if (kind === "header") return true;
+    tr = editor.state.tr;
+  }
+  // The same cells, as they now are.
+  const table = tr.doc.nodeAt(at.tablePos)!;
+  const now = gridOf(table);
+  const made = out.map((row) => row.map((cell) => {
+    const place = places.get(cell);
+    return place === undefined ? cell : now[place[0]]![place[1]]!;
+  }));
+  write(tr, { ...at, table }, made, column ? at.row : done.index, column ? done.index : at.column, offset);
+  after(tr);
   editor.view.dispatch(tr.scrollIntoView());
   return true;
 }
+const gridOf = (table: PMNode): Grid => squared(table).children.map((row) => [...row.children]);
+
+/** Does it, where the page can be edited. False when it can't be done. */
+export const runTableAction = (editor: Editor, action: TableActionId): boolean => applyTableAction(editor, action);
 
 /** Adds a row or column at the end of the table at `tablePos`, with the cursor in its first cell. */
 export function growTable(editor: Editor, tablePos: number, line: TableLine): boolean {
   const table = tablePos < editor.state.doc.content.size ? editor.state.doc.nodeAt(tablePos) : null;
-  if (!editor.isEditable || table?.type.name !== "table") return false;
+  if (table?.type.name !== "table") return false;
   const tr = editor.state.tr;
   const row = line === "row" ? table.childCount - 1 : 0;
   const cell = cellPos(tr.doc, { table, tablePos, row, column: table.child(row).childCount - 1, cellDepth: 0 });
   tr.setSelection(TextSelection.near(tr.doc.resolve(cell + 2)));
-  const made = tableChange(editor.state, `${line}-after`, tr);
-  if (made === null) return false;
-  if (line === "row") made.setSelection(TextSelection.near(made.doc.resolve(cellPos(made.doc, { table, tablePos, row: row + 1, column: 0, cellDepth: 0 }) + 2)));
-  editor.view.dispatch(made.scrollIntoView());
-  return true;
+  return applyTableAction(editor, `${line}-after`, tr, (made) => {
+    if (line === "row") made.setSelection(TextSelection.near(made.doc.resolve(cellPos(made.doc, { table, tablePos, row: row + 1, column: 0, cellDepth: 0 }) + 2)));
+  });
 }
 
 /** The table, row and column of the cursor, and where its cell is; null outside a table. */

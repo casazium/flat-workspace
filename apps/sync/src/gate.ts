@@ -300,6 +300,11 @@ function checkTable(table: Y.XmlElement): void {
   );
 }
 
+/** How many tables' columns a page's gate remembers, those changed last. */
+const MAX_TABLES = 200;
+/** A change with what evens out the tables it left uneven (`update`, if it took any), and those tables' columns after it. */
+type Mend = { changes: Changes; update: Uint8Array | null; columns: Map<string, Columns> };
+
 /** Block id of an element, if it has one. */
 const idOf = (element: Y.XmlElement): string | undefined => {
   const id = element.getAttribute("id") as unknown;
@@ -323,8 +328,11 @@ export class UpdateGate {
   private trimmed = false;
   /** The ranges the last update applied to the shadow deleted, a deleted element's children included. */
   private deletedRanges = 0;
-  /** Which columns of each table came and went since the page was opened, to place rows from people who hadn't seen it. */
-  private readonly columns = new WeakMap<Y.XmlElement, Columns>();
+  /**
+   * Which columns of each table came and went since the page was opened, to place rows from people who hadn't seen it: by
+   * the table's own Yjs id, as a refusal makes the shadow anew, and the tables changed last at the end.
+   */
+  private readonly columns = new Map<string, Columns>();
   private changeCount = 0;
   private readonly onLiveUpdate = () => {
     this.revision++;
@@ -391,13 +399,13 @@ export class UpdateGate {
   /** Validate an update whose history is present against the shadow, then apply it to the live document. */
   private admit(update: Uint8Array, origin: unknown): void {
     let changes: Changes;
-    let mend: { changes: Changes; update: Uint8Array } | null;
+    let mend: Mend;
     try {
       changes = this.applyToShadow(update);
       // missesHistory found nothing missing, so anything parked now is a malformed update (a dependency cycle).
       if (pendingBytes(this.shadow) > 0) throw new DocumentError("update has unresolvable dependencies");
       mend = this.mend(changes);
-      if (mend !== null) changes = mend.changes;
+      changes = mend.changes;
       this.validate(changes);
     } catch (error) {
       this.rebuild();
@@ -413,17 +421,26 @@ export class UpdateGate {
     for (const [element, id] of staged.added) this.elementIds.set(element, id);
     this.idCounts = staged.counts;
     // One update, so that it is stored and sent on with what mends it.
-    Y.applyUpdate(this.live, mend === null ? update : Y.mergeUpdates([update, mend.update]), origin);
-    if (mend !== null) this.size += growthOfMend(mend.update);
+    Y.applyUpdate(this.live, mend.update === null ? update : Y.mergeUpdates([update, mend.update]), origin);
+    if (mend.update !== null) this.size += growthOfMend(mend.update);
+    for (const [table, columns] of mend.columns) {
+      this.columns.delete(table);
+      this.columns.set(table, columns);
+    }
+    for (const table of this.columns.keys()) {
+      if (this.columns.size <= MAX_TABLES) break;
+      this.columns.delete(table);
+    }
     this.accepted++;
   }
 
   /**
    * Evens out the tables a change left uneven, in the shadow (decision 0205): a table changed by two people at once.
-   * A table the change brings whole isn't one, and is left for `validate` to refuse. Null when there was none to mend.
+   * A table the change brings whole isn't one, and is left for `validate` to refuse.
    */
-  private mend(changes: Changes): { changes: Changes; update: Uint8Array } | null {
-    if (changes.tables.length === 0) return null;
+  private mend(changes: Changes): Mend {
+    const columns = new Map<string, Columns>();
+    if (changes.tables.length === 0) return { changes, update: null, columns };
     this.changeCount++;
     let update: Uint8Array | null = null;
     const keep = (made: Uint8Array) => void (update = made);
@@ -434,10 +451,12 @@ export class UpdateGate {
       this.shadow.transact(() => {
         let left = MAX_MENDED;
         for (const sketch of changes.tables) {
-          const mended = mendTable(sketch, this.columns.get(sketch.table), this.changeCount, left);
+          const { client, clock } = sketch.table._item!.id;
+          const table = `${client}:${clock}`;
+          const mended = mendTable(sketch, this.columns.get(table), this.changeCount, left);
           if (mended === null) continue;
           left -= mended.cells;
-          this.columns.set(sketch.table, mended.columns);
+          columns.set(table, mended.columns);
         }
       }, GATE);
     } finally {
@@ -446,10 +465,10 @@ export class UpdateGate {
       this.deletedRanges = ranges;
     }
     const more = this.capture as Changes | null;
-    if (update === null || more === null) return null;
+    if (update === null || more === null) return { changes, update: null, columns };
     const changed = new Map(changes.changed);
     for (const [type, keys] of more.changed) changed.set(type, new Set([...(changed.get(type) ?? []), ...keys]));
-    return { update, changes: { changed, created: [...changes.created, ...more.created], deleted: [...changes.deleted, ...more.deleted], tables: [] } };
+    return { update, columns, changes: { changed, created: [...changes.created, ...more.created], deleted: [...changes.deleted, ...more.deleted], tables: [] } };
   }
 
   /** True when the shadow and live document hold the same content, deletions and parked content. */

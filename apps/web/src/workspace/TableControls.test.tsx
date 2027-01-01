@@ -161,6 +161,29 @@ describe("edge cases", () => {
     expect(buttons()).toEqual([]);
   });
 
+  it("stays when a phone's keyboard is closed, though a toolbar was pressed some time before", () => {
+    const { editor } = setup();
+    caret(editor, "c");
+    act(() => fireEvent.pointerDown(document.body));
+    act(() => void editor.commands.insertContent("typed"));
+    act(() => editor.view.dom.blur());
+    expect(buttons()).toEqual(ALL);
+  });
+
+  it("goes while the table is hidden, as in a closed toggle", () => {
+    const { editor } = setup();
+    let hidden = true;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const size = hidden && this.closest("table") !== null ? 0 : 100;
+      return { left: 0, top: 0, width: size, height: size, right: size, bottom: size } as DOMRect;
+    });
+    caret(editor, "c");
+    expect(buttons()).toEqual([]);
+    hidden = false;
+    act(() => void fireEvent(window, new Event("resize")));
+    expect(buttons()).toEqual(ALL);
+  });
+
   it("lists what can be done now, though nothing has moved", () => {
     const { editor } = setup();
     caret(editor, "a");

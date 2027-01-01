@@ -20,8 +20,9 @@ let n = 0;
 const p = (text: string) => ({ type: "paragraph", attrs: { id: `p_${n++}` }, content: text === "" ? [] : [{ type: "text", text }] });
 const SERVER = "server";
 
+/** "*" after a cell's text makes it a header. */
 function setup(rows: string[][]) {
-  const table = { type: "table", attrs: { id: `t_${n++}` }, content: rows.map((row) => ({ type: "tableRow", content: row.map((text) => ({ type: "tableCell", attrs: { header: false, align: null }, content: [p(text)] })) })) };
+  const table = { type: "table", attrs: { id: `t_${n++}` }, content: rows.map((row) => ({ type: "tableRow", content: row.map((text) => ({ type: "tableCell", attrs: { header: text.endsWith("*"), align: null }, content: [p(text.replace("*", ""))] })) })) };
   const live = jsonToYDoc({ type: "doc", content: [p("above"), table, p("below")] });
   const gate = new UpdateGate(live);
   gates.push(gate);
@@ -50,6 +51,7 @@ function setup(rows: string[][]) {
   };
   return { live, open, read, send, settle };
 }
+const undo = ({ editor }: Person) => expect((editor.commands as unknown as { undo: () => boolean }).undo()).toBe(true);
 const grid = ({ editor }: Person) => editor.state.doc.children.find((node) => node.type.name === "table")?.children.map((r) => r.children.map((c) => c.textContent));
 function caret({ editor }: Person, row: number, column: number): void {
   const at: number[][] = [];
@@ -64,6 +66,12 @@ function act(person: Person, row: number, column: number, id: TableActionId): vo
   expect(runTableAction(person.editor, id)).toBe(true);
 }
 const AB = [["a", "b"], ["c", "d"]];
+const write = (person: Person, row: number, column: number, text: string) => {
+  caret(person, row, column);
+  person.editor.commands.insertContent(text);
+};
+/** Headers in the first column, or the first row. */
+const HEADED = { column: [["A*", "B", "C"], ["a*", "b", "c"], ["d*", "e", "f"]], row: [["A*", "B*", "C*"], ["a", "b", "c"], ["d", "e", "f"]], none: [["A", "B", "C"], ["a", "b", "c"], ["d", "e", "f"]] };
 
 describe("positive", () => {
   it.each<[TableActionId, TableActionId, string[][]]>([
@@ -81,6 +89,49 @@ describe("positive", () => {
       on.settle(first === 0 ? people : people.toReversed());
       for (const person of people) expect(grid(person)).toEqual(after);
     }
+  });
+});
+
+describe("positive, with headers", () => {
+  const ACTIONS: [TableActionId, number][] = [["column-before", 0], ["column-after", 0], ["column-before", 1], ["column-after", 2], ["column-header", 0], ["column-delete", 2]];
+  it.each(Object.keys(HEADED) as (keyof typeof HEADED)[])("keeps a row written at the same moment under its columns, and so once it's undone (headers: %s)", (kind) => {
+    for (const [action, column] of ACTIONS) {
+      for (const order of [0, 1]) {
+        const on = setup(HEADED[kind]);
+        const [one, two] = [on.open(), on.open()];
+        act(one, 1, 0, "row-after");
+        ["inA", "inB", "inC"].forEach((text, c) => write(one, 2, c, text));
+        // Without a connection, so that it all arrives together.
+        one.out.splice(0, Infinity, Y.mergeUpdates(one.out));
+        act(two, 0, column, action);
+        on.settle(order === 0 ? [one, two] : [two, one]);
+        const check = (what: string) => {
+          const cells = grid(one)!;
+          expect(grid(two)).toEqual(cells);
+          for (const name of ["A", "B", "C"]) {
+            const at = cells[2]!.indexOf(`in${name}`);
+            expect(at, `${what}: ${JSON.stringify(cells)}`).toBeGreaterThanOrEqual(0);
+            // The name goes with a column someone deleted.
+            expect([name, ""], `${what}: ${JSON.stringify(cells)}`).toContain(cells[0]![at]);
+          }
+        };
+        check(`${action} at ${column}`);
+        if (action === "column-delete") continue;
+        undo(two);
+        on.settle([one, two]);
+        check(`${action} at ${column}, undone`);
+        expect(grid(one)).toEqual([["A", "B", "C"], ["a", "b", "c"], ["inA", "inB", "inC"], ["d", "e", "f"]]);
+      }
+    }
+  });
+
+  it.each([["column", "column-before", [["", "typed A", "B", "C"], ["", "a", "b", "c"], ["", "d", "e", "f"]]], ["row", "row-before", [["", "", ""], ["typed A", "B", "C"], ["a", "b", "c"], ["d", "e", "f"]]]] as const)("keeps what is typed in the first cell as a %s is put in before it", (kind, action, after) => {
+    const on = setup(HEADED[kind]);
+    const people = [on.open(), on.open()];
+    write(people[0]!, 0, 0, "typed ");
+    act(people[1]!, 0, 0, action);
+    on.settle(people);
+    for (const person of people) expect(grid(person)).toEqual(after);
   });
 });
 
