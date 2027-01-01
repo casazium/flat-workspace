@@ -8,9 +8,9 @@ import { cellsOf, read } from "./tables.ts";
  * Only English names are read. What can't be told to be dates is left alone.
  */
 
-const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
-const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"] as const;
-const NAME = "Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?";
+export const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
+export const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"] as const;
+export const NAME = "Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?";
 /** A month in some words. "may" and "march" are words of their own: a small letter counts only before a year. */
 const MONTH = new RegExp(`(?<![\\p{L}\\p{N}])(${NAME})(?!\\p{L})(,? \\d{4}(?!\\d))?`, "giu");
 const YEAR = /(?<!\d)(1[89]\d\d|2[01]\d\d)(?!\d)/g;
@@ -21,12 +21,12 @@ const IN_ORDER = 0.8;
 const SURE = 10;
 
 const monthOf = (word: string): number => MONTHS.findIndex((m) => m.slice(0, 3).toLowerCase() === word.slice(0, 3).toLowerCase());
-const lengthOf = (year: number, month: number): number => new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+export const lengthOf = (year: number, month: number): number => new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
 /** 0 for Sunday. */
-const weekdayOf = (year: number, month: number, day: number): number => new Date(Date.UTC(year, month, day)).getUTCDay();
+export const weekdayOf = (year: number, month: number, day: number): number => new Date(Date.UTC(year, month, day)).getUTCDay();
 
 /** A cell's words, without its marks, tags and brackets around what it starts with. */
-const plain = (cell: string): string =>
+export const plain = (cell: string): string =>
   cell
     .replace(/<[^<>]{1,20}>/g, " ")
     .replace(/[*_`~]/g, "")
@@ -34,7 +34,7 @@ const plain = (cell: string): string =>
     .trim();
 
 /** The weekday that some words are, and nothing else; null for none. */
-function weekdayIn(words: string): number | null {
+export function weekdayIn(words: string): number | null {
   const word = words.toLowerCase().replace(/\.$/, "");
   if (word.length < 2 || word.length > 9) return null;
   const at = DAYS.findIndex((d) => d.toLowerCase().startsWith(word) || (word === "weds" && d === "Wednesday"));
@@ -43,7 +43,7 @@ function weekdayIn(words: string): number | null {
 
 const LETTERS = ["SMTWTFS", "MTWTFSS"];
 /** Each column's weekday, or null for a column that has none; null unless it heads a week. */
-function weekdays(header: readonly string[]): Array<number | null> | null {
+export function weekdays(header: readonly string[]): Array<number | null> | null {
   // The week's number may come first.
   for (const skip of [0, 1]) {
     const letters = LETTERS.indexOf(header.slice(skip).join("").toUpperCase());
@@ -59,7 +59,7 @@ type Dated = { day: number; weekday: number; /** The month the cell itself names
 const BEFORE_DAY = new RegExp(`^(${NAME})\\.?\\s+(?=\\d)`, "iu");
 const AFTER_DAY = new RegExp(`^\\s+(${NAME})(?!\\p{L})`, "iu");
 /** The date a cell starts with: "1", "1 New Year's Day", "Jan 1", "2027-01-01", and not "9:30", "8 am" or "10%". */
-function dated(cell: string): { day: number; month: number | null; loose: boolean } | null {
+export function dated(cell: string): { day: number; month: number | null; loose: boolean } | null {
   const whole = /^\d{4}-(\d\d)-(\d\d)(?!\d)/.exec(cell);
   if (whole !== null) return { day: Number(whole[2]), month: Number(whole[1]) - 1, loose: false };
   const before = BEFORE_DAY.exec(cell);
@@ -73,7 +73,7 @@ function dated(cell: string): { day: number; month: number | null; loose: boolea
 
 type Named = { month: number | null; year: number | null };
 /** The one month some words name, and the one year. */
-function named(words: string): Named {
+export function monthIn(words: string): Named {
   const found = [...words.slice(0, 2_000).matchAll(MONTH)].filter((m) => m[2] !== undefined || /^\p{Lu}/u.test(m[1]!));
   const months = new Set(found.map((m) => monthOf(m[1]!)));
   const years = new Set([...words.slice(0, 2_000).matchAll(YEAR)].map((m) => Number(m[1])));
@@ -83,8 +83,8 @@ function named(words: string): Named {
 /** A line that is a month's name and little else, which stands for a heading. */
 const CAPTION = new RegExp(`^[\\s*_#]*(?:${NAME})(?:,?\\s+\\d{4})?(?:\\s+calendar)?[\\s*_:#]*(?:calendar)?:?\\s*$`, "iu");
 
-type Table = { header: string[]; rows: string[][]; /** What the words above it name. */ near: Named; /** Whether those words leave open which month it is. */ unsure: boolean; /** The year last named in a heading above. */ year: number | null };
-function tablesIn(markdown: string, page: Named): Table[] {
+type Table = { /** The line it starts on. */ start: number; header: string[]; rows: string[][]; /** What the words above it name. */ near: Named; /** Whether those words leave open which month it is. */ unsure: boolean; /** The year last named in a heading above. */ year: number | null };
+export function tablesIn(markdown: string, page: Named): Table[] {
   const lines = markdown.split("\n");
   const { tables, others } = read(lines);
   const found: Table[] = [];
@@ -96,7 +96,7 @@ function tablesIn(markdown: string, page: Named): Table[] {
     for (; next < others.length && others[next]! < start; next++) {
       const line = lines[others[next]!]!;
       const heading = /^ {0,3}#{1,6}\s/.test(line) || (line.length < 200 && /^\s*(\*\*|__)[^*_]+\1:?\s*$/.test(line));
-      const it = named(line);
+      const it = monthIn(line);
       if (heading || (line.length < 100 && CAPTION.test(line))) {
         near = it;
         year = it.year ?? year;
@@ -104,7 +104,7 @@ function tablesIn(markdown: string, page: Named): Table[] {
         unsure = it.month === null && found.length > 0;
       } else if (it.month !== null && it.month !== (near.month ?? page.month)) unsure = true;
     }
-    found.push({ header: cellsOf(lines[start]!).map(plain), rows: lines.slice(start + 2, end).map((l) => cellsOf(l).map(plain)), near, unsure, year });
+    found.push({ start, header: cellsOf(lines[start]!).map(plain), rows: lines.slice(start + 2, end).map((l) => cellsOf(l).map(plain)), near, unsure, year });
   }
   return found;
 }
@@ -169,6 +169,19 @@ const DAY = "(Sun|Mon|Tues?|Wed(?:nes)?|Thu(?:rs)?|Fri|Sat(?:ur)?)(?:day)?\\.?";
 /** A whole date with its weekday right beside it: "Monday, January 18, 2027", "January 18, 2027 (Monday)". */
 const BESIDE = new RegExp(`(?<![\\p{L}\\p{N}])(?:${DAY},? (?=(?:${NAME})|\\d))?(?:(${NAME})\\.? (\\d{1,2})|(\\d{1,2}) (${NAME})\\.?)(?:st|nd|rd|th)?,? (\\d{4})(?!\\d)(?:(?: \\(|, | [–-] )${DAY}(?!\\p{L}))?`, "giu");
 
+/** Without a year a month is this year's or the next one's, or one just past; first comes the one that is still to come. */
+export function yearsOf(month: number, said: number | null, today: string): number[] {
+  const [thisYear, thisMonth] = [Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 1];
+  if (said !== null) return [said];
+  return month < thisMonth ? [thisYear + 1, thisYear] : [thisYear, thisYear + 1, ...(month - thisMonth >= 6 ? [thisYear - 1] : [])];
+}
+
+/** The month a table of weeks is of, by the words above it or the page's title; null when they don't say. */
+export function labelOf({ near, unsure, year }: Pick<Table, "near" | "unsure" | "year">, page: Named): { month: number; year: number | null } | null {
+  const month = near.month ?? page.month;
+  return month === null || unsure ? null : { month, year: near.year ?? page.year ?? year };
+}
+
 /** A month whose dates are wrong: what it is, to know it by, and what to say of it. */
 export type WrongMonth = { readonly month: string; readonly says: string };
 /** So many at a time: a year's. */
@@ -179,10 +192,7 @@ const MOST = 12;
  * page's, and `today` a day as YYYY-MM-DD.
  */
 export function wrongMonths(title: string, markdown: string, today: string): WrongMonth[] {
-  const page = named(title);
-  const [thisYear, thisMonth] = [Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 1];
-  /** Without a year it is this one or the next, or one just past; told as the one that is still to come. */
-  const yearsOf = (month: number, said: number | null): number[] => (said !== null ? [said] : month < thisMonth ? [thisYear + 1, thisYear] : [thisYear, thisYear + 1, ...(month - thisMonth >= 6 ? [thisYear - 1] : [])]);
+  const page = monthIn(title);
   const found = new Map<string, { layout: string; first: string; lines: string[] }>();
   const add = (year: number, month: number, header: readonly string[], columns: ReadonlyArray<number | null>, line?: string) => {
     const key = `${MONTHS[month]} ${year}`;
@@ -198,8 +208,9 @@ export function wrongMonths(title: string, markdown: string, today: string): Wro
   for (const { header, rows, near, unsure, year: above } of tablesIn(markdown, page)) {
     const columns = weekdays(header);
     if (columns !== null) {
-      const month = near.month ?? page.month;
-      if (month === null || unsure) continue;
+      const label = labelOf({ near, unsure, year: above }, page);
+      if (label === null) continue;
+      const { month } = label;
       const dates = rows.flatMap((cells, row) =>
         cells.flatMap((cell, c) => {
           const weekday = columns[c] ?? null;
@@ -207,7 +218,7 @@ export function wrongMonths(title: string, markdown: string, today: string): Wro
           return date === null ? [] : [{ ...date, weekday: weekday!, row }];
         }),
       );
-      const years = yearsOf(month, near.year ?? page.year ?? above);
+      const years = yearsOf(month, label.year, today);
       if (isCalendar(dates) && !years.some((year) => fits(dates, year, month))) add(years[0]!, month, header, columns);
       continue;
     }
@@ -218,7 +229,7 @@ export function wrongMonths(title: string, markdown: string, today: string): Wro
       const [date, weekday] = [dateIn(cells[dateAt] ?? ""), weekdayIn(cells[dayAt] ?? "")];
       if (date === null || weekday === null) continue;
       const { year: said, month, day } = date;
-      const years = yearsOf(month, said ?? near.year ?? page.year ?? above);
+      const years = yearsOf(month, said ?? near.year ?? page.year ?? above, today);
       if (years.some((year) => day <= lengthOf(year, month) && weekdayOf(year, month, day) === weekday)) continue;
       check(years[0]!, month, day, weekday);
     }

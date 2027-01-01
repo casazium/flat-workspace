@@ -21,7 +21,7 @@ const PROMISES = [
   any(`^${DOING}${WHAT}.{0,80}\\bnow\\b`),
 ];
 /** The tools that change something, by the names only a model knows them by. */
-const TOOLS = /\b(?:create_page|create_database|create_row|update_row|update_page|append_to_page|rename_page)\b/;
+const TOOLS = /\b(?:create_page|create_database|create_row|update_row|update_page|append_to_page|rename_page|add_calendar)\b/;
 /** What waits for the person or for another day: "I'll add it if you like", "I'll update the page on Friday". */
 const WAITS = /\b(?:if|unless|once|until|as soon as|let me know|when(?:ever)? you|(?:after|before) (?:you|I|we)|would|could|tomorrow|later|(?:on|by|next|this) (?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|week|month))\b/i;
 /** A question to the person, wherever it stands. */

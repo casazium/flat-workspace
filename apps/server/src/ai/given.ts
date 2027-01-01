@@ -18,6 +18,7 @@ const MAY_LEAVE_OUT: Readonly<Record<string, readonly string[]>> = {
   create_page: ["parentId"],
   create_database: ["parentId"],
   append_to_page: ["after"],
+  add_calendar: ["pageId", "parentId", "title"],
 };
 
 const IDS = ["parentId", "pageId", "databaseId", "rowId"] as const;
@@ -31,7 +32,7 @@ export function given(tool: string, input: Readonly<Record<string, unknown>>): R
   for (const field of Object.hasOwn(MAY_LEAVE_OUT, tool) ? MAY_LEAVE_OUT[tool]! : []) if (saysNothing(meant[field])) delete meant[field];
   if (tool === "get_rows" || tool === "summarize_rows") meant["where"] = conditions(meant["where"]);
   // Any other text stays, a blank too, and is refused: a page or a database is never made in the workspace on a guess.
-  if ((tool === "create_page" || tool === "create_database") && typeof meant["private"] === "string") {
+  if ((tool === "create_page" || tool === "create_database" || tool === "add_calendar") && typeof meant["private"] === "string") {
     const said = meant["private"].trim().toLowerCase();
     if (said === "true" || said === "yes") meant["private"] = true;
     else if (said === "false" || said === "no") meant["private"] = false;

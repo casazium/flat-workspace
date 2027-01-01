@@ -1,3 +1,4 @@
+import { cellsOf } from "./tables.ts";
 import { AiError, ALOUD_TURN, BLANK_TURN, CLAIMED_TURN, dayOf, PROMISED_TURN, todayLine, MAX_EARLIER, scriptedProvider, type Provider, type Step, type StreamRequest, type ToolCall, type Turn, GARBLED_CALL_TURN, WRITTEN_CALL_TURN, thisDatabase, THIS_PAGE } from "@workspace/ai";
 import { TERMS_VERSION } from "@workspace/schema/terms";
 import { testDatabase } from "@workspace/db/testing";
@@ -2882,5 +2883,134 @@ describe("a calendar in a page's text", () => {
     script = [both(), both(), use(call("create_page", { title, markdown: RIGHT })), say("Proposed.")];
     expect(cardsOf(await ask(member, "two calendars"))).toHaveLength(1);
     expect(resultsSent().slice(0, 4).every((r) => r.content.startsWith(WRONG_DATES))).toBe(true);
+  });
+});
+
+/** The model says which month and what goes on it, and the app works out the dates (decision 0208). */
+describe("a calendar drawn by the app", () => {
+  const MONTH = "January 2027";
+  const draw = (input: Record<string, unknown> = {}) => use(call("add_calendar", { month: "2027-01", ...input }));
+  const OLD = ["| Sun | Mon | Tue | Wed | Thu | Fri | Sat |", "|---|---|---|---|---|---|---|", "| 1 | 2 | 3 | 4 | 5 | 6 | 7 |", "| 8 | 9 | 10 | 11 | 12<br>Dentist | 13 | 14 |", "| 15 | 16 | 17 | 18 | 19 | 20 | 21 |", "| 22 | 23<br>MLK Day | 24 | 25 | 26 | 27 | 28 |", "| 29 | 30 | 31 | | | | |"].join("\n");
+  const apply = (card: { tool: string; input: unknown }) => member.call("POST", "/api/ai/apply", { chatId: chatId(), tool: card.tool, input: card.input, idempotencyKey: key() });
+
+  it("positive: is a new page, with the holidays on their days, and the model is told what is on it", async () => {
+    script = [draw({ holidays: "US", pageId: "", parentId: "none", private: "false", title: "" }), say("Proposed.")];
+    const [card, ...others] = cardsOf(await ask(member, "a calendar with the holidays"));
+    expect(others).toEqual([]);
+    expect(card).toMatchObject({ tool: "create_page", preview: { title: MONTH, private: false } });
+    expect(resultsSent()[0]).toMatchObject({ error: false, content: expect.stringContaining("Monday 2027-01-18 Martin Luther King Jr. Day") });
+    const { pageId } = (await apply(card!)).json() as { pageId: string };
+    const made = await read(member, pageId);
+    expect(made.blocks.map((b) => b.type)).toEqual(["table"]);
+    expect(made.markdown).toContain("| 18<br>Martin Luther King Jr. Day |");
+  });
+
+  it("positive: the one on a page is drawn again in its place, with what was on it, and can be undone as any change", async () => {
+    const pageId = await page(member, `Our month\n\n${OLD}\n\nThe end`, { title: MONTH });
+    script = [draw({ pageId, holidays: "US" }), say("Proposed.")];
+    const [card] = cardsOf(await ask(member, "add all US holidays on the calendar", { pageId }));
+    expect(card).toMatchObject({ tool: "edit_page", preview: { removed: expect.stringContaining("MLK Day") } });
+    expect((await apply(card!)).statusCode).toBe(200);
+    const { markdown, blocks } = await read(member, pageId);
+    expect(blocks.map((b) => b.type)).toEqual(["paragraph", "table", "paragraph"]);
+    for (const cell of ["| 12<br>Dentist |", "| 18<br>Martin Luther King Jr. Day |", "| 23 |"]) expect(markdown).toContain(cell);
+  });
+
+  it("positive: goes at the end of a page without one, and holidays can be read for a list", async () => {
+    const pageId = await page(member, "Hello", { title: "Notes" });
+    script = [use(call("public_holidays", { year: 2027 })), draw({ pageId }), say("Proposed.")];
+    const [card] = cardsOf(await ask(member, "add a calendar here", { pageId }));
+    expect(card).toMatchObject({ tool: "edit_page", input: { place: "end", markdown: expect.stringContaining("## January 2027") } });
+    expect(resultsSent()[0]).toMatchObject({ error: false, content: expect.stringContaining('"weekday":"Monday"') });
+  });
+
+  it("negative: what can't be drawn is said, and nothing is proposed", async () => {
+    const { dbId } = await database();
+    const theirs = await page(owner, "x", { private: true, title: MONTH });
+    for (const input of [{ month: "soon" }, { notes: [{ date: "2027-02-30", text: "x" }] }, { pageId: "p_nothing_there_000000" }, { pageId: dbId }, { pageId: theirs }]) {
+      script = [draw(input), say("No.")];
+      expect(cardsOf(await ask(member, "a calendar"))).toEqual([]);
+      expect(resultsSent()[0]!.error, JSON.stringify(input)).toBe(true);
+      expect(resultsSent()[0]!.content).not.toContain(MONTH);
+    }
+  });
+
+  it("negative: one meant for Private that was refused doesn't come back where others see it", async () => {
+    const parentId = await page(member, "x", { private: true });
+    for (const where of [{ private: true }, { parentId }]) {
+      script = [draw({ ...where, notes: [{ date: "someday", text: "Surgery" }] }), draw({ notes: [{ date: "12", text: "Surgery" }] }), say("No.")];
+      expect(cardsOf(await ask(member, "a private calendar"))).toEqual([]);
+      expect(resultsSent().map((r) => r.content)).toEqual([expect.stringContaining("isn't a date"), PRIVATE_ONLY]);
+      script = [draw({ ...where, notes: [{ date: "someday", text: "Surgery" }] }), draw({ ...where, notes: [{ date: "12", text: "Surgery" }] }), say("Proposed.")];
+      expect(cardsOf(await ask(member, "a private calendar")).map((c) => c.preview["private"])).toEqual([true]);
+    }
+  });
+
+  it("edge case: notes on another weekday than the person said are asked about once in an answer", async () => {
+    const wrong = () => draw({ notes: [{ date: "2027-01-06", text: "Lunch" }] });
+    script = [wrong(), draw({ notes: [{ date: "every Friday", text: "Lunch" }] }), say("Proposed.")];
+    const [card] = cardsOf(await ask(member, "lunch on every Friday in January 2027"));
+    expect(resultsSent()[0]).toMatchObject({ error: true, content: expect.stringContaining("is a Wednesday") });
+    expect(String(card!.input["markdown"]).match(/Lunch/g)).toHaveLength(5);
+    script = [wrong(), wrong(), say("Proposed.")];
+    expect(cardsOf(await ask(member, "not Friday, the 6th"))).toHaveLength(1);
+  });
+
+  it("negative: a note for a Private page that was refused doesn't come back where others see it, until that page is offered", async () => {
+    const pageId = await page(member, "x", { private: true });
+    const first = () => draw({ pageId, notes: [{ date: "someday", text: "Surgery" }] });
+    script = [first(), draw({ notes: [{ date: "12", text: "Surgery" }] }), say("No.")];
+    expect(cardsOf(await ask(member, "on my calendar", { pageId }))).toEqual([]);
+    script = [first(), draw({ pageId, notes: [{ date: "12", text: "Surgery" }] }), draw({ month: "2027-02" }), say("Proposed.")];
+    expect(cardsOf(await ask(member, "on my calendar, and one for February", { pageId })).map((c) => c.tool)).toEqual(["edit_page", "create_page"]);
+    // A page that others see holds nothing back.
+    const shared = await page(member, "x");
+    script = [draw({ pageId: shared, notes: [{ date: "someday", text: "Lunch" }] }), draw({ notes: [{ date: "12", text: "Lunch" }] }), say("Proposed.")];
+    expect(cardsOf(await ask(member, "a calendar", { pageId: shared }))).toHaveLength(1);
+  });
+
+  it("edge case: whatever a note says stays in its day's cell, and the same once read back", async () => {
+    const texts = ["a \\\\| b", "x\\\\", "[a", "z ` q](http://e.test)", "**b", "$5 and", "$6 ==c", "<u>d", "| e |", "`f", "**g** [h](https://h.test)"];
+    script = [draw({ notes: texts.map((text) => ({ date: "12", text })) }), say("Proposed.")];
+    const [card] = cardsOf(await ask(member, "a calendar with these"));
+    const { pageId } = (await apply(card!)).json() as { pageId: string };
+    const { markdown } = await read(member, pageId);
+    const week = cellsOf(markdown.split("\n").find((l) => l.startsWith("| 10 "))!).map((c) => c.trim());
+    expect(week).toHaveLength(7);
+    expect([week[3], week[6]]).toEqual(["13", "16"]);
+    const lines = week[2]!.split("<br>");
+    expect(lines).toHaveLength(texts.length + 1);
+    expect(lines.at(-1)).toBe("**g** [h](https://h.test)");
+    script = [draw({ pageId }), say("Proposed.")];
+    const [again] = cardsOf(await ask(member, "draw it again", { pageId }));
+    expect((await apply(again!)).statusCode).toBe(200);
+    expect((await read(member, pageId)).markdown).toBe(markdown);
+  });
+
+  it("negative: one for a page that is only proposed is told to be a page of its own", async () => {
+    script = [use(call("create_page", { title: "2027", markdown: "The calendars of the year, month by month.\n\nWith holidays." })), draw({ pageId: "pr_1", months: 2 }), draw({ title: "Calendars", months: 2 }), say("Proposed.")];
+    expect(cardsOf(await ask(member, "calendars for January and February on one page")).map((c) => c.preview["title"])).toEqual(["2027", "Calendars"]);
+    expect(resultsSent()[1]).toMatchObject({ error: true, content: expect.stringContaining("only proposed") });
+  });
+
+  it("edge case: wrong weekdays of two calls in one round both go back", async () => {
+    const two = (...dates: string[]) => use(...dates.map((date) => call("add_calendar", { month: date.slice(0, 7), notes: [{ date, text: "Lunch" }] })));
+    script = [two("2027-01-06", "2027-02-03"), two("2027-01-08", "2027-02-05"), say("Proposed.")];
+    expect(cardsOf(await ask(member, "lunch on Fridays in January and February"))).toHaveLength(2);
+    expect(resultsSent().slice(0, 2).every((res) => res.error)).toBe(true);
+  });
+
+  it("edge case: a page that changed after the calendar was drawn isn't overwritten", async () => {
+    const pageId = await page(member, OLD, { title: MONTH });
+    script = [draw({ pageId }), say("Proposed.")];
+    const [card] = cardsOf(await ask(member, "draw it again", { pageId }));
+    expect((await apply(card!)).statusCode).toBe(200);
+    expect((await apply(card!)).statusCode).toBe(409);
+  });
+
+  it("edge case: two in one round are two cards, and one can go inside a page of the same answer", async () => {
+    script = [use(call("create_page", { title: "Plans", markdown: "What we plan this year.\n\nMonth by month." })), use(call("add_calendar", { month: "2027-01", parentId: "pr_1" }), call("add_calendar", { month: "2027-02", parentId: "pr_1" })), say("Proposed.")];
+    const res = await member.call("POST", "/api/ai/chat", { chatId: chatId(), pageId: null, messages: [{ role: "user", text: "a page Plans with calendars for January and February inside it" }] }, { [SHOWS_HEADER]: "family" });
+    expect(cardsOf(res).map((c) => [c.preview["title"], (c.preview["parent"] as { title: string } | null)?.title])).toEqual([["Plans", undefined], [MONTH, "Plans"], ["February 2027", "Plans"]]);
   });
 });

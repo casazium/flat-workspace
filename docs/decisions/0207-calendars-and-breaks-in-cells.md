@@ -44,4 +44,4 @@ Without a year, this year's month and the next one's pass, and last year's where
 
 - **Telling the model in every request which day each month begins on.** It costs every question a few words for the sake of a few, and small models work the rest out wrong even so.
 - **Moving the cells to the right places ourselves.** The dates would be right, and "MLK Day" would stay beside the 23rd.
-- **A list of holidays of our own.** They differ by country and change; it can come later if people ask for it.
+- **A list of holidays of our own.** They differ by country and change. Those of the United States came after all, in [0208](0208-calendars-drawn-by-the-app.md).
