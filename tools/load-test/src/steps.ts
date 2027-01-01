@@ -1,7 +1,7 @@
 import type { Answer, Ask } from "./crowd.ts";
 import { merge } from "./crowd.ts";
 import { LIMITS, percentile, TIMED, verdict, type Measured, type Timed, type Verdict } from "./numbers.ts";
-import type { Lately, Share } from "./recorder.ts";
+import { KIND_MS, type Lately, type Share } from "./recorder.ts";
 import type { Team } from "./teams.ts";
 import type { Usage } from "./usage.ts";
 
@@ -46,6 +46,18 @@ function trouble(lately: Lately): string | null {
   }
   return null;
 }
+/** What was late or failed in the last half minute, so that whoever reads it knows where to look. */
+function lateOnes({ kinds, trouble }: Lately): string {
+  const late = TIMED.flatMap((what) => {
+    const kind = kinds[what];
+    if (kind === undefined || kind.late === 0) return [];
+    const failed = kind.failed === 0 ? "" : ` (${kind.failed} failed)`;
+    return `${what} ${kind.late} of ${kind.of}${failed}${kind.slowest === 0 ? "" : `, the slowest ${kind.slowest} ms`}`;
+  });
+  const people = Object.entries(trouble).map(([why, n]) => `${n} ${n === 1 ? "person" : "people"}: ${why}`);
+  const all = [...late, ...people];
+  return all.length === 0 ? "" : `. In the last ${KIND_MS / 1_000} seconds: ${all.join("; ")}`;
+}
 /** A careful run that ended before its time. What was measured until then has been told. */
 export class Stopped extends Error {}
 
@@ -70,7 +82,7 @@ export async function steps({ teams, sizes, threads, arriveMs, settleMs, measure
       await wait(Math.min(left, LOOK_MS));
       const { lately, errors } = merge((await Promise.all(threads.map((thread) => thread({ ask: "look" })))).filter((a) => a !== null));
       const wrong = trouble(lately);
-      if (wrong !== null) throw new Stopped(`stopped with ${there} teams: ${wrong}${errors.length === 0 ? "" : ` (${errors.join("; ")})`}`);
+      if (wrong !== null) throw new Stopped(`stopped with ${there} teams: ${wrong}${lateOnes(lately)}${errors.length === 0 ? "" : ` (${errors.join("; ")})`}`);
     }
   };
   try {

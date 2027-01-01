@@ -7,7 +7,7 @@ import type { Team } from "./teams.ts";
 const teams = Array.from({ length: 10 }, (_, i) => ({ workspaceId: `w${i}`, people: [1, 2, 3, 4, 5] }) as unknown as Team);
 const many = (ms: number) => Array.from({ length: 30 }, () => ms);
 
-const QUIET = { late: 0, of: 0, kinds: {} };
+const QUIET = { late: 0, of: 0, kinds: {}, trouble: {} };
 
 /** A thread whose people save in `savedMs(people)`, and of whom `here(people)` are there. */
 function thread(savedMs: (people: number) => number, here = (people: number) => people): { thread: Thread; asked: Ask[] } {
@@ -54,7 +54,7 @@ function looking(...says: Array<[late: number, of: number]>): { thread: Thread; 
       asked.push(ask.ask);
       if (ask.ask !== "look") return rest(ask);
       const [late, of] = says.length > 1 ? says.shift()! : says[0]!;
-      return { measured: nothing(), here: 0, errors: late > 0 ? ["took over 30000 ms"] : [], lately: { late, of, kinds: {} } };
+      return { measured: nothing(), here: 0, errors: late > 0 ? ["took over 30000 ms"] : [], lately: { late, of, kinds: {}, trouble: {} } };
     },
   };
 }
@@ -70,10 +70,18 @@ describe("negative", () => {
   });
   it("a careful run stops when one kind of thing goes wrong, however well the rest goes", async () => {
     const says = (late: number, of: number): Thread => async (ask) =>
-      ask.ask === "look" || ask.ask === "stop" ? { measured: nothing(), here: 5, errors: [], lately: { late, of: 500, kinds: { cellSeen: { late: 0, of: 480 }, open: { late, of } } } } : null;
-    await expect(steps(options([says(2, 6), says(2, 6)], [1], { careful: true }))).rejects.toThrow("stopped with 1 teams: open: 4 of the last 12 were late or failed");
+      ask.ask === "look" || ask.ask === "stop" ? { measured: nothing(), here: 5, errors: [], lately: { late, of: 500, kinds: { cellSeen: { late: 0, of: 480, failed: 0, slowest: 0 }, open: { late, of, failed: late, slowest: 0 } }, trouble: {} } } : null;
+    await expect(steps(options([says(2, 6), says(2, 6)], [1], { careful: true }))).rejects.toThrow(new Stopped("stopped with 1 teams: open: 4 of the last 12 were late or failed. In the last 30 seconds: open 4 of 12 (4 failed)"));
     expect(await steps(options([says(1, 1), says(1, 1)], [1], { careful: true }))).toHaveLength(1);
     expect(await steps(options([says(3, 12)], [1], { careful: true }))).toHaveLength(1);
+  });
+  it("says everything that was late, from every thread, and how many people lost the rows", async () => {
+    const says = (longest: number, trouble: Record<string, number>): Thread => async (ask) =>
+      ask.ask === "look" ? { measured: nothing(), here: 5, errors: [], lately: { late: 4, of: 10, kinds: { cell: { late: 0, of: 3, failed: 0, slowest: 0 }, cellSeen: { late: 3, of: 6, failed: 1, slowest: longest }, search: { late: 1, of: 1, failed: 0, slowest: 1_500 } }, trouble } } : null;
+    const threads = [says(2_400, { "rows dropped": 1 }), says(3_100, { "rows dropped": 1, "rows refused (429)": 1 })];
+    await expect(steps(options(threads, [2], { careful: true }))).rejects.toThrow(
+      new Stopped("stopped with 2 teams: 8 of the last 20 things were late or failed. In the last 30 seconds: cellSeen 6 of 12 (2 failed), the slowest 3100 ms; search 2 of 2, the slowest 1500 ms; 2 people: rows dropped; 1 person: rows refused (429)"),
+    );
   });
   it("stops watching the server when it stops early, or the program would never end", async () => {
     let watching = 0;

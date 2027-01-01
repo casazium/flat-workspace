@@ -71,6 +71,6 @@ Only on staging, never production, at a time its people have agreed to, and well
    It says how many workspaces and accounts went: 10 and 50.
 6. **Look again** as in step 2.
 
-`--careful yes` makes the run watch itself. Every two seconds it looks at what was late or failed: five things and more than a tenth in the last ten seconds, or three of one kind and more than a quarter in the last thirty. Then it sends everyone away, which takes a few seconds, and says why. A pause of two or three seconds on the server can be enough. Ctrl+C ends a run at once too.
+`--careful yes` makes the run watch itself. Every two seconds it looks at what was late or failed: five things and more than a tenth in the last ten seconds, or three of one kind and more than a quarter in the last thirty. Then it sends everyone away, which takes a few seconds, and says why: what was late or failed, how late, and how many people lost the rows. A pause of two or three seconds on the server can be enough. Ctrl+C ends a run at once too.
 
 `make` and `remove` refuse unless `--site` is that server's own `PUBLIC_URL`, and only touch workspaces and accounts that carry the load test's mark. Made-up people are signed in for 12 hours, and nothing emails them.
