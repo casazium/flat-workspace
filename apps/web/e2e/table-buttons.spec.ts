@@ -110,6 +110,13 @@ test.describe("positive", () => {
     await owner.keyboard.press("Enter");
     await owner.keyboard.type("ee");
     await both([[...GRID, ["", "ee"]]]);
+    // Chosen by mouse or finger, which leaves the page the keyboard and the table its buttons.
+    await owner.keyboard.press("Enter");
+    await owner.keyboard.type("/below");
+    await owner.getByRole("option", { name: "Insert row below" }).click();
+    await both([[...GRID, ["", "ee"], ["", ""]]]);
+    await expect(owner.getByRole("button", { name: "Row 4", exact: true })).toBeVisible();
+    await expect(owner.getByRole("button", { name: "Add a column" })).toBeVisible();
   });
 });
 
