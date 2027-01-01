@@ -34,7 +34,7 @@ describe("positive", () => {
     r.begin("cell").done(1_001);
     r.begin("open").fail("x");
     for (let i = 0; i < 7; i++) r.note("rows refused (429)", "a");
-    expect(r.lately()).toEqual({ late: 3, of: 4, kinds: { cell: { late: 1, of: 2, longest: 1_001 }, open: { late: 1, of: 1, longest: 0 } }, trouble: { "rows refused (429)": 1 } });
+    expect(r.lately()).toEqual({ late: 3, of: 4, kinds: { cell: { late: 1, of: 2, failed: 0, slowest: 1_001 }, open: { late: 1, of: 1, failed: 1, slowest: 0 } }, trouble: { "rows refused (429)": 1 } });
     r.note("rows dropped", "b");
     r.note("rows dropped", "c");
     expect(r.lately()).toMatchObject({ late: 5, trouble: { "rows refused (429)": 1, "rows dropped": 2 } });
@@ -44,7 +44,7 @@ describe("positive", () => {
     vi.advanceTimersByTime(1_000);
     expect(r.lately()).toEqual({ late: 0, of: 0, kinds: {}, trouble: {} });
     vi.advanceTimersByTime(1);
-    const stuck = { late: 1, of: 1, kinds: { saved: { late: 1, of: 1, longest: 1_001 } }, trouble: {} };
+    const stuck = { late: 1, of: 1, kinds: { saved: { late: 1, of: 1, failed: 0, slowest: 1_001 } }, trouble: {} };
     expect(r.lately()).toEqual(stuck);
     a.done();
     expect(r.lately()).toEqual(stuck);
@@ -73,24 +73,24 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
-  it("counts a person's newest trouble only, and how long a failure took to fail", () => {
+  it("counts a person's newest trouble only, and calls slow neither what failed nor what was on time", () => {
     r.note("rows refused (429)", "a");
     r.note("rows dropped", "a");
     const slow = r.begin("search");
     vi.advanceTimersByTime(400);
     slow.fail("x");
-    r.begin("search").done(20);
-    expect(r.lately()).toEqual({ late: 2, of: 3, kinds: { search: { late: 1, of: 2, longest: 400 } }, trouble: { "rows dropped": 1 } });
+    r.begin("search").done(990);
+    expect(r.lately()).toEqual({ late: 2, of: 3, kinds: { search: { late: 1, of: 2, failed: 1, slowest: 0 } }, trouble: { "rows dropped": 1 } });
   });
   it("lately forgets after ten seconds, and a kind after thirty, and leaves out what was given up", () => {
     r.begin("cell").fail("x");
     r.begin("cell").cancel();
     r.note("x", "a");
-    const kinds = { cell: { late: 1, of: 1, longest: 0 } };
+    const kinds = { cell: { late: 1, of: 1, failed: 1, slowest: 0 } };
     vi.advanceTimersByTime(LATELY_MS - 1);
     expect(r.lately()).toEqual({ late: 2, of: 2, kinds, trouble: { x: 1 } });
     vi.advanceTimersByTime(1);
-    expect(r.lately()).toEqual({ late: 0, of: 0, kinds, trouble: {} });
+    expect(r.lately()).toEqual({ late: 0, of: 0, kinds, trouble: { x: 1 } });
     vi.advanceTimersByTime(KIND_MS - LATELY_MS);
     expect(r.lately()).toEqual({ late: 0, of: 0, kinds: {}, trouble: {} });
   });

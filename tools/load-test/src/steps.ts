@@ -1,7 +1,7 @@
 import type { Answer, Ask } from "./crowd.ts";
 import { merge } from "./crowd.ts";
 import { LIMITS, percentile, TIMED, verdict, type Measured, type Timed, type Verdict } from "./numbers.ts";
-import type { Lately, Share } from "./recorder.ts";
+import { KIND_MS, type Lately, type Share } from "./recorder.ts";
 import type { Team } from "./teams.ts";
 import type { Usage } from "./usage.ts";
 
@@ -46,11 +46,17 @@ function trouble(lately: Lately): string | null {
   }
   return null;
 }
-/** What was late in the last half minute, and how late, so that whoever reads it knows where to look. */
+/** What was late or failed in the last half minute, so that whoever reads it knows where to look. */
 function lateOnes({ kinds, trouble }: Lately): string {
-  const late = TIMED.flatMap((what) => (kinds[what] === undefined || kinds[what].late === 0 ? [] : `${what} ${kinds[what].late} of ${kinds[what].of}, up to ${kinds[what].longest} ms`));
+  const late = TIMED.flatMap((what) => {
+    const kind = kinds[what];
+    if (kind === undefined || kind.late === 0) return [];
+    const failed = kind.failed === 0 ? "" : ` (${kind.failed} failed)`;
+    return `${what} ${kind.late} of ${kind.of}${failed}${kind.slowest === 0 ? "" : `, the slowest ${kind.slowest} ms`}`;
+  });
   const people = Object.entries(trouble).map(([why, n]) => `${n} ${n === 1 ? "person" : "people"}: ${why}`);
-  return [...late, ...people].map((part) => `; ${part}`).join("");
+  const all = [...late, ...people];
+  return all.length === 0 ? "" : `. In the last ${KIND_MS / 1_000} seconds: ${all.join("; ")}`;
 }
 /** A careful run that ended before its time. What was measured until then has been told. */
 export class Stopped extends Error {}

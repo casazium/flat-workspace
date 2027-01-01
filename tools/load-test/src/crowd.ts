@@ -99,7 +99,7 @@ export const merge = (answers: readonly Answer[]): Answer => ({
     kinds: Object.fromEntries(
       TIMED.flatMap((what) => {
         const shares = answers.flatMap((a) => a.lately.kinds[what] ?? []);
-        return shares.length === 0 ? [] : [[what, { ...sum(shares), longest: Math.max(...shares.map((s) => s.longest)) }]];
+        return shares.length === 0 ? [] : [[what, { ...sum(shares), failed: shares.reduce((n, s) => n + s.failed, 0), slowest: Math.max(...shares.map((s) => s.slowest)) }]];
       }),
     ),
     trouble: counts(answers.map((a) => a.lately.trouble)),

@@ -70,17 +70,17 @@ describe("negative", () => {
   });
   it("a careful run stops when one kind of thing goes wrong, however well the rest goes", async () => {
     const says = (late: number, of: number): Thread => async (ask) =>
-      ask.ask === "look" || ask.ask === "stop" ? { measured: nothing(), here: 5, errors: [], lately: { late, of: 500, kinds: { cellSeen: { late: 0, of: 480, longest: 90 }, open: { late, of, longest: 2_000 + late } }, trouble: {} } } : null;
-    await expect(steps(options([says(2, 6), says(2, 6)], [1], { careful: true }))).rejects.toThrow(new Stopped("stopped with 1 teams: open: 4 of the last 12 were late or failed; open 4 of 12, up to 2002 ms"));
+      ask.ask === "look" || ask.ask === "stop" ? { measured: nothing(), here: 5, errors: [], lately: { late, of: 500, kinds: { cellSeen: { late: 0, of: 480, failed: 0, slowest: 0 }, open: { late, of, failed: late, slowest: 0 } }, trouble: {} } } : null;
+    await expect(steps(options([says(2, 6), says(2, 6)], [1], { careful: true }))).rejects.toThrow(new Stopped("stopped with 1 teams: open: 4 of the last 12 were late or failed. In the last 30 seconds: open 4 of 12 (4 failed)"));
     expect(await steps(options([says(1, 1), says(1, 1)], [1], { careful: true }))).toHaveLength(1);
     expect(await steps(options([says(3, 12)], [1], { careful: true }))).toHaveLength(1);
   });
   it("says everything that was late, from every thread, and how many people lost the rows", async () => {
     const says = (longest: number, trouble: Record<string, number>): Thread => async (ask) =>
-      ask.ask === "look" ? { measured: nothing(), here: 5, errors: [], lately: { late: 4, of: 10, kinds: { cell: { late: 0, of: 3, longest: 80 }, cellSeen: { late: 3, of: 6, longest }, search: { late: 1, of: 1, longest: 1_500 } }, trouble } } : null;
+      ask.ask === "look" ? { measured: nothing(), here: 5, errors: [], lately: { late: 4, of: 10, kinds: { cell: { late: 0, of: 3, failed: 0, slowest: 0 }, cellSeen: { late: 3, of: 6, failed: 1, slowest: longest }, search: { late: 1, of: 1, failed: 0, slowest: 1_500 } }, trouble } } : null;
     const threads = [says(2_400, { "rows dropped": 1 }), says(3_100, { "rows dropped": 1, "rows refused (429)": 1 })];
     await expect(steps(options(threads, [2], { careful: true }))).rejects.toThrow(
-      new Stopped("stopped with 2 teams: 8 of the last 20 things were late or failed; cellSeen 6 of 12, up to 3100 ms; search 2 of 2, up to 1500 ms; 2 people: rows dropped; 1 person: rows refused (429)"),
+      new Stopped("stopped with 2 teams: 8 of the last 20 things were late or failed. In the last 30 seconds: cellSeen 6 of 12 (2 failed), the slowest 3100 ms; search 2 of 2, the slowest 1500 ms; 2 people: rows dropped; 1 person: rows refused (429)"),
     );
   });
   it("stops watching the server when it stops early, or the program would never end", async () => {
