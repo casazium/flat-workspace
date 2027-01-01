@@ -467,7 +467,7 @@ describe("edge cases", () => {
   it("retries a first measure that fails, as when PowerSync hasn't made its tables yet, until one succeeds", async () => {
     // The storage's first query fails, as it does before PowerSync's first start has made powersync.sync_rules.
     let calls = 0;
-    const early = { query: (...args: Parameters<pg.Pool["query"]>) => (calls++ === 0 ? Promise.reject(new Error('relation "powersync.sync_rules" does not exist')) : storage.query(...args)) } as unknown as pg.Pool;
+    const early = { query: (...args: Parameters<pg.Pool["query"]>) => (calls++ === 0 ? Promise.reject(new Error('relation "powersync.sync_rules" does not exist')) : storage.query(...args)), connect: () => storage.connect() } as unknown as pg.Pool;
     const { timer, scheduled } = recordingTimer();
     const { errors, log } = silentLog();
     const jobs = startStorageJobs(app, early, { log, timer });

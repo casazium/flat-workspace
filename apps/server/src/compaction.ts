@@ -94,13 +94,34 @@ export const STARTUP_TRIES = 60;
 const LOCK = "hashtext('flat-workspace.defragment')";
 
 /**
+ * This module signs in as PowerSync's storage role, which plans without hash joins (decision 0209). The measure joins
+ * every operation to its bucket's figures, and without one compares each with every bucket. Only `work` gets them back.
+ */
+async function withHashJoins<T>(storage: pg.Pool, work: (client: pg.PoolClient) => Promise<T>): Promise<T> {
+  const client = await storage.connect();
+  try {
+    await client.query("BEGIN READ ONLY");
+    await client.query("SET LOCAL enable_hashjoin = on");
+    const done = await work(client);
+    await client.query("COMMIT");
+    return done;
+  } catch (error) {
+    // A connection that is gone can't roll back; the pool lets go of it, and what failed first is what to tell.
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/**
  * Each bucket's counts under the active sync rules, from PowerSync's storage. A row is live when its latest operation
  * is a PUT; compaction turns earlier ones into MOVEs, which have no row.
  */
 export async function measureBuckets(storage: pg.Pool, only?: readonly string[]): Promise<BucketStats[]> {
   const active = await storage.query<{ id: number }>("SELECT id FROM powersync.sync_rules WHERE state = 'ACTIVE' ORDER BY id DESC LIMIT 1");
   if (active.rowCount === 0) return [];
-  const result = await storage.query<{ bucket: string; operations: string; live_rows: string; stuck: string }>(
+  const result = await withHashJoins(storage, (client) => client.query<{ bucket: string; operations: string; live_rows: string; stuck: string }>(
     `WITH ops AS (
        SELECT bucket_name, op_id, op, table_name, row_id FROM powersync.bucket_data
         WHERE group_id = $1 AND ($2::text[] IS NULL OR bucket_name = ANY($2))
@@ -115,7 +136,7 @@ export async function measureBuckets(storage: pg.Pool, only?: readonly string[])
        FROM ops LEFT JOIN live USING (bucket_name)
       GROUP BY ops.bucket_name ORDER BY ops.bucket_name`,
     [active.rows[0]!.id, only ?? null],
-  );
+  ));
   return result.rows.map((row) => {
     const liveRows = Number(row.live_rows);
     // Without live rows, compaction can fold everything: nothing is stuck.

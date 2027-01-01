@@ -8,12 +8,20 @@ import { migrate } from "./index.ts";
  * start, before PowerSync, as `node packages/db/src/bin.ts powersync` (deploy/staging, deploy/coolify).
  *
  * It migrates first, so the publication lists every synced table before PowerSync's first start: PowerSync copies
- * tables only then, or when its streams change. Every step can run again; a second run changes only the passwords.
+ * tables only then, or when its streams change. Every step can run again; a second run changes only the passwords,
+ * and gives a storage role made earlier its settings.
  */
 
 export const POWERSYNC_ROLE = "powersync_role";
 export const STORAGE_ROLE = "powersync_storage";
 export const STORAGE_DATABASE = "powersync_storage";
+/**
+ * How Postgres plans the storage role's queries (decision 0209). For every change, for everyone who has the app open,
+ * PowerSync reads the newest entries of their few buckets, which an index finds at once. It names the buckets in a JSON
+ * list, which Postgres takes for 100 long ones, so it read the whole history of every workspace and joined that instead.
+ * Without these two joins it goes by the index. JIT, which compiles what looks expensive, would take longer than the query.
+ */
+export const STORAGE_SETTINGS = { enable_hashjoin: "off", enable_mergejoin: "off", jit: "off" } as const;
 /** Deployments generate these (openssl rand -hex 32, or Coolify's SERVICE_PASSWORD_*): short ones are a mistake. */
 export const MIN_PASSWORD_LENGTH = 24;
 
@@ -72,6 +80,8 @@ export async function setUpPowerSync(pool: pg.Pool, setup: PowerSyncSetup): Prom
         const storage = await client.query("SELECT 1 FROM pg_roles WHERE rolname = $1", [storageRole]);
         const verb = storage.rowCount === 0 ? "CREATE" : "ALTER";
         await client.query((await client.query<{ sql: string }>(`SELECT format('${verb} ROLE %I WITH LOGIN PASSWORD %L', $1::text, $2::text) AS sql`, [storageRole, storagePassword])).rows[0]!.sql);
+        // They hold from the role's next login: PowerSync starts after this.
+        for (const [name, value] of Object.entries(STORAGE_SETTINGS)) await client.query(`ALTER ROLE ${storageRole} SET ${name} = ${value}`);
         await client.query("COMMIT");
       } catch (error) {
         await client.query("ROLLBACK");

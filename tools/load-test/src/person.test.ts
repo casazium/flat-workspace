@@ -132,19 +132,26 @@ describe("negative", () => {
     await crowd.stop();
   });
   it("leaves a server that hangs at once, and asks it for nothing more", async () => {
-    const crowd = new Crowd({ site: site.url, seed: 1, restMs: [1, 10], keyMs: 0, giveUpMs: 30_000 });
+    // What is asked, not what arrives: a request sent just before they leave can reach the server just after.
+    let asked = 0;
+    const fetcher: typeof fetch = (url, init) => {
+      if (init?.signal?.aborted !== true) asked++;
+      return fetch(url, init);
+    };
+    const crowd = new Crowd({ site: site.url, seed: 1, restMs: [1, 10], keyMs: 0, giveUpMs: 30_000, fetcher });
     crowd.add([team], 0);
     await until(() => crowd.here === 3, "all three");
     for (const path of ["/", "/api/account", "/api/sync/upload", "/api/search", "/api/session/token", "/api/powersync/token"]) site.hung.add(path);
     const before = site.requests.length;
     await until(() => site.requests.slice(before).filter((r) => site.hung.has(r.path)).length >= 2, "people waiting on it");
+    const then = asked;
+    expect(then).toBeGreaterThan(0);
     const began = performance.now();
     await crowd.stop();
     expect(performance.now() - began).toBeLessThan(1_000);
-    const then = site.requests.length;
     site.hung.clear();
     await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(site.requests.length).toBe(then);
+    expect(asked).toBe(then);
   });
   it("gives up opening the app halfway when it's told to leave", async () => {
     const leaving = new AbortController();
