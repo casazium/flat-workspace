@@ -126,9 +126,10 @@ export async function makeTeams({ pool, secret, secure, teams, size = SIZE }: Ma
 
 /**
  * Deletes every marked workspace and account, and nothing else. Says how many of each. A workspace must also have only
- * made-up people in it: an id can be chosen by whoever makes a workspace, and someone real may have been invited.
+ * made-up people in it: an id can be chosen by whoever makes a workspace, and someone real may have been invited. Such a
+ * workspace is kept, with its made-up people, so that it doesn't lose its owner, and is counted as kept.
  */
-export async function removeTeams(pool: pg.Pool): Promise<{ workspaces: number; people: number }> {
+export async function removeTeams(pool: pg.Pool): Promise<{ workspaces: number; people: number; kept: number }> {
   // starts_with and right, not LIKE, whose underscores match anything.
   let workspaces = 0;
   for (;;) {
@@ -142,6 +143,8 @@ export async function removeTeams(pool: pg.Pool): Promise<{ workspaces: number; 
     if (gone.rowCount === 0) break;
     workspaces += gone.rowCount ?? 0;
   }
-  const people = await pool.query(`DELETE FROM auth."user" WHERE right(email, length($1)) = $1 AND starts_with(id, 'u_loadtest_')`, [MARK_EMAIL]);
-  return { workspaces, people: people.rowCount ?? 0 };
+  const people = await pool.query(`DELETE FROM auth."user" WHERE right(email, length($1)) = $1 AND starts_with(id, 'u_loadtest_')
+      AND NOT EXISTS (SELECT 1 FROM app.workspace_member m WHERE m.user_id = auth."user".id)`, [MARK_EMAIL]);
+  const kept = await pool.query<{ n: number }>("SELECT count(*)::int AS n FROM app.workspace WHERE starts_with(id, $1)", [MARK]);
+  return { workspaces, people: people.rowCount ?? 0, kept: kept.rows[0]!.n };
 }

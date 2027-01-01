@@ -43,6 +43,10 @@ describe("positive", () => {
     expect(await run(["remove", "--site", SITE], w)).toBe(0);
     expect(w.said.at(-1)).toBe("removed 1 workspaces and 5 accounts");
     expect(await workspaces()).toBe(0);
+    await db.pool.query("INSERT INTO app.workspace (id, name) VALUES ('w_loadtest_empty', 'x')");
+    await run(["remove", "--site", SITE], w);
+    expect(w.said.at(-1)).toMatch(/^kept 1 workspaces/);
+    await db.pool.query("DELETE FROM app.workspace");
   });
   it("runs the steps, shows the table, and keeps the numbers", async () => {
     const waited: number[] = [];

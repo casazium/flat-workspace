@@ -1,3 +1,4 @@
+import { LIMITS } from "./numbers.ts";
 import type { Attempt, Recorder } from "./recorder.ts";
 
 /**
@@ -36,10 +37,12 @@ export class Board {
     attempt.done(now - attempt.at);
   }
 
-  /** Someone closed the app or the page: nothing is expected of them any more. */
-  gone(person: string): void {
+  /** Someone closed the app or the page: nothing more is expected of them, but what was already late was late. */
+  gone(person: string, now = performance.now()): void {
     for (const [key, item] of this.up) {
-      item.waiting.get(person)?.cancel();
+      const attempt = item.waiting.get(person);
+      if (attempt !== undefined && now - attempt.at > LIMITS[this.what]) attempt.fail("late, and they left");
+      else attempt?.cancel();
       item.waiting.delete(person);
       if (item.waiting.size === 0) this.drop(key);
     }

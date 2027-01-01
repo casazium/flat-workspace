@@ -31,7 +31,7 @@ describe("positive", () => {
   });
   it("takes them away again, and says how many", async () => {
     await make(2);
-    expect(await removeTeams(pool)).toEqual({ workspaces: 2, people: 4 });
+    expect(await removeTeams(pool)).toEqual({ workspaces: 2, people: 4, kept: 0 });
     expect(await count("app.page")).toBe(0);
     expect(await count('auth."session"')).toBe(0);
   });
@@ -74,15 +74,15 @@ describe("edge cases", () => {
     await pool.query(`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES ('u_real', '', 'real@example.com', true)`);
     await pool.query("INSERT INTO app.workspace_member (workspace_id, user_id, role) VALUES ($1, 'u_real', 'guest')", [team!.workspaceId]);
     await pool.query("INSERT INTO app.workspace (id, name) VALUES ('w_loadtest_empty', 'x')");
-    expect(await removeTeams(pool)).toEqual({ workspaces: 0, people: 2 });
-    expect(await count("app.workspace")).toBe(2);
+    expect(await removeTeams(pool)).toEqual({ workspaces: 0, people: 0, kept: 2 });
+    expect(await count("app.workspace_member WHERE workspace_id = $1 AND role = 'owner'", [team!.workspaceId])).toBe(1);
     await pool.query("DELETE FROM app.workspace");
     await pool.query('DELETE FROM auth."user"');
   });
   it("removes more than it takes at a time, and nothing when there's nothing", async () => {
     await make(21, { people: 1, pages: 1, blocks: 1, rows: 0 });
-    expect(await removeTeams(pool)).toEqual({ workspaces: 21, people: 21 });
-    expect(await removeTeams(pool)).toEqual({ workspaces: 0, people: 0 });
+    expect(await removeTeams(pool)).toEqual({ workspaces: 21, people: 21, kept: 0 });
+    expect(await removeTeams(pool)).toEqual({ workspaces: 0, people: 0, kept: 0 });
   });
   it("marks every workspace and address, and uses a plain cookie without HTTPS", async () => {
     const [team] = await makeTeams({ pool, secret: "s", secure: false, teams: 1, size: SMALL });

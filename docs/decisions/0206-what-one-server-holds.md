@@ -13,11 +13,11 @@ Nobody had measured how many people one server can take. The sizes in [productio
 
 **A load test of our own, in `tools/load-test`.** Simulated teams of five use a whole copy of the stack as the web app does: they open it, type in the same pages, change cells, open pages, search and reload. It adds teams until something takes too long or fails. [Its README](../../tools/load-test/README.md) says what people do, what counts as too slow, and how to run it. It adds no package from outside.
 
-**One server as it ships is good for about 190 people with the app open at the same moment,** on 2 processors, and more processors don't raise that. Plan for the next step at about 150.
+**One server as it ships is good for about 190 people with the app open at the same moment,** on 2 processors. What stops it there isn't the processors, so more of them shouldn't raise it. Plan for the next step at about 150.
 
 ## What was measured
 
-On one computer, with every container held to the same processors, 40 seconds a step. Each time is the slowest twentieth's in milliseconds.
+On one computer, with every container held to the same processors, 40 seconds a step after a first, small one. Each time is the slowest twentieth's in milliseconds.
 
 **As it ships, on 2 processors:**
 
@@ -43,11 +43,11 @@ On one computer, with every container held to the same processors, 40 seconds a 
 
 What ran out, in order:
 
-1. **PowerSync's own limit of 200 open apps for each process.** It is fixed in its code for the connection our web app uses. The server had a third of its processors left.
-2. **Postgres's 100 connections,** once there are more PowerSync processes, each with a pool of its own. In a first try without raising it, 300 people got errors.
-3. **The processors, half of them taken by Postgres.** With its history kept in Postgres, PowerSync has every open app look up again what it may see whenever anything synced changes, in any workspace. The work grows with the people there *times* how much they change, so twice the processors didn't carry twice the people.
+1. **PowerSync's own limit of 200 open apps for each process.** It is fixed in its code for the connection our web app uses. The server had a third of its processors left. We didn't run this setup on 4 processors.
+2. **Postgres's 100 connections,** once there are more PowerSync processes, each with a pool of its own. In a first, shorter try without raising it, 300 people got errors, and Postgres's log said it had no connections left. That run's figures weren't kept.
+3. **The processors, half of them taken by Postgres.** With its history kept in Postgres, PowerSync has every open app look up again what it may see whenever anything synced changes, in any workspace. So the work should grow faster than the number of people. Our steps are too coarse to show it: the limit was between 300 and 350 people on 2 processors, and between 550 and 700 on 4.
 
-Memory never ran out: 5 GB at most, 1 GB of it the virus scanner's. The page service and the API together took less than a third of one processor.
+Memory wasn't the limit as it ships: 2.4 GB at most, 1 GB of it the virus scanner's. With six PowerSync processes it came to 5.0 GB, and the computer, with 7.75 GB for all its containers, was by then pushing the scanner's memory out, so the real need is nearer 6 GB. That setup wants a server of 8 GB or more. The page service and the API together took less than a third of one processor.
 
 ## What the numbers don't say
 

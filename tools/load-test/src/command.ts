@@ -93,8 +93,9 @@ export async function run(args: readonly string[], world: World): Promise<number
     try {
       if (command === "make") world.say(JSON.stringify(await makeTeams({ pool, secret: secret!, secure: world.env["NODE_ENV"] === "production", teams })));
       else {
-        const { workspaces, people } = await removeTeams(pool);
+        const { workspaces, people, kept } = await removeTeams(pool);
         world.say(`removed ${workspaces} workspaces and ${people} accounts`);
+        if (kept > 0) world.say(`kept ${kept} workspaces that carry the mark but have someone else in them, or nobody: look at them by hand`);
       }
     } finally {
       await pool.end();

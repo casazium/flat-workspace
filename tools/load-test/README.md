@@ -4,7 +4,7 @@ Simulated teams that use a whole copy of the app, to find how many busy people o
 
 Each team has five people, 30 pages and a database of 200 rows. A person opens the app as a browser does (their account, the workspace's rows, a page), and then, every 5 to 25 seconds, types a few words (45%), changes a cell (25%), opens another page (20%), searches (5%) or reloads the app (5%). That is busier than real people, who mostly read or are away: count them as people working at the same moment, not as people with an account. Chat, files and imports aren't in it. People rest after each thing is done, so a server that slows down also gets less to do: the limit it finds is where waiting starts, not where the server falls over.
 
-Teams are added in steps. A step is **too much** when the slowest twentieth of anything takes longer than its limit (`LIMITS` in `src/numbers.ts`), more than one in a hundred of anything fails, or a tenth of the people can't keep the app open. The run ends there.
+Teams are added in steps. A step is **too much** when the slowest twentieth of anything takes longer than its limit (`LIMITS` in `src/numbers.ts`), more than one in a hundred of anything fails (one failure alone may be chance, and doesn't count), or a tenth of the people can't keep the app open. The run ends there.
 
 ## On your own computer
 

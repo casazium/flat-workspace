@@ -54,6 +54,13 @@ describe("edge cases", () => {
     vi.advanceTimersByTime(1_000);
     expect((await recorder.stop()).failed).toEqual({ cellSeen: 1 });
   });
+  it("still counts what was already late when someone left", async () => {
+    const at = performance.now();
+    board.put("k", ["a", "b"], at);
+    board.gone("a", at + 2_000);
+    board.gone("b", at + 2_001);
+    expect(await recorder.stop()).toMatchObject({ failed: { cellSeen: 1 }, notes: { "cellSeen: late, and they left": 1 } });
+  });
   it("puts up nothing for nobody, and counts a second sighting once", async () => {
     board.put("k", []);
     expect(board.keys).toEqual([]);
