@@ -25,8 +25,10 @@ export class Attempt {
 export const LATELY_MS = 10_000;
 export const KIND_MS = 30_000;
 export type Share = { late: number; of: number };
-/** How much went on a moment ago, and how much of it was late or failed. */
-export type Lately = Share & { kinds: Partial<Record<Timed, Share>> };
+/** One kind of thing, and the longest any of it took or has been going, in milliseconds. */
+export type Kind = Share & { longest: number };
+/** How much went on a moment ago, and how much of it was late or failed. `trouble` is how many people had each other sort of trouble. */
+export type Lately = Share & { kinds: Partial<Record<Timed, Kind>>; trouble: Record<string, number> };
 
 /**
  * Counts what began while measuring, however late it ends. What began before belongs to people arriving; what is still
@@ -40,9 +42,9 @@ export class Recorder {
   private readonly going = new Set<Attempt>();
   private waiting: (() => void) | null = null;
   /** What ended, measuring or not, and whether it was late. */
-  private ended: Array<{ at: number; late: boolean; what: Timed }> = [];
-  /** When each person last had trouble of another sort: they try again every second, and are one person all the same. */
-  private readonly troubled = new Map<string, number>();
+  private ended: Array<{ at: number; late: boolean; what: Timed; ms: number }> = [];
+  /** When each person last had trouble of another sort, and which: they try again every second, and are one person all the same. */
+  private readonly troubled = new Map<string, { at: number; why: string }>();
 
   start(now = performance.now()): void {
     this.kept = nothing();
@@ -54,7 +56,7 @@ export class Recorder {
   begin(what: Timed, at = performance.now()): Attempt {
     const attempt = new Attempt(what, at, (a, ms, why) => {
       if (!this.going.delete(a)) return;
-      if (ms !== null || why !== null) this.ended.push({ at: performance.now(), late: why !== null || ms! > LIMITS[a.what], what: a.what });
+      if (ms !== null || why !== null) this.ended.push({ at: performance.now(), late: why !== null || ms! > LIMITS[a.what], what: a.what, ms: ms ?? performance.now() - a.at });
       if (this.counts(a)) {
         if (ms !== null) (this.kept.times[a.what] ??= []).push(ms);
         else if (why !== null) this.failed(a.what, why);
@@ -67,7 +69,7 @@ export class Recorder {
 
   /** Something worth telling that isn't a failure by itself: whoever is refused fails to open the app, or is missed. */
   note(why: string, who: string, now = performance.now()): void {
-    this.troubled.set(who, now);
+    this.troubled.set(who, { at: now, why });
     if (now >= this.from && now < this.until) this.kept.notes[why] = (this.kept.notes[why] ?? 0) + 1;
   }
 
@@ -101,17 +103,27 @@ export class Recorder {
       share.of++;
       if (late) share.late++;
     };
-    for (const { at, late, what } of this.ended) {
-      add((kinds[what] ??= { late: 0, of: 0 }), late);
+    const addKind = (what: Timed, late: boolean, ms: number) => {
+      const kind = (kinds[what] ??= { late: 0, of: 0, longest: 0 });
+      add(kind, late);
+      kind.longest = Math.max(kind.longest, Math.round(ms));
+    };
+    for (const { at, late, what, ms } of this.ended) {
+      addKind(what, late, ms);
       if (at > now - LATELY_MS) add(all, late);
     }
     for (const a of this.going) {
       if (now - a.at <= LIMITS[a.what]) continue;
-      add((kinds[a.what] ??= { late: 0, of: 0 }), true);
+      addKind(a.what, true, now - a.at);
       add(all, true);
     }
-    for (const at of this.troubled.values()) if (at > now - LATELY_MS) add(all, true);
-    return { ...all, kinds };
+    const trouble: Lately["trouble"] = {};
+    for (const { at, why } of this.troubled.values()) {
+      if (at <= now - LATELY_MS) continue;
+      add(all, true);
+      trouble[why] = (trouble[why] ?? 0) + 1;
+    }
+    return { ...all, kinds, trouble };
   }
 
   private counts(a: Attempt): boolean {

@@ -46,6 +46,12 @@ function trouble(lately: Lately): string | null {
   }
   return null;
 }
+/** What was late in the last half minute, and how late, so that whoever reads it knows where to look. */
+function lateOnes({ kinds, trouble }: Lately): string {
+  const late = TIMED.flatMap((what) => (kinds[what] === undefined || kinds[what].late === 0 ? [] : `${what} ${kinds[what].late} of ${kinds[what].of}, up to ${kinds[what].longest} ms`));
+  const people = Object.entries(trouble).map(([why, n]) => `${n} ${n === 1 ? "person" : "people"}: ${why}`);
+  return [...late, ...people].map((part) => `; ${part}`).join("");
+}
 /** A careful run that ended before its time. What was measured until then has been told. */
 export class Stopped extends Error {}
 
@@ -70,7 +76,7 @@ export async function steps({ teams, sizes, threads, arriveMs, settleMs, measure
       await wait(Math.min(left, LOOK_MS));
       const { lately, errors } = merge((await Promise.all(threads.map((thread) => thread({ ask: "look" })))).filter((a) => a !== null));
       const wrong = trouble(lately);
-      if (wrong !== null) throw new Stopped(`stopped with ${there} teams: ${wrong}${errors.length === 0 ? "" : ` (${errors.join("; ")})`}`);
+      if (wrong !== null) throw new Stopped(`stopped with ${there} teams: ${wrong}${lateOnes(lately)}${errors.length === 0 ? "" : ` (${errors.join("; ")})`}`);
     }
   };
   try {
