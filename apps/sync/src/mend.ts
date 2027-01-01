@@ -124,8 +124,8 @@ function slotsOf(usual: Mark[] | null, rows: readonly Row[], known: Columns | un
 
 /** A row's cells by slot, for a row the change's author made, or changed unlike the others. */
 function looseCells(cells: readonly Y.XmlElement[], slots: Slot[]): (Y.XmlElement | null)[] {
-  /** The `count` that came or went last, the one furthest to the right first. */
-  const latest = (from: readonly Slot[], count: number) => (count <= 0 ? [] : [...from].reverse().sort((a, b) => b.when - a.when).slice(0, count));
+  /** The `count` that came or went last. */
+  const latest = (from: readonly Slot[], count: number) => (count <= 0 ? [] : [...from].sort((a, b) => b.when - a.when).slice(0, count));
   const columns = slots.filter((slot) => !slot.gone);
   const used = new Set(columns);
   // Too few: its author hadn't seen the columns that came last. Too many: nor those go that went last.

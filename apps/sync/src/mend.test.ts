@@ -128,6 +128,20 @@ describe("positive", () => {
     expect(grid(on.live)).toEqual([["1", "a", "2", "b"], ["1", "c", "2", "d"], ["1", "e", "2", "f"], ["", "x", "", "y"]]);
   });
 
+  it("knows a row that comes with a column has it, and lacks the one its author hadn't seen", () => {
+    const on = setup(AB);
+    const [one, two] = on.people;
+    on.gate.check(edit(one, () => addColumn(0, "1")(one)));
+    on.gate.check(Y.mergeUpdates([addColumn(2, "n"), addRow(3, ["x", "y", "z"])].map((change) => edit(two, () => change(two)))));
+    expect(grid(on.live)).toEqual([["1", "a", "b", "n"], ["1", "c", "d", "n"], ["1", "e", "f", "n"], ["", "x", "y", "z"]]);
+  });
+
+  it("leaves a new row of headers at the top as it is", () => {
+    const on = setup(AB);
+    atOnce(on, addRow(0, ["h", "i"], true), addColumn(2));
+    expect(headers(on.live)).toEqual([[true, true, true], ...[1, 2, 3].map(() => [false, false, false])]);
+  });
+
   it("places the row of someone who hasn't seen two columns go, and keeps the one with words in it", () => {
     const go = (texts: string[]) => {
       const on = setup([["a", "b", "c", "d"], ["e", "f", "g", "h"]]);
