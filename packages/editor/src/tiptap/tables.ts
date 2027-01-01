@@ -1,9 +1,10 @@
 import { Extension } from "@tiptap/core";
-import { Fragment, Slice, type Node as PMNode, type ResolvedPos, type Schema } from "@tiptap/pm/model";
-import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
+import { DOMSerializer, Fragment, Slice, type Node as PMNode, type ResolvedPos, type Schema } from "@tiptap/pm/model";
+import { Plugin, PluginKey, TextSelection, type Selection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { ReplaceAroundStep, ReplaceStep } from "@tiptap/pm/transform";
+import type { EditorView } from "@tiptap/pm/view";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
-import { MAX_FILLED, clipboardParser, forCell } from "./table-html.ts";
+import { CELLS_BEFORE, MAX_FILLED, clipboardParser, forCell } from "./table-html.ts";
 
 /**
  * Keeps tables whole while they're edited (decision 0204). Every row of a table has as many cells as the others: the page
@@ -50,7 +51,8 @@ function cellPos(doc: PMNode, { tablePos, row, column }: Place): number {
 
 const emptyCell = (schema: Schema, like?: PMNode | null): PMNode => schema.nodes["tableCell"]!.create({ header: like?.attrs["header"] === true, align: like?.attrs["align"] ?? null }, schema.nodes["paragraph"]!.create());
 const emptyCells = (schema: Schema, count: number): PMNode[] => Array.from({ length: Math.max(count, 0) }, () => emptyCell(schema));
-const blank = (cell: PMNode): boolean => cell.children.every((p) => p.childCount === 0);
+/** Nothing in it but spaces. */
+const blank = (node: PMNode): boolean => node.textContent.trim() === "" && !node.children.some((p) => (p.inlineContent ? p.children.some((n) => !n.isText && n.type.name !== "hardBreak") : true));
 const widthOf = (table: PMNode): number => table.children.reduce((most, row) => Math.max(most, row.childCount), 0);
 
 /** The table with every row as wide as the widest, and a paragraph in every cell; itself when it is so already. */
@@ -79,6 +81,8 @@ function inTable(slice: Slice): Slice {
   const first = slice.content.firstChild;
   if (first === null || (first.type.name !== "tableRow" && first.type.name !== "tableCell")) return slice;
   const { table, tableRow } = first.type.schema.nodes;
+  // Anything else beside them has no place in a table: ProseMirror finds it one.
+  if (!slice.content.content.every((node) => node.type === first.type)) return slice;
   const inRow = first.type === tableRow;
   return new Slice(Fragment.from(table!.create(null, inRow ? slice.content : tableRow!.create(null, slice.content))), slice.openStart + (inRow ? 1 : 2), slice.openEnd + (inRow ? 1 : 2));
 }
@@ -151,7 +155,16 @@ function putBack(tr: Transaction, step: ReplaceStep, doc: PMNode, map: (pos: num
   const [$from, $to] = [doc.resolve(step.from), doc.resolve(step.to)];
   // ProseMirror takes whole cells or rows out when a selection covers them, so an end can be between two.
   const inside = tableAround($to);
-  if (inside === null || inside !== tableAround($from)) return null;
+  if (inside === null) return null;
+  if (inside !== tableAround($from)) {
+    // From above the table into it: cells before the one it ends in, so that those after it stay in their columns.
+    const [ending, now] = [cellAt($to), cellAt(tr.doc.resolve(map(step.to, 1)))];
+    if (ending === null || now === null || now.column !== 0) return null;
+    const $now = tr.doc.resolve(map(step.to, 1));
+    const more = Math.min(ending.column, widthOf(ending.table) - $now.node(now.cellDepth - 1).childCount);
+    if (more > 0) tr.insert($now.before(now.cellDepth), emptyCells(tr.doc.type.schema, more));
+    return null;
+  }
   if ($from.sameParent($to) && $from.parent.type.name !== "table" && $from.parent.type.name !== "tableRow") return null;
   if (cellAt($from) !== null && across($from, $to) === null) return null;
   const taken = doc.slice(step.from, step.to);
@@ -194,7 +207,8 @@ const mayReshape = (tr: Transaction): boolean =>
   tr.getMeta(ySyncPluginKey)?.isChangeOrigin !== true &&
   tr.steps.some((step, i) => {
     if (!(step instanceof ReplaceStep)) return step instanceof ReplaceAroundStep;
-    return step.slice.content.content.some((n) => !n.isInline) || !tr.docs[i]!.resolve(step.from).sameParent(tr.docs[i]!.resolve(step.to));
+    const $from = tr.docs[i]!.resolve(step.from);
+    return !$from.parent.inlineContent || !$from.sameParent(tr.docs[i]!.resolve(step.to)) || step.slice.content.content.some((n) => !n.isInline);
   });
 
 function repaired(transactions: readonly Transaction[], state: EditorState): Transaction | null {
@@ -244,15 +258,22 @@ export function removeEmptyRows(state: EditorState): Transaction | null {
   return tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(start + 2, tablePos + 1 + tr.doc.nodeAt(tablePos)!.content.size - 1)), ends.from.row < table.childCount - rows.length ? 1 : -1));
 }
 
-/** The table a slice is, when it is nothing else. */
+/** The table a slice is, when there is nothing else in it, be it in a list or a quote. */
 function onlyTable(slice: Slice): PMNode | null {
-  const blocks = slice.content.content.filter((n) => !(n.type.name === "paragraph" && n.childCount === 0));
-  return slice.openStart === 0 && slice.openEnd === 0 && blocks.length === 1 && blocks[0]!.type.name === "table" ? blocks[0]! : null;
+  if (openTable(slice, "firstChild") !== -1 || openTable(slice, "lastChild") !== -1) return null;
+  let blocks: readonly PMNode[] = slice.content.content;
+  for (;;) {
+    const full = blocks.filter((node) => node.isLeaf || (node.inlineContent ? node.textContent.trim() !== "" || node.children.some((n) => !n.isText) : node.childCount > 0));
+    if (full.length !== 1 || full[0]!.isLeaf || full[0]!.inlineContent) return null;
+    if (full[0]!.type.name === "table") return full[0]!;
+    blocks = full[0]!.children;
+  }
 }
 
-/** Writes a table's cells over those from `at` on. Cells keep being headers or not; new ones are as their row or column is. */
-function filled(tr: Transaction, at: Place, source: PMNode): Transaction | null {
-  const { table, tablePos, row, column } = at;
+/** Writes a table's cells over those from `at` on, or from `before` cells to the left of it, which were added in copying. Cells keep being headers or not; new ones are as their row or column is. */
+function filled(tr: Transaction, at: Place, source: PMNode, before: number): Transaction | null {
+  const { table, tablePos, row } = at;
+  const column = Math.max(at.column - before, 0);
   const { schema } = table.type;
   const { tableRow } = schema.nodes;
   const width = Math.max(widthOf(table), column + widthOf(source));
@@ -262,9 +283,9 @@ function filled(tr: Transaction, at: Place, source: PMNode): Transaction | null 
   const rows = Array.from({ length: height }, (_, r) => {
     const old = r < table.childCount ? table.child(r) : null;
     const cells = Array.from({ length: width }, (_, c) => {
-      const before = old?.maybeChild(c) ?? null;
+      const there = old?.maybeChild(c) ?? null;
       const wasHeader = old !== null ? old.lastChild!.attrs["header"] === true : false;
-      const cell = before ?? emptyCell(schema, { attrs: { header: wasHeader, align: null } } as unknown as PMNode);
+      const cell = there ?? emptyCell(schema, { attrs: { header: wasHeader, align: null } } as unknown as PMNode);
       const from = r >= row && c >= column ? (source.maybeChild(r - row)?.maybeChild(c - column) ?? null) : null;
       // A blank cell takes nothing away: copying part of a row leaves the rest of it blank.
       return from === null || blank(from) ? cell : cell.copy(from.content);
@@ -274,35 +295,58 @@ function filled(tr: Transaction, at: Place, source: PMNode): Transaction | null 
   tr.replaceWith(tablePos, tablePos + table.nodeSize, table.copy(Fragment.from(rows)));
   // The cursor goes after the last cell that was pasted.
   const last = rows[row + source.childCount - 1]!;
-  const before = rows.slice(0, row + source.childCount - 1).reduce((n, r) => n + r.nodeSize, 0);
-  const end = tablePos + 1 + before + 1 + last.children.slice(0, column + widthOf(source)).reduce((n, c) => n + c.nodeSize, 0);
+  const above = rows.slice(0, row + source.childCount - 1).reduce((n, r) => n + r.nodeSize, 0);
+  const end = tablePos + 1 + above + 1 + last.children.slice(0, column + widthOf(source)).reduce((n, c) => n + c.nodeSize, 0);
   return tr.setSelection(TextSelection.near(tr.doc.resolve(end - 1), -1));
 }
 
 /** Pasting with the cursor in a cell, or a selection that starts in one and ends in the same table; null to paste as usual. */
-export function pasteInCell(state: EditorState, slice: Slice): Transaction | null {
+export function pasteInCell(state: EditorState, slice: Slice, before = 0): Transaction | null {
   const { $from, $to } = state.selection;
   const [from, to] = [cellAt($from), cellAt($to)];
   if (from === null || to === null || from.tablePos !== to.tablePos) return null;
   const table = onlyTable(slice);
   const tr = state.tr;
-  if (table !== null && (table.childCount > 1 || table.firstChild!.childCount > 1)) return filled(tr, from, table);
+  if (table !== null && (table.childCount > 1 || table.firstChild!.childCount > 1)) return filled(tr, from, table, before);
   const blocks = table === null ? slice.content.content : table.firstChild!.firstChild!.children;
   if (table === null && blocks.every((n) => n.isInline || n.type.name === "paragraph")) return null;
   const inside = openTable(slice, "firstChild");
   // Copied from inside one cell: ProseMirror puts its text in this one.
   if (inside !== -1 && inside === openTable(slice, "lastChild")) return null;
   const { paragraphs, rest } = forCell(state.schema, blocks);
-  const below = from.tablePos + from.table.nodeSize;
-  if (rest.length > 0) {
-    const $below = state.doc.resolve(below);
-    if (!$below.parent.canReplaceWith($below.index(), $below.index(), rest[0]!.type)) return null;
-    tr.insert(below, rest);
-  }
+  // Whatever holds a table can hold any block after it.
+  tr.insert(from.tablePos + from.table.nodeSize, rest);
   const kept = paragraphs.some((p) => p.childCount > 0) ? paragraphs : [];
   if (kept.length > 0) tr.replaceSelection(new Slice(Fragment.from(kept), 1, 1));
   else if (!state.selection.empty) tr.deleteSelection();
   return tr;
+}
+
+/** The cursor nearest to a place in a cell, and in that cell: at its edge, the next one's text can be as near. */
+function cursorInCell(doc: PMNode, pos: number): Selection {
+  const $pos = doc.resolve(pos);
+  const ahead = TextSelection.near($pos);
+  return across($pos, ahead.$from) === null ? ahead : TextSelection.near($pos, -1);
+}
+
+/** Dropping in a cell is as pasting there, once what was dragged is out of its old place. */
+export function dropInCell(view: EditorView, pos: number, slice: Slice, moved: boolean, before: number): boolean {
+  const at = (state: EditorState, where: number) => state.apply(state.tr.setSelection(cursorInCell(state.doc, where)));
+  if (slice.size === 0 || cellAt(view.state.doc.resolve(pos)) === null || pasteInCell(at(view.state, pos), slice, before) === null) return false;
+  let where = pos;
+  if (moved) {
+    const out = view.state.tr;
+    const { node } = view.dragging as unknown as { node?: { replace(tr: Transaction): void } };
+    if (node) node.replace(out);
+    else out.deleteSelection();
+    const done = view.state.applyTransaction(out);
+    where = done.transactions.reduce((p, tr) => tr.mapping.map(p), pos);
+    view.dispatch(out);
+  }
+  view.dispatch(view.state.tr.setSelection(cursorInCell(view.state.doc, where)));
+  const tr = pasteInCell(view.state, slice, before);
+  if (tr !== null) view.dispatch(tr.setMeta("uiEvent", "drop"));
+  return true;
 }
 
 export const Tables = Extension.create({
@@ -310,28 +354,45 @@ export const Tables = Extension.create({
 
   addProseMirrorPlugins() {
     const editor = this.editor;
+    const { schema } = editor;
+    /** How many empty cells were put before the first of what was last copied, dragged or read to be pasted. */
+    let before = 0;
+    const serializer = DOMSerializer.fromSchema(schema);
+    const clipboardSerializer = Object.assign(Object.create(serializer) as DOMSerializer, {
+      serializeFragment(...args: Parameters<DOMSerializer["serializeFragment"]>) {
+        const dom = serializer.serializeFragment(...args);
+        if (before > 0) (dom as unknown as ParentNode).querySelector("table")?.setAttribute(CELLS_BEFORE, String(before));
+        return dom;
+      },
+    });
     return [
       new Plugin({
         key: tablesKey,
         props: {
-          clipboardParser: clipboardParser(editor.schema),
+          clipboardParser: clipboardParser(schema, (cells) => (before = cells)),
+          clipboardSerializer,
           transformCopied: (slice, view) => {
             const { $from, $to } = view.state.selection;
             const [from, to] = [cellAt($from), cellAt($to)];
+            const oneRow = from !== null && to !== null && from.tablePos === to.tablePos && from.row === to.row;
+            before = from === null || oneRow ? 0 : from.column;
             return wholeTables(slice, { ...(from === null ? {} : { start: widthOf(from.table) }), ...(to === null ? {} : { end: widthOf(to.table) }) });
           },
           transformPasted: (slice) => wholeTables(slice),
           handlePaste: (view, _event, slice) => {
-            const tr = view.editable ? pasteInCell(view.state, slice) : null;
+            const tr = pasteInCell(view.state, slice, before);
             if (tr === null) return false;
             view.dispatch(tr.scrollIntoView().setMeta("paste", true).setMeta("uiEvent", "paste"));
             return true;
           },
+          handleDrop: (view, event, slice, moved) => {
+            const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
+            return at !== null && dropInCell(view, at.pos, slice, moved, before);
+          },
           handleKeyDown: (view, event) => {
-            if (!view.editable) return false;
             const { $from, $to } = view.state.selection;
-            if (event.key === "Enter" && tableAround($from) !== tableAround($to)) {
-              // From outside a table into it: taking out what is selected joins the two, and a line can't be split there.
+            if (event.key === "Enter" && (tableAround($from) !== tableAround($to) || across($from, $to) !== null)) {
+              // Between cells, or a table and what is outside it, there is no line to split.
               view.dispatch(view.state.tr.deleteSelection().scrollIntoView());
               return true;
             }

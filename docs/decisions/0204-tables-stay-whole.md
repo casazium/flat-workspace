@@ -15,15 +15,15 @@ Every row of a table on a page has as many cells as the others, and a cell holds
 
 ## Decision
 
-**A pasted table is put in our shape before it is read,** much as an import does it. The text of a merged cell stays in its first cell, and the cells it covered are empty. In a cell, lists, headings, quotes and code become paragraphs. Pictures, files and databases go below the table. A caption goes above it. When a table holds other tables, as in emails laid out with them, what its cells hold goes one after the other. A table that filling would take past 100,000 cells becomes lines of text.
+**A pasted table is put in our shape before it is read,** much as an import does it. The text of a merged cell stays in its first cell, and the cells it covered are empty. In a cell, lists, headings, quotes and code become paragraphs. Pictures and files go below the table, and so does a small table in one cell of it. A caption goes above it. When a table only lays out others, as in emails, what its cells hold goes one after the other. A table that filling would take past 20,000 cells becomes lines of text: a cell takes about 100 bytes, and the page service refuses a change of more than 8 MB.
 
 **Deleting, typing or cutting across cells empties them, and the cells stay.** Delete leaves them selected. Delete again, on whole rows, removes the rows, and the table with the last of them.
 
-**Copying across cells copies whole rows,** with the cells that weren't selected empty. Cells of one row are copied as just those.
+**Copying across cells copies whole rows,** with the cells that weren't selected empty. Cells of one row are copied as just those. The copy says how many empty cells were put before the first, so cells cut and pasted back go where they were.
 
-**Pasting a table in a cell fills the cells from there on,** adding rows and columns as needed. Empty cells in what is pasted change nothing. Anything else pasted in a cell is added as paragraphs, and what a cell can't hold goes below the table.
+**Pasting a table in a cell fills the cells from there on,** adding rows and columns as needed. Empty cells in what is pasted, or with only spaces, change nothing. Anything else pasted in a cell is added as paragraphs, and what a cell can't hold goes below the table. Dropping in a cell does the same.
 
-**After any other change on this device, its tables are evened out** with empty cells at the ends of short rows. Changes that arrive from others are left alone, so that two devices never mend the same table at once.
+**After any other change on this device, its tables are evened out** with empty cells at the ends of short rows, or at the start of a row that a deletion from above the table ends in. Changes that arrive from others are left alone, so that two devices never mend the same table at once.
 
 ## Alternatives considered
 
@@ -36,4 +36,5 @@ Every row of a table on a page has as many cells as the others, and a cell holds
 
 - Pasting a table over cells replaces what they hold, as a spreadsheet does. One undo brings it back.
 - When two people change the shape of one table at the same moment, the joined result can still be uneven. That was so before, and is rarer than what this mends.
+- Deleting from inside one table into another joins the two rows, which can make a table wider.
 - What a merged cell looked like is lost.

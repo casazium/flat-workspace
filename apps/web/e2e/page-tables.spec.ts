@@ -110,4 +110,24 @@ test.describe("edge cases", () => {
     await page.keyboard.press("ControlOrMeta+v");
     await both([[["aa", "bb", "cc"], ["dd", "", ""], ["gg", "ee", "ff"]], [["", "bb", "cc"], ["dd", "", ""]]]);
   });
+
+  test("cells cut and pasted back at once are where they were, and a dragged list lands in the cell it is dropped on", async ({ browser }) => {
+    const { page, both } = await start(browser, `${GRID}<ul><li>li1</li><li>li2</li></ul><p>last</p>`);
+    await drag(page, "bb", "dd");
+    await page.keyboard.press("ControlOrMeta+x");
+    await expect.poll(async () => (await tables(page))[0]![0]).toEqual(["aa", "", ""]);
+    await page.keyboard.press("ControlOrMeta+v");
+    const grid = [["aa", "bb", "cc"], ["dd", "ee", "ff"], ["gg", "hh", "ii"]];
+    await both([grid]);
+    // A drop as the browser sends it, from another window.
+    await cell(page, "ee").evaluate((td) => {
+      const data = new DataTransfer();
+      data.setData("text/html", "<ul><li>one</li><li>two</li></ul>");
+      const { left, top, width, height } = td.getBoundingClientRect();
+      const event = new MouseEvent("drop", { bubbles: true, cancelable: true, clientX: left + width - 3, clientY: top + height / 2 });
+      Object.defineProperty(event, "dataTransfer", { value: data });
+      td.dispatchEvent(event);
+    });
+    await both([[["aa", "bb", "cc"], ["dd", "eeone|two", "ff"], ["gg", "hh", "ii"]]]);
+  });
 });

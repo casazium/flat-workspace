@@ -7,17 +7,18 @@ import { DOMParser, DOMSerializer, type Node as PMNode, type ParseOptions, type 
  * elements are put in our shape before the schema's rules read them.
  */
 
-/** As many columns or rows as one cell may span, as in HTML itself. */
-const MAX_SPAN = 1_000;
-/** The most cells a table may have once its gaps are filled, unless it came with more: past it, its rows become lines. */
-export const MAX_FILLED = 100_000;
-/** What a cell can't hold as it is. Anything else in it is read as paragraphs. */
-const NOT_IN_CELLS = "ul, ol, li, h1, h2, h3, h4, h5, h6, pre, hr, blockquote, details, [data-type]:not(span)";
+/**
+ * The most cells a table may have once its gaps are filled, unless it came with more: past it, its rows become lines.
+ * A cell takes about 100 bytes, and the page service refuses a change of more than 8 MB.
+ */
+export const MAX_FILLED = 20_000;
+/** On the first table of a copy: how many empty cells were put before its first. */
+export const CELLS_BEFORE = "data-cells-before";
 
 const isCell = (e: Element): boolean => e.nodeName === "TD" || e.nodeName === "TH";
 const spanOf = (cell: Element, name: string): number => {
   const raw = cell.getAttribute(name) ?? "";
-  return /^\d{1,9}$/.test(raw.trim()) ? Math.min(Math.max(Number(raw), 1), MAX_SPAN) : 1;
+  return /^\d{1,9}$/.test(raw.trim()) ? Math.max(Number(raw), 1) : 1;
 };
 
 /** What a cell can hold of these blocks, as paragraphs, and the blocks it can't, such as pictures and tables. */
@@ -76,8 +77,11 @@ function fill(rows: readonly Element[]): void {
   const placed: Cell[][] = [];
   const starts = new Set<number>();
   let cells = 0;
-  for (const [index, row] of rows.entries()) {
-    const taken = reaching.filter((c) => c.rows > 0).sort((a, b) => a.column - b.column);
+  let covered = 0;
+  for (const row of rows) {
+    const taken = [...reaching].sort((a, b) => a.column - b.column);
+    covered += taken.length;
+    if (covered > MAX_FILLED) return asLines(rows);
     const here: Cell[] = taken.map(({ element, column, columns }) => ({ element, column, columns }));
     let column = 0;
     let next = 0;
@@ -86,24 +90,18 @@ function fill(rows: readonly Element[]): void {
         column = Math.max(column, taken[next]!.column + taken[next]!.columns);
         next++;
       }
-      // A cell never runs over one that reaches down from above.
-      const room = next < taken.length ? taken[next]!.column - column : MAX_SPAN;
-      const cell = { element, column, columns: Math.min(spanOf(element, "colspan"), room) };
+      const cell = { element, column, columns: spanOf(element, "colspan") };
       here.push(cell);
       starts.add(column);
       cells++;
-      const down = Math.min(spanOf(element, "rowspan"), rows.length - index) - 1;
-      if (down > 0) reaching.push({ ...cell, rows: down + 1 });
+      reaching.push({ ...cell, rows: spanOf(element, "rowspan") });
       column += cell.columns;
     }
     placed.push(here);
     reaching = reaching.map((c) => ({ ...c, rows: c.rows - 1 })).filter((c) => c.rows > 0);
   }
   const columns = [...starts].sort((a, b) => a - b);
-  if (columns.length * rows.length > Math.max(MAX_FILLED, cells)) {
-    asLines(rows);
-    return;
-  }
+  if (columns.length * rows.length > Math.max(MAX_FILLED, cells)) return asLines(rows);
   for (const [index, row] of rows.entries()) {
     const here = placed[index]!.sort((a, b) => a.column - b.column);
     const full: Element[] = [];
@@ -123,37 +121,51 @@ function asLines(rows: readonly Element[]): void {
   const table = rows[0]!.closest("table")!;
   for (const row of rows) {
     const line = table.ownerDocument.createElement("p");
-    line.textContent = [...row.children].map((c) => (c.textContent ?? "").trim()).join("\t");
+    for (const end of row.querySelectorAll("p, div, li, br")) end.after(" ");
+    line.textContent = [...row.children].map((c) => (c.textContent ?? "").replace(/\s+/g, " ").trim()).join("\t");
     table.before(line);
   }
   table.remove();
+}
+
+/** Whether a table around others is there for layout, as in an email: hardly any of its cells hold just text. */
+function isLayout(table: Element): boolean {
+  const rows = rowsOf(table).map((row) => [...row.children].filter(isCell));
+  const cells = rows.flat();
+  const plain = cells.filter((cell) => cell.querySelector("table") === null && (cell.textContent ?? "").trim() !== "").length;
+  return rows.length < 2 || !rows.some((row) => row.length > 1) || plain * 2 <= cells.length;
 }
 
 /** Puts every table under `root` in our shape. */
 export function shapeTables(root: ParentNode, schema: Schema, options: ParseOptions): void {
   const parser = DOMParser.fromSchema(schema);
   const serializer = DOMSerializer.fromSchema(schema);
-  // A table around others is there for layout, as in an email: what its cells hold goes one after the other.
+  // What the cells of a table for layout hold goes one after the other.
   for (const table of root.querySelectorAll("table")) {
-    if (table.querySelector("table") === null) continue;
+    if (table.querySelector("table") === null || !isLayout(table)) continue;
     const parts: Element[] = [];
     for (const child of table.children) if (child.nodeName === "CAPTION") parts.push(asDiv(child));
     for (const row of rowsOf(table)) for (const cell of row.children) if (cell.hasChildNodes()) parts.push(asDiv(cell));
     table.replaceWith(...parts);
   }
-  for (const table of root.querySelectorAll("table")) {
+  // From the last, so that a table in another's cell is in shape before it is moved below that one.
+  for (const table of [...root.querySelectorAll("table")].reverse()) {
     for (const child of [...table.children]) if (child.nodeName === "CAPTION") table.before(asDiv(child));
     const rows = rowsOf(table);
     if (!rows.some((row) => [...row.children].some(isCell))) {
       table.remove();
       continue;
     }
+    const below: Node[] = [];
     for (const cell of rows.flatMap((row) => [...row.children])) {
-      if (cell.querySelector(NOT_IN_CELLS) === null) continue;
-      const { paragraphs, rest } = forCell(schema, parser.parse(cell, { ...options, topNode: schema.topNodeType.create() }).children);
+      if (cell.children.length === 0) continue;
+      const blocks = parser.parse(cell, { ...options, topNode: schema.topNodeType.create() }).children;
+      if (blocks.every((block) => block.type.name === "paragraph")) continue;
+      const { paragraphs, rest } = forCell(schema, blocks);
       cell.replaceChildren(...paragraphs.filter((p) => p.childCount > 0).map((p) => serializer.serializeNode(p)));
-      for (const block of rest) table.after(serializer.serializeNode(block));
+      below.push(...rest.map((block) => serializer.serializeNode(block)));
     }
+    table.after(...below);
     fill(rows);
   }
 }
@@ -164,13 +176,21 @@ function asDiv(element: Element): Element {
   return div;
 }
 
-/** Reads pasted HTML by the schema's rules, once its tables are in our shape. */
-export function clipboardParser(schema: Schema): DOMParser {
+/** Reads pasted HTML by the schema's rules, once its tables are in our shape. `onRead` hears of the cells put before a copy's. */
+export function clipboardParser(schema: Schema, onRead: (cellsBefore: number) => void): DOMParser {
   const parser = DOMParser.fromSchema(schema);
   return Object.assign(Object.create(parser) as DOMParser, {
-    parseSlice(dom: Node, options: ParseOptions = {}): Slice {
-      if ("querySelector" in dom) shapeTables(dom as unknown as ParentNode, schema, { preserveWhitespace: options.preserveWhitespace ?? false });
-      return parser.parseSlice(dom as HTMLElement, options);
+    parseSlice(given: Node, options: ParseOptions = {}): Slice {
+      let dom = given as HTMLElement;
+      // ProseMirror starts inside the table when only rows or cells were copied.
+      const around = dom.closest("table");
+      const root = around?.parentElement ?? dom;
+      const before = Number(root.querySelector("table")?.getAttribute(CELLS_BEFORE));
+      onRead(Number.isInteger(before) && before > 0 ? before : 0);
+      shapeTables(root, schema, { preserveWhitespace: options.preserveWhitespace ?? false });
+      // Gone, or with something beside it now: read all of it.
+      if (around !== null && (around.parentElement !== root || root.children.length > 1)) dom = root;
+      return parser.parseSlice(dom, options);
     },
   });
 }
