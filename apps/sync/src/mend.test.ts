@@ -414,28 +414,37 @@ describe("negative", () => {
 
   it("takes no longer for what a few bytes delete than for what the page holds", () => {
     const many = (count: number, text = "") => Array.from({ length: count }, () => tableCell(text));
-    const live = jsonToYDoc({ type: "doc", content: [json([[""]]), json([[""]])] });
-    const gate = new UpdateGate(live);
-    gates.push(gate);
-    const person = copyDoc(live);
-    const wide = (at: number) => rowsOf2(person, at)[0]!;
-    gate.check(edit(person, () => [0, 1].forEach((at) => wide(at).insert(0, many(8_000)))));
-    // One of an even table, and one that rows come to in the same change: 8,000 columns gone, and 5,000 rows.
-    const started = performance.now();
-    gate.check(edit(person, () => wide(0).delete(0, 8_000)));
-    gate.check(edit(person, (body) => {
-      wide(1).delete(0, 8_000);
-      (body.get(1) as Y.XmlElement).insert(0, Array.from({ length: 5_000 }, (_, r) => {
-        const row = new Y.XmlElement("tableRow");
-        row.insert(0, many(r === 0 ? 2 : 1));
-        return row;
+    /** What the gate takes for the two changes, in times what it takes to put the cells in: machines differ several times over. */
+    const measure = (): number => {
+      const live = jsonToYDoc({ type: "doc", content: [json([[""]]), json([[""]])] });
+      const gate = new UpdateGate(live);
+      gates.push(gate);
+      const person = copyDoc(live);
+      const wide = (at: number) => rowsOf2(person, at)[0]!;
+      const check = (update: Uint8Array): number => {
+        const started = performance.now();
+        gate.check(update);
+        return performance.now() - started;
+      };
+      const putIn = check(edit(person, () => [0, 1].forEach((at) => wide(at).insert(0, many(8_000)))));
+      // One of an even table, and one that rows come to in the same change: 8,000 columns gone, and 5,000 rows.
+      const even = check(edit(person, () => wide(0).delete(0, 8_000)));
+      const withRows = check(edit(person, (body) => {
+        wide(1).delete(0, 8_000);
+        (body.get(1) as Y.XmlElement).insert(0, Array.from({ length: 5_000 }, (_, r) => {
+          const row = new Y.XmlElement("tableRow");
+          row.insert(0, many(r === 0 ? 2 : 1));
+          return row;
+        }));
       }));
-    }));
-    fullCheck(live);
-    // Rows times columns would be forty million, and take far longer, or all the memory there is.
-    expect(performance.now() - started).toBeLessThan(5_000);
-    const { columns } = gate as unknown as { columns: Map<string, unknown[]> };
-    expect(Math.max(...[...columns.values()].map((each) => each.length))).toBeLessThanOrEqual(MAX_GONE + 2);
+      fullCheck(live);
+      const { columns } = gate as unknown as { columns: Map<string, unknown[]> };
+      expect(Math.max(...[...columns.values()].map((each) => each.length))).toBeLessThanOrEqual(MAX_GONE + 2);
+      return (even + withRows) / putIn;
+    };
+    // Something done for every column in every row would be forty million: 18 times or more. It is 2 to 9 times, more
+    // after other tests than alone. A limit in seconds failed on a slow machine.
+    expect(measure()).toBeLessThan(13);
   }, 30_000);
 
   it("counts what it adds towards the page's size", () => {
