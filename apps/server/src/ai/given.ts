@@ -1,4 +1,5 @@
 import { MAX_TITLE } from "../agent/tools.ts";
+import { read } from "./tables.ts";
 
 /**
  * A tool call's input as the model meant it (decision 0140). Small models fill in every field of a tool, so one they
@@ -39,7 +40,7 @@ export function given(tool: string, input: Readonly<Record<string, unknown>>): R
   // A page named by its title goes by the same.
   for (const field of ["title", "parentId"]) if (typeof meant[field] === "string") meant[field] = meant[field].replace(/[\u00a0\u2000-\u200a\u202f\u205f]/g, " ");
   // Before a title said again is looked for: its line ends at the first break.
-  if (typeof meant["markdown"] === "string") meant["markdown"] = withBreaks(meant["markdown"]);
+  if (typeof meant["markdown"] === "string") meant["markdown"] = breaksInCells(withBreaks(meant["markdown"]));
   if (tool === "create_page" && typeof meant["title"] === "string" && typeof meant["markdown"] === "string") meant["markdown"] = withoutTitle(meant["title"], meant["markdown"]);
   if (tool === "update_row") {
     // A blank title beside new values is one left out; on its own it clears the row's title, as asked.
@@ -160,6 +161,73 @@ function withBreaks(text: string): string {
     return `${slashes.slice(1)}\n${"\t".repeat(tabs.length / 2)}`;
   });
   return sure ? mended : text;
+}
+
+/** The same in a cell, where code may have any number of marks. */
+const CODE_OR_BREAK_IN_CELL = /(?<!`)(`+)(?!`)[^`]+\1(?!`)|(?<!\\)\\(?:r\\n|n)(?:\\t)*/g;
+/** What begins a line in a cell, and not the rest of a folder's name. */
+const STARTS_LINE = /^(?:\\n)*["'“‘„«(¿¡*_~`[]*(?:[\p{Lu}\p{Lo}\p{N}\p{Extended_Pictographic}•→]|[*+-] )/u;
+/** As much after a break as is looked at. */
+const LOOK_AHEAD = 80;
+
+/** Where a cell's words begin and end, without the spaces and breaks around them. */
+function wordsIn(cell: string): { from: number; to: number } {
+  const from = /^(?:\s|\\r\\n|\\n)*/.exec(cell)![0].length;
+  let to = cell.length;
+  for (;;) {
+    if (to > from && /\s/.test(cell[to - 1]!)) to--;
+    else if (to - 2 >= from && cell.startsWith("\\n", to - 2)) to -= to - 4 >= from && cell.startsWith("\\r", to - 4) ? 4 : 2;
+    else return { from, to };
+  }
+}
+
+/** Whether a break in a cell is part of a folder's name, or of what a program writes. */
+function inName(before: string, after: string): boolean {
+  const [start, end] = [/\S*$/.exec(before.slice(-LOOK_AHEAD))![0], /^\S*/.exec(after)![0]];
+  // A drive, a server, or more of the folders after it; "%d\n".
+  if (/^["'(]?(?:[a-z]:|\\\\)/i.test(start) || /\\(?![nrt\\|])\p{L}/u.test(end) || /%[a-z]$/i.test(start)) return true;
+  // ~\notes, ..\new; and a pattern, such as [\n\r]+ or \n{2}.
+  if (/^(?:~|\.{1,2}|%\w+%)$/.test(start) || /[[/^|(]$/.test(before) || /^(?:[?{\]/]|\+(?! \S)|\*(?![ *\p{L}]))/u.test(after)) return true;
+  // docs\new, alone in its cell.
+  return /\p{L}$/u.test(start) && /^\p{Ll}/u.test(end) && !/\s\S/.test(after);
+}
+
+/**
+ * The same in a table's cells (decision 0207). The text around them has real breaks, one after each row, so nothing is
+ * told by those; but a cell can't have one, so a break in it is written out or as `<br>`, which is what it becomes.
+ * At least one in the table must be before what begins a line; one at either end of a cell is what the cell says.
+ */
+function breaksInCells(text: string): string {
+  if (!text.includes("\\n")) return text;
+  const lines = text.split("\n");
+  for (const { start, end } of read(lines).tables) {
+    let sure = false;
+    const mended = lines.slice(start, end).map((line) =>
+      line
+        .split(/(?<!\\)\|/)
+        .map((cell) => {
+          if (!cell.includes("\\n")) return cell;
+          const { from, to } = wordsIn(cell);
+          let open: string | null = null;
+          let seen = 0;
+          let begins = 0;
+          return cell.replace(CODE_OR_BREAK_IN_CELL, (it, marks: string | undefined, at: number) => {
+            const past = at + it.length;
+            open = quoteAfter(open, cell, seen, at);
+            seen = past;
+            if (marks !== undefined || at < from || at >= to) return it;
+            const [before, after] = [cell.slice(Math.max(begins, at - LOOK_BACK), at), cell.slice(past, past + LOOK_AHEAD)];
+            if (open !== null || meantAsWritten(before, after) || inName(before, after)) return it;
+            sure ||= STARTS_LINE.test(after);
+            begins = past;
+            return "<br>";
+          });
+        })
+        .join("|"),
+    );
+    if (sure) lines.splice(start, end - start, ...mended);
+  }
+  return lines.join("\n");
 }
 
 /** A title or a heading's words, to compare: models write curly quotes for straight ones, and marks around a name. */

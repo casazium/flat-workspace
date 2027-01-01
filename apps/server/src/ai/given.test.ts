@@ -417,3 +417,102 @@ describe("a line break written out at the start of a text", () => {
     expect(performance.now() - from).toBeLessThan(2_000);
   });
 });
+
+/** In a cell a line break is `<br>`; the breaks after the rows say nothing of those within one (decision 0207). */
+describe("line breaks written out in a table's cells", () => {
+  const table = (...cells: string[]) => `| A | B |\n| --- | --- |\n| ${cells.join(" | ")} |`;
+  const read = (markdown: string, tool = "update_page") => given(tool, { title: "T", markdown })["markdown"];
+
+  it("positive: become breaks in the cell, as seen in a calendar on staging", () => {
+    for (const tool of ["append_to_page", "update_page", "create_page"]) expect(read(table(String.raw`1\nNew Year's Day`, "2"), tool)).toBe(table("1<br>New Year's Day", "2"));
+  });
+
+  it.each([
+    [String.raw`One\nTwo\n\nThree`, "One<br>Two<br><br>Three"],
+    [String.raw`1\r\nParty`, "1<br>Party"],
+    [String.raw`1\n**Party**`, "1<br>**Party**"],
+    [String.raw`1\n🎉`, "1<br>🎉"],
+    [String.raw`1\n元日`, "1<br>元日"],
+    [String.raw`Bring\n- milk`, "Bring<br>- milk"],
+    [String.raw`1\n\tParty`, "1<br>Party"],
+    [String.raw`1\n[Party](https://a.test)`, "1<br>[Party](https://a.test)"],
+    ["1\\n`Party`", "1<br>`Party`"],
+    [String.raw`1\n~~Party~~`, "1<br>~~Party~~"],
+    [String.raw`a \| b\nThen`, String.raw`a \| b<br>Then`],
+  ])("positive: %s", (written, meant) => {
+    expect(read(table(written, "x"))).toBe(table(meant, "x"));
+  });
+
+  it("positive: one before a small letter goes with the others of its table", () => {
+    expect(read(table(String.raw`1\nParty`, String.raw`2\nno school`))).toBe(table("1<br>Party", "2<br>no school"));
+  });
+
+  it.each([
+    ["in code", "`a\\nB`"],
+    ["in quotes", String.raw`"a\nB"`],
+    ["in a folder's name", String.raw`C:\new\Notes`],
+    ["in a folder on a server", String.raw`\\server\new`],
+    ["in a formula", String.raw`$a \neq b$`],
+    ["alone, as what the cell is about", String.raw`\n`],
+    ["at the start", String.raw`\nA new line`],
+    ["at the end", String.raw`A new line\n`],
+    ["named with a space on both sides", String.raw`The \n Character`],
+    ["in a folder without a drive", String.raw`docs\new`],
+    ["in folders with capitals or figures", String.raw`C:\nVidia\Logs`],
+    ["in a drive's first folder", String.raw`C:\n64`],
+    ["in folders inside others", String.raw`src\nUnit\Tests`],
+    ["on a server, before a capital", String.raw`\\srv\nAS\share`],
+    ["in a pattern", String.raw`\s*\n+`],
+    ["in a pattern's brackets", String.raw`[\n\r]+`],
+    ["in a pattern's count", String.raw`a\n{2}X`],
+    ["between slashes", String.raw`split(/\n/)`],
+    ["in a folder of the person's", String.raw`~\notes`],
+    ["in a folder above", String.raw`..\new`],
+    ["in a folder that a name stands for", String.raw`%APPDATA%\npm`],
+    ["alone, in the other form", String.raw`\r\n`],
+    ["in a format", String.raw`Total: %d\nName: %s`],
+    ["in code between three marks", "```a\\nB```"],
+    ["escaped", String.raw`a\\nB`],
+  ])("negative: stays %s, beside a cell whose break is made real", (_, cell) => {
+    expect(read(table(cell, String.raw`1\nParty`))).toBe(table(cell, "1<br>Party"));
+  });
+
+  it("negative: stays where no break in the table is surely one", () => {
+    expect(read(table(String.raw`some words\nmore words`, "x"))).toBe(table(String.raw`some words\nmore words`, "x"));
+  });
+
+  it("negative: stays outside the table, in a table in a block of code, and in lines that only look like one", () => {
+    const around = String.raw`Write a\nB here.`;
+    expect(read(`${around}\n\n${table(String.raw`1\nParty`, "x")}\n\n${around}`)).toBe(`${around}\n\n${table("1<br>Party", "x")}\n\n${around}`);
+    for (const fence of ["```", "~~~~"]) {
+      const code = `${fence}md\n${table(String.raw`1\nParty`, "x")}\n${fence}`;
+      expect(read(code)).toBe(code);
+      // And the table after the code is read again.
+      expect(read(`${code}\n\n${table(String.raw`1\nParty`, "x")}`)).toBe(`${code}\n\n${table("1<br>Party", "x")}`);
+    }
+    const inside = `    ${table(String.raw`1\nParty`, "x").replaceAll("\n", "\n    ")}`;
+    for (const code of [inside, `- Item\n\n      \`\`\`\n  ${inside}\n      \`\`\``]) expect(read(code)).toBe(code);
+    expect(read("| A\\nB | C | D |\n|---|---|\n| 1 | 2 |")).toBe("| A\\nB | C | D |\n|---|---|\n| 1 | 2 |");
+    for (const plain of [`a | ${String.raw`1\nParty`}\n\nText`, `a | ${String.raw`1\nParty`}\n---\nText`]) expect(read(plain)).toBe(plain);
+  });
+
+  it("edge cases: each table is judged by itself, and a heading's cells and a last line without an end count too", () => {
+    const folders = table(String.raw`docs\new`, "x");
+    expect(read(`${folders}\n\n${table(String.raw`1\nParty`, "x")}`)).toBe(`${folders}\n\n${table("1<br>Party", "x")}`);
+    expect(read(`A\\nB | C\n:-: | -\n1 | 2`)).toBe("A<br>B | C\n:-: | -\n1 | 2");
+    expect(read(`| A\\nB |\n|---|`)).toBe("| A<br>B |\n|---|");
+    expect(read("| A |\r\n|---|\r\n| 1\\nParty |\r\n")).toBe("| A |\r\n|---|\r\n| 1<br>Party |\r\n");
+  });
+
+  it("edge cases: a very large table, and a code block that never ends, are read at once", () => {
+    const rows = Array.from({ length: 5_000 }, () => String.raw`| 1\nParty | docs\new |`).join("\n");
+    const started = performance.now();
+    expect(read(`| A | B |\n|---|---|\n${rows}`)).toBe(`| A | B |\n|---|---|\n${rows.replaceAll(String.raw`1\nParty`, "1<br>Party")}`);
+    expect(read(`| ${"- ".repeat(50_000)}\n| ${"- ".repeat(50_000)}x\n\\n`)).toContain("\\n");
+    for (const cell of [`a${"\\n".repeat(50_000)}B`, "a\\nB".repeat(25_000), "Party on.\\n".repeat(10_000), "`a".repeat(50_000) + "\\nB", "\\n ".repeat(40_000)]) read(table(cell, "x"));
+    read(`| A | B |\n${" ".repeat(200_000)}|x\n\\n`);
+    expect(performance.now() - started).toBeLessThan(2_000);
+    const open = `\`\`\`\n${table(String.raw`1\nParty`, "x")}`;
+    expect(read(open)).toBe(open);
+  });
+});

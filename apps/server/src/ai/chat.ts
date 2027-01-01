@@ -36,6 +36,7 @@ import {
   MAX_TITLE,
 } from "../agent/tools.ts";
 import { appHelp } from "../agent/help.ts";
+import { wrongMonths } from "./calendar.ts";
 import { given } from "./given.ts";
 import { atTop, idsIn, namesTop, onlyOutline, timesNamed, wantsBlank, wantsOnce, wantsShort, rowsLeft, rowsLeftTurn, withIds, type RowChange, type RowList } from "./meant.ts";
 import { CHAT_TOOLS, OLDER_CHAT_TOOLS, WRITE_NAMES } from "../agent/specs.ts";
@@ -196,9 +197,9 @@ type Renames = { round: number; readonly of: Map<string, Renamed> };
  * text, and the titles and texts of them all.
  */
 type Held = { /** The first round it was refused in: later ones wait for it. */ readonly round: number; readonly title: string | null; readonly heading: string | null; /** From a call too broken to tell what it was: a Private page may be what comes back, too. */ readonly unknown: boolean };
-type KeepPrivate = { refused: number | null; onlyAsked: boolean; /** Tables meant for Private that were refused or sent back, until each is offered there. */ tables: Held[]; /** This round's calls that ask for Private, or for a place under the person's own Private pages. */ meant: ReadonlySet<ToolCall>; readonly titles: Set<string | null>; readonly texts: Set<string | null> };
+type KeepPrivate = { /** The Private pages whose wrong dates were sent back, each until it is offered itself, and the round of it. */ readonly dates: Map<string, number>; refused: number | null; onlyAsked: boolean; /** Tables meant for Private that were refused or sent back, until each is offered there. */ tables: Held[]; /** This round's calls that ask for Private, or for a place under the person's own Private pages. */ meant: ReadonlySet<ToolCall>; readonly titles: Set<string | null>; readonly texts: Set<string | null> };
 /** The round in which an answer's pages without text, with a line of it or with only an outline were asked about; and the person's message. */
-type Asked = { thin: number | null; /** The same for rows without a name. */ noName: number | null; /** The new rows and databases offered, by place and name: in which round, with which cells, and the round another was asked about in. */ readonly made: Map<string, { readonly offered: Array<{ round: number; cells: Map<string, string> }>; again: number | null }>; /** The rows read by conditions, each list whole, and the changes to rows proposed. */ readonly lists: RowList[]; readonly changes: RowChange[]; /** The change last proposed to each row, as it is stored. */ readonly last: Map<string, string>; /** The same for tables of one column. */ oneColumn: number | null; /** The same for a table a few rows short of what the person asked for, and that table: it is shown if no better one comes (decision 0179). */ rows: number | null; short: { proposal: Proposal; title: string | null; top: string; round: number } | null; readonly said: string; /** All they wrote in this conversation. */ readonly asks: string; /** Rows' titles that looked cut short, and in which round. */ readonly cut: Map<string, number>; /** Pages the model called Private for no reason that others will see: the calls it was left out of, and whether the next one is such a page. */ readonly strays: { calls: Set<ToolCall>; next: boolean }; /** The pages it proposed again with other text, each by title and place: the wordings it was asked about, and in which round. */ readonly twice: Map<string, Array<{ text: string; round: number }>> };
+type Asked = { thin: number | null; /** The same for rows without a name. */ noName: number | null; /** The new rows and databases offered, by place and name: in which round, with which cells, and the round another was asked about in. */ readonly made: Map<string, { readonly offered: Array<{ round: number; cells: Map<string, string> }>; again: number | null }>; /** The rows read by conditions, each list whole, and the changes to rows proposed. */ readonly lists: RowList[]; readonly changes: RowChange[]; /** The change last proposed to each row, as it is stored. */ readonly last: Map<string, string>; /** The same for tables of one column. */ oneColumn: number | null; /** The same for a table a few rows short of what the person asked for, and that table: it is shown if no better one comes (decision 0179). */ rows: number | null; short: { proposal: Proposal; title: string | null; top: string; round: number } | null; readonly said: string; /** All they wrote in this conversation. */ readonly asks: string; /** Rows' titles that looked cut short, and in which round. */ readonly cut: Map<string, number>; /** Pages the model called Private for no reason that others will see: the calls it was left out of, and whether the next one is such a page. */ readonly strays: { calls: Set<ToolCall>; next: boolean }; /** The pages it proposed again with other text, each by title and place: the wordings it was asked about, and in which round. */ readonly twice: Map<string, Array<{ text: string; round: number }>>; /** The rounds in which each month's wrong dates were sent back, by page and month. */ readonly months: Map<string, Set<number>>; /** The person's day. */ readonly today: string };
 /** The new pages this answer has proposed, by their cards' ids: another may be put inside one (decision 0173). */
 type Family = Map<string, { title: string; /** Its id for the model: "pr_1" for the first. */ short: string; private: boolean; /** What it goes inside: a proposed page's card, a page, or nothing. */ place: string | null; text: string; round: number }>;
 /** A page's letters and digits: written again, a model changes a mark or a space. */
@@ -227,6 +228,14 @@ export const PROPOSED_OTHERWISE = "Nothing was proposed yet: this answer already
 const WROTE_OUT = /\bcreate_page\b|\bparentId\b/i;
 /** The model's own words speak of Private, other than to say no to it as a call does. */
 const SPEAKS_OF_PRIVATE = /private(?!["'\s]*[:=]\s*["']?false\b)/i;
+/** Which page a proposal is for: a page that is there by its id, and a new one by its title. */
+const pageOf = ({ tool, input }: Proposal): string => (tool === "edit_page" ? `page ${input["pageId"]}` : tool === "create_page" ? `new ${textKey(input["title"])}` : "");
+/** In how many rounds a month's wrong dates are sent back; and what the model reads before and after the right ones. */
+const MOST_CALENDARS = 2;
+export const WRONG_DATES = "Nothing was proposed yet: dates in this text are on the wrong weekdays.";
+const MEND_DATES = "Call the tool again with the dates like this, and with everything else you had. Work out from this the date of anything that falls on a certain weekday, such as a third Monday. If the numbers aren't dates of that month, but the days of a plan, say, make the same call again.";
+/** After that was said of a Private page, and until it is offered: its dates aren't put where others see them. */
+export const PRIVATE_DATES = "Nothing was proposed: the text whose dates you are putting right belongs on the person's Private page, and others would see this. Call the same tool as before for that page first.";
 /** After this many wordings of one page that it was asked about, the next is a card. */
 const MOST_WORDINGS = 2;
 /** What it reads the first time it calls one more page Private beside those others will see, though nobody asked for that. */
@@ -646,8 +655,8 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     const cited = new Set<string>();
     const renames: Renames = { round: 0, of: new Map() };
     const family: Family | null = families ? new Map() : null;
-    const keep: KeepPrivate = { refused: null, onlyAsked: false, tables: [], meant: new Set(), titles: new Set(), texts: new Set() };
-    const asked: Asked = { thin: null, noName: null, made: new Map(), lists: [], changes: [], last: new Map(), oneColumn: null, rows: null, short: null, said: said.toLowerCase(), asks, cut: new Map(), strays: { calls: new Set(), next: false }, twice: new Map() };
+    const keep: KeepPrivate = { dates: new Map(), refused: null, onlyAsked: false, tables: [], meant: new Set(), titles: new Set(), texts: new Set() };
+    const asked: Asked = { thin: null, noName: null, made: new Map(), lists: [], changes: [], last: new Map(), oneColumn: null, rows: null, short: null, said: said.toLowerCase(), asks, cut: new Map(), strays: { calls: new Set(), next: false }, twice: new Map(), months: new Map(), today };
     /** The calls that came to a card, as they were made. */
     const carded = new Set<string>();
     let calls = 0;
@@ -968,7 +977,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           value = appHelp(input["topic"]);
           break;
         case "rename_page":
-          if (waiting(keep, renames.round) && (await reachPage(pool, caller, input["pageId"], "view")).scope !== "private") throw tableFirst(caller);
+          if (waiting(keep, renames.round) && (await reachPage(pool, caller, input["pageId"], "view")).scope !== "private") throw tableFirst(caller, keep);
           value = await proposeTitle(caller, input, line, renames);
           break;
         default: {
@@ -981,7 +990,8 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
               ? propose(caller, call.name, row.input)
               : proposeText(caller, call.name, input, keep.meant.has(call), texts, line, keep, round, asked, family));
           // While a table meant for Private hasn't been offered there, its rows may come back in any form.
-          if (waiting(keep, round) && (await seenByOthers(caller, proposal))) throw tableFirst(caller);
+          if (waiting(keep, round) && (await seenByOthers(caller, proposal))) throw tableFirst(caller, keep);
+          keep.dates.delete(pageOf(proposal));
           // Told to the person too: what they wrote may ask for it in words this server doesn't know.
           if (proposal.tool === "create_page" && !(proposal.preview as PagePreview).private && (asked.strays.calls.has(call) || asked.strays.next)) {
             proposal.preview = { ...(proposal.preview as PagePreview), saidPrivate: true };
@@ -1113,6 +1123,20 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
       }
       throw new ToolError("invalid", NO_TEXT_YET);
     }
+    // Dates under the wrong weekdays (decision 0207). Each month goes back twice: a plan of 30 days may only look like one.
+    const shown = made ?? (proposal.preview as EditPreview);
+    const pageTitle = made?.title ?? (proposal.preview as EditPreview).page.title;
+    const wrong = wrongMonths(pageTitle, typeof input["markdown"] === "string" ? input["markdown"] : "", asked.today).filter(({ month }) => {
+      const of = `${textKey(pageTitle)}\u0000${month}`;
+      const rounds = asked.months.get(of) ?? new Set();
+      if (rounds.size >= MOST_CALENDARS && !rounds.has(round)) return false;
+      asked.months.set(of, rounds.add(round));
+      return true;
+    });
+    if (wrong.length > 0) {
+      if (shown.private && !keep.dates.has(pageOf(proposal))) keep.dates.set(pageOf(proposal), round);
+      throw new ToolError("invalid", `${WRONG_DATES} ${wrong.map((w) => w.says).join("\n\n")}\n\n${MEND_DATES}`);
+    }
     // A model that lost its way proposes again what it did in an earlier round.
     const [name, place] = [textKey(input["title"]), placeOf(proposal)];
     const before = made === null || name === null ? [] : [...(family ?? new Map()).values()].filter((p) => p.round < round && p.place === place && p.private === made.private && textKey(p.title) === name);
@@ -1140,7 +1164,6 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     // this one would be refused with it when it comes back.
     if (text !== null && keep.refused === null) {
       if (made !== null && !onlyOutline(text) && oneLine(text, asked.said) && !wantsShort(asked.said) && askAbout(asked, round)) throw new ToolError("invalid", ONE_LINE);
-      const shown = made ?? (proposal.preview as EditPreview);
       // A heading, or a line across, put in a page that is there is a change of its own; an empty bullet under it isn't.
       if (!shown.private && onlyOutline(text, made === null) && !asked.said.includes(text) && !wantsBlank(asked.said) && askAbout(asked, round)) throw new ToolError("invalid", ONLY_OUTLINE);
     }
@@ -1199,8 +1222,8 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
   }
 
   /** Whether a table meant for Private was refused in an earlier round, and hasn't been offered there since. */
-  const waiting = (keep: KeepPrivate, round: number) => keep.tables.some((t) => t.round < round);
-  const tableFirst = (caller: Caller) => new ToolError("invalid", caller.privateAllowed ? PRIVATE_TABLE_ONLY : PRIVATE_ONLY);
+  const waiting = (keep: KeepPrivate, round: number) => keep.tables.some((t) => t.round < round) || [...keep.dates.values()].some((r) => r < round);
+  const tableFirst = (caller: Caller, keep: KeepPrivate) => new ToolError("invalid", keep.dates.size > 0 ? PRIVATE_DATES : caller.privateAllowed ? PRIVATE_TABLE_ONLY : PRIVATE_ONLY);
 
   /** Whether others would see what a proposal makes or changes. A row is seen by those who see its database. */
   async function seenByOthers(caller: Caller, { preview }: Proposal): Promise<boolean> {
