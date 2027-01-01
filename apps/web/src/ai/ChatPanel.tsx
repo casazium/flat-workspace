@@ -65,6 +65,7 @@ const STEP: Record<string, string> = {
   get_database: "Read a database. Thinking",
   get_rows: "Read rows. Thinking",
   summarize_rows: "Worked out the figures. Thinking",
+  public_holidays: "Looked up the holidays. Thinking",
   app_help: "Looked up how the app works. Thinking",
 };
 /** Between a card and the words that go with it, which can take as long as the card did. */

@@ -104,6 +104,8 @@ const FAMILIES = "When the person asks for a page with other pages inside it, pr
 const NOT_POSSIBLE = "You can make pages, databases and rows, change the text and titles of pages, and change rows. You have no way to change a database's columns, formulas, views, filters or sorts, or how anything looks (alignment, width, color). When asked for one of these, say in a sentence that you can't, and never offer to do it.";
 /** Asked about the app, models described another one's buttons, and said they were some other company's model (decision 0184). */
 const THE_APP = "When the person asks how to do something in this app, what it or you can do, or who you are, or asks for something you have no tool for, call app_help and answer only from what it says. Never describe a button, a menu or a setting that it doesn't name, never name another app, and never say which AI model you are: you aren't told. Don't make a page or a row in place of something you can't do.";
+/** Small models put a month's dates under the wrong weekdays, and holidays on the wrong dates (decision 0208). */
+const CALENDARS = "When the person asks for a calendar, or to put something on one, call add_calendar: the app draws it with every date in its place. Never draw a month yourself. For public holidays of the United States give it holidays \"US\", and for a list of them call public_holidays first: never give their dates from memory.";
 const CHAT_LINES = [
   "You act only as this person, with their access, through the tools. Read what you need with the tools before you answer, and say which pages you used.",
   "For a sum, an average, the lowest, the highest, or how many, call summarize_rows: it reads every row, and get_rows only some. \"Add the incomes\", \"add up\" and \"total\" ask for a sum of what is there: give it in your answer, and propose no row or page for it unless they say to put it somewhere. Never add up, average or count rows yourself. Where a result has `written`, copy its figures from there into your answer exactly, with the same marks between the digits. To put a total from an earlier answer in a page or a row, call summarize_rows again first, and use its plain number. If it can't work something out, say so.",
@@ -115,6 +117,7 @@ const CHAT_LINES = [
   "When the person asks for a page (to add, write, create or make one), call create_page, whichever page is open, and write the whole page in that call: what it should tell its readers about its subject. Never write that text will come later. Leave the text empty only when they asked for an empty page.",
   DATABASES,
   FAMILIES,
+  CALENDARS,
   NOT_POSSIBLE,
   THE_APP,
   "To change part of a page, read it first, then name its blocks by the ids and hashes the read gave. Never ask the person for an id or a hash: find them with the tools. Write page text as Markdown, in the forms get_page uses.",

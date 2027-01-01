@@ -315,6 +315,7 @@ describe("an answer without tool names and ids", () => {
       ["Dana has 5 tasks (get_rows).", "Dana has 5 tasks."],
       ["Dana has 5 tasks (via `search` and `get_rows`).", "Dana has 5 tasks."],
       ["I read it using get_rows, get_page and search.", "I read it."],
+      ["I drew it with add_calendar and `public_holidays`.", "I drew it."],
       ["I counted using **get_rows** here (**get_rows**).", "I counted here."],
       ["I checked using get_rows, search found nothing.", "I checked, search found nothing."],
       ["I counted with get_rows and search for Ann.", "I counted and search for Ann."],

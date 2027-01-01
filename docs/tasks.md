@@ -135,6 +135,7 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
 - [x] **Take back AI on Private pages** ([decision 0177](decisions/0177-ai-on-private-pages-is-taken-back.md)): a switch in Settings, under AI, for every member.
 - [x] **Line breaks written out in chat's pages** ([decision 0178](decisions/0178-line-breaks-written-out.md)): a model's `\n` in words is a real line break.
 - [x] **Calendars that go by the real month** ([decision 0207](decisions/0207-calendars-and-breaks-in-cells.md)): chat's table of a month goes back to the model when its dates are under the wrong weekdays, and a `\n` in a table's cell is a line break.
+- [x] **Calendars drawn by the app** ([decision 0208](decisions/0208-calendars-drawn-by-the-app.md)): asked for a calendar, chat says which month and what goes on it, and the app works out every date, and the US public holidays.
 - [x] **As many rows as were asked for** ([decision 0179](decisions/0179-as-many-rows-as-asked.md)): a new table from chat that is a few rows short goes back to the model once.
 - [x] **A card shows text as it will read** ([decision 0180](decisions/0180-cards-show-text-as-it-reads.md)): no backslashes before signs on chat's cards.
 - [x] **What was asked for is made** ([decision 0182](decisions/0182-what-was-asked-for-is-made.md)): chat doesn't stop at a promise, a refused call or some of the rows.

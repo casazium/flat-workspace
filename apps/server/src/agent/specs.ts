@@ -141,10 +141,47 @@ export const WRITE_TOOLS: readonly ToolSpec[] = [
   },
 ];
 
+/**
+ * Calendars and holidays, which the app works out (decision 0208). Chat's only: what the first comes to is a new page,
+ * or a change to one, and is proposed as that.
+ */
+export const CALENDAR_TOOLS: readonly ToolSpec[] = [
+  {
+    name: "public_holidays",
+    description: "The public holidays of the United States in a year, with their dates and weekdays.",
+    schema: object({ year: { type: "integer", description: "Leave out for this year." } }, []),
+  },
+  {
+    name: "add_calendar",
+    description:
+      "Proposes a month's calendar as a table, drawn by the app with every date under its right weekday: on a new page, or with `pageId` on that page. When that page already has the month's calendar, it is drawn again in its place, and what is written on its days stays. Use it to put notes or holidays on a calendar, too: give only what is new.",
+    schema: object(
+      {
+        month: { type: "string", description: 'The month, as YYYY-MM, such as "2027-01".' },
+        months: { type: "integer", minimum: 1, maximum: 12, description: "How many months, from that one on, all on one page. Leave out for one; 12 for a year. One that is on the page already is drawn again by a call of its own." },
+        pageId: id("The page to put it on, which has to be there already. Leave out for a new page: this makes it, so don't propose one first."),
+        title: { ...title, description: "A new page's title. Leave out to name it by the month." },
+        parentId: id("The page to put a new page under."),
+        private: { type: "boolean", description: "Make a new page in the person's Private pages, seen only by them." },
+        holidays: { type: "string", enum: ["US", "none"], description: 'Give "US" to have the app put the public holidays of the United States on it. Never put those in notes.' },
+        notes: {
+          type: "array",
+          maxItems: 200,
+          description: 'What goes on its days, such as [{"date": "2027-01-18", "text": "Team lunch"}]. A date is YYYY-MM-DD, or a rule: "third Monday", "last Friday", "every Tuesday". Where the person said a weekday, give the rule, never a date you worked out.',
+          items: { type: "object", properties: { date: { type: "string" }, text: { type: "string", maxLength: 200 } }, required: ["date", "text"], additionalProperties: false },
+        },
+        weekStart: { type: "string", enum: ["Sunday", "Monday"], description: "The day weeks begin on. Leave out for Sunday." },
+        language: { type: "string", maxLength: 20, description: 'The language the person writes in, such as "es", for its months and weekdays. Leave out for English.' },
+      },
+      ["month"],
+    ),
+  },
+];
+
 /** Chat reads rows by names; a connected app, which writes cells by id, by the ids (decision 0181). */
 const NAMED: readonly ToolSpec[] = READ_TOOLS.map((t) => (t.name === "get_rows" ? { ...t, description: t.description.replace("their stored values by property id", "their values by property name") } : t));
 /** Chat's tools, readers first, in a fixed order. */
-export const CHAT_TOOLS: readonly ToolSpec[] = [...NAMED, HELP_TOOL, ...WRITE_TOOLS];
+export const CHAT_TOOLS: readonly ToolSpec[] = [...NAMED, HELP_TOOL, ...CALENDAR_TOOLS, ...WRITE_TOOLS];
 /** The same for a tab opened before chat could make databases, which can't show one's card. */
 export const OLDER_CHAT_TOOLS: readonly ToolSpec[] = CHAT_TOOLS.filter((t) => t.name !== "create_database");
 

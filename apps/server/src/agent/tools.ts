@@ -367,10 +367,21 @@ export type ReadPage = {
   lost: Loss[];
 };
 
+/** A page's text as `getPage` reads it, with each top-level block's own Markdown. */
+export async function readBlocks(deps: ToolDeps, caller: Caller, input: { pageId?: unknown }): Promise<{ page: ReadPage["page"]; blocks: Array<{ id: string | null; hash: string; type: string; markdown: string }> }> {
+  const { texts, ...read } = await readPage(deps, caller, input);
+  return { page: read.page, blocks: read.blocks.map((b, i) => ({ ...b, markdown: texts[i]! })) };
+}
+
 export async function getPage(deps: ToolDeps, caller: Caller, input: { pageId?: unknown }): Promise<ReadPage> {
+  const { texts: _texts, ...read } = await readPage(deps, caller, input);
+  return read;
+}
+
+async function readPage(deps: ToolDeps, caller: Caller, input: { pageId?: unknown }): Promise<ReadPage & { texts: string[] }> {
   const page = await reach(deps.pool, caller, input.pageId, "view");
   const read = { id: page.id, title: page.title, kind: page.kind, parentId: page.parent_id };
-  if (page.kind === "database") return { page: read, note: "This is a database, which has rows and no text. Read its properties with get_database, its rows with get_rows, and totals and counts with summarize_rows.", markdown: "", blocks: [], lost: [] };
+  if (page.kind === "database") return { page: read, note: "This is a database, which has rows and no text. Read its properties with get_database, its rows with get_rows, and totals and counts with summarize_rows.", markdown: "", blocks: [], lost: [], texts: [] };
   const doc = await readBody(deps, caller, page.id);
   const named = namedIn(doc);
   const names = await namesFor(deps.pool, caller, [...named.users], [...named.pages]);
@@ -381,6 +392,7 @@ export async function getPage(deps: ToolDeps, caller: Caller, input: { pageId?: 
     markdown: written.markdown,
     blocks: content.map((b, i) => ({ id: written.blocks[i]?.id ?? null, hash: blockHash(b), type: b.type })),
     lost: [...written.lost],
+    texts: content.map((_, i) => written.blocks[i]?.markdown ?? ""),
   };
 }
 

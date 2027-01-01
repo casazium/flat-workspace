@@ -9,7 +9,7 @@ describe("positive", () => {
   });
 
   it("writes out the day, its week and the next, from Monday to Sunday", () => {
-    expect(todayLine("2026-12-30")).toBe("Today is Wednesday, 2026-12-30. This week is 2026-12-28 to 2027-01-03, and next week 2027-01-04 to 2027-01-10.");
+    expect(todayLine("2026-12-30")).toBe("Today is Wednesday, 2026-12-30. This week is 2026-12-28 to 2027-01-03, and next week 2027-01-04 to 2027-01-10. This month is December 2026, and next month January 2027.");
   });
 });
 
@@ -35,6 +35,7 @@ describe("edge cases", () => {
   it("a week begins with its Monday and ends with its Sunday, over a leap day too", () => {
     expect(todayLine("2026-12-28")).toContain("Monday, 2026-12-28. This week is 2026-12-28 to 2027-01-03,");
     expect(todayLine("2027-01-03")).toContain("Sunday, 2027-01-03. This week is 2026-12-28 to 2027-01-03,");
-    expect(todayLine("2028-02-26")).toBe("Today is Saturday, 2028-02-26. This week is 2028-02-21 to 2028-02-27, and next week 2028-02-28 to 2028-03-05.");
+    expect(todayLine("2028-02-26")).toBe("Today is Saturday, 2028-02-26. This week is 2028-02-21 to 2028-02-27, and next week 2028-02-28 to 2028-03-05. This month is February 2028, and next month March 2028.");
+    expect(todayLine("2027-01-31")).toContain("This month is January 2027, and next month February 2027.");
   });
 });

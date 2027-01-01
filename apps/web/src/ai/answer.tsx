@@ -112,7 +112,7 @@ const HYPHENED_SO_FAR = new RegExp(`\\bpr?_[\\w${HYPHENS}-]+$`, "i");
 const plainHyphens = (id: string) => id.replace(new RegExp(`[${HYPHENS}]`, "g"), "-");
 /** Chat's tools, which a person doesn't know by name. */
 const marked = (names: string) => `(?:\\*{1,2}|\`)?(?:${names})(?:\\*{1,2}|\`)?(?![\\w-])`;
-const NAMES = "list_pages|get_page|get_database|get_rows|summarize_rows|app_help|create_page|create_database|create_row|update_row|update_page|append_to_page|rename_page";
+const NAMES = "list_pages|get_page|get_database|get_rows|summarize_rows|app_help|create_page|create_database|create_row|update_row|update_page|append_to_page|rename_page|add_calendar|public_holidays";
 const TOOL = marked(`search|${NAMES}`);
 /** "search" is a word too: "using get_rows, search found nothing". After another, it is a tool where nothing follows it. */
 const NEXT_TOOL = `(?:${marked(NAMES)}|\`search\`|search(?=\\s*(?:[.,;:!?)]|$|\\n)))`;
