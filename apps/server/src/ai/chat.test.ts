@@ -16,7 +16,7 @@ import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { memoryTransport } from "../mail.ts";
 import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
-import { BLANK_AGAIN, CARD_ALREADY, CUT_SHORT, MADE_ALREADY, MADE_ONCE, NAME_OR_NONE, NO_NAME, ONLY_OUTLINE, fit, historyOf, MAX_CALLS, MAX_RESULT, NUMBERS_HEADER, SHOWS_HEADER, STANDS_HEADER, TODAY_HEADER, PRIVATE_OFF, PRIVATE_ONLY, PROPOSED_ALREADY, RENAME_AGAIN, RENAME_PROPOSED, RENAME_SETTLED, SAY_PROPOSED, resultText, STOPPED_AFTER, WRITTEN_AFTER, WRITTEN_AGAIN, NO_TEXT_YET, GARBLED_AFTER, GARBLED_AGAIN, ONE_LINE, SHORT_LINE } from "./chat.ts";
+import { BLANK_AGAIN, CARD_ALREADY, CUT_SHORT, MADE_ALREADY, MADE_ONCE, NAME_OR_NONE, NO_NAME, ONLY_OUTLINE, fit, historyOf, MAX_CALLS, MAX_RESULT, NUMBERS_HEADER, SHOWS_HEADER, STANDS_HEADER, TODAY_HEADER, PRIVATE_OFF, PRIVATE_ONLY, PROPOSED_ALREADY, RENAME_AGAIN, RENAME_PROPOSED, RENAME_SETTLED, SAY_PROPOSED, resultText, STOPPED_AFTER, WRITTEN_AFTER, WRITTEN_AGAIN, NO_TEXT_YET, GARBLED_AFTER, GARBLED_AGAIN, ONE_LINE, SHORT_LINE, PRIVATE_DATES, WRONG_DATES } from "./chat.ts";
 
 /**
  * Chat (M6 PR 2c, decision 0082) against Postgres and a real page service, with a scripted model: the model reads the
@@ -2783,5 +2783,104 @@ describe("a page asked for with one sentence", () => {
   it("edge case: what the model reads of a short line first says it may stay, and gives no length a page must have", () => {
     expect(ONE_LINE).toMatch(/A page may be that short.*make the same call again.*Otherwise/);
     expect(ONE_LINE).not.toMatch(/must|at least|or more|\bthree\b/i);
+  });
+});
+
+/** A month whose dates are under the wrong weekdays never comes to a card (decision 0207). */
+describe("a calendar in a page's text", () => {
+  const weeks = (...rows: string[]) => ["| Sun | Mon | Tue | Wed | Thu | Fri | Sat |", "|---|---|---|---|---|---|---|", ...rows].join("\n");
+  const WRONG = weeks("| 1\\nNew Year's Day | 2 | 3 | 4 | 5 | 6 | 7 |", "| 8 | 9 | 10 | 11 | 12 | 13 | 14 |", "| 15 | 16 | 17 | 18 | 19 | 20 | 21 |", "| 22 | 23 | 24 | 25 | 26 | 27 | 28 |", "| 29 | 30 | 31 | | | | |");
+  const RIGHT = weeks("| | | | | | 1\\nNew Year's Day | 2 |", "| 3 | 4 | 5 | 6 | 7 | 8 | 9 |", "| 10 | 11 | 12 | 13 | 14 | 15 | 16 |", "| 17 | 18 | 19 | 20 | 21 | 22 | 23 |", "| 24 | 25 | 26 | 27 | 28 | 29 | 30 |", "| 31 | | | | | | |");
+  const title = "January 2027";
+  const SAID = "January 1, 2027 is a Friday";
+
+  it("positive: is sent back with the month as it is, and the right one is offered and made, its line breaks real", async () => {
+    script = [use(call("create_page", { title, markdown: WRONG })), use(call("create_page", { title, markdown: RIGHT })), say("Proposed.")];
+    const cards = cardsOf(await ask(member, "make a calendar for January 2027"));
+    expect(resultsSent()[0]).toMatchObject({ error: true, content: expect.stringContaining(SAID) });
+    expect(cards).toHaveLength(1);
+    const res = await member.call("POST", "/api/ai/apply", { chatId: chatId(), tool: "create_page", input: cards[0]!.input, idempotencyKey: key() });
+    const { blocks } = await read(member, (res.json() as { pageId: string }).pageId);
+    expect(blocks.map((b) => b.type)).toEqual(["table"]);
+    expect(JSON.stringify(blocks)).not.toContain("\\\\n");
+  });
+
+  it("positive: a page that is there is known by its own title", async () => {
+    const pageId = await page(member, "Dates", { title });
+    script = [use(call("append_to_page", { pageId, markdown: WRONG })), use(call("append_to_page", { pageId, markdown: RIGHT })), say("Proposed.")];
+    expect(cardsOf(await ask(member, "add a calendar", { pageId }))).toHaveLength(1);
+    expect(resultsSent()[0]).toMatchObject({ error: true, content: expect.stringContaining(SAID) });
+  });
+
+  it("positive: a list whose dates have the wrong weekdays is sent back too", async () => {
+    const list = (...rows: string[]) => ["Holidays this month, by date.", "", "| Date | Day | Holiday |", "|---|---|---|", ...rows].join("\n");
+    script = [use(call("create_page", { title, markdown: list("| Jan 16 2027 | Monday | MLK Day |") })), use(call("create_page", { title, markdown: list("| Jan 18 2027 | Monday | MLK Day |") })), say("Proposed.")];
+    expect(cardsOf(await ask(member, "the holidays"))).toHaveLength(1);
+    expect(resultsSent()[0]!.content).toContain("January 16, 2027 is a Saturday, not a Monday.");
+  });
+
+  describe("negative: one on a Private page that was sent back isn't offered where others see it", () => {
+    it.each(["an addition to the Private page", "a new Private page"])("%s, and then a new page or a shared one; and it is where it belongs", async (first) => {
+      await pool.query("INSERT INTO app.ai_setting (workspace_id, mode, model, endpoint_url, updated_by) VALUES ($1, 'managed', 'claude-opus-5-5', null, $2) ON CONFLICT (workspace_id) DO UPDATE SET mode = 'managed', model = 'claude-opus-5-5', endpoint_url = null", [WS, owner.id]);
+      const mine = await page(member, "x", { private: true, title });
+      const shared = await page(member, "y", { title: "Shared" });
+      const put = (markdown: string) => (first.startsWith("an") ? call("append_to_page", { pageId: mine, markdown }) : call("create_page", { title: "Mine", markdown: `# January 2027\n\n${markdown}`, parentId: mine }));
+      for (const then of [call("create_page", { title: "Another", markdown: RIGHT }), call("append_to_page", { pageId: shared, markdown: RIGHT })]) {
+        script = [use(put(WRONG)), use({ ...then }), use(put(RIGHT)), say("Proposed.")];
+        const cards = cardsOf(await ask(member, "a calendar on my private page"));
+        const results = resultsSent().map((r) => r.content);
+        expect(results[0]).toContain(SAID);
+        expect([PRIVATE_DATES, PRIVATE_ONLY]).toContain(results[1]);
+        expect(cards.map((c) => c.preview["private"])).toEqual([true]);
+      }
+    });
+  });
+
+  it("negative: another Private page offered beside or after it doesn't let it out", async () => {
+    const [mine, other, shared] = [await page(member, "x", { private: true, title }), await page(member, "x", { private: true, title: "Notes" }), await page(member, "y", { title: "Shared" })];
+    const [bad, note, out] = [() => call("append_to_page", { pageId: mine, markdown: WRONG }), () => call("append_to_page", { pageId: other, markdown: "A note to self." }), () => use(call("append_to_page", { pageId: shared, markdown: RIGHT }))];
+    for (const rounds of [[use(bad(), note()), out()], [use(bad()), use(note()), out()], [use(call("create_page", { title: "Mine", markdown: `# January 2027\n\n${WRONG}`, private: true }), note()), out()], [use(call("create_page", { title: "Mine", markdown: `# January 2027\n\n${WRONG}`, private: true })), use(call("create_page", { title: "Also mine", markdown: "A note.\n\nAnd another.", private: true })), out()]]) {
+      script = [...rounds, say("Proposed.")];
+      expect(cardsOf(await ask(member, "fix my private calendar")).map((c) => c.preview["private"])).toEqual([true]);
+      expect(resultsSent().at(-1)!.content).toBe(PRIVATE_DATES);
+    }
+  });
+
+  it("negative: nor does its own right one that was itself sent back", async () => {
+    const parentId = await page(member, "x", { private: true });
+    const shared = await page(member, "y", { title: "Shared" });
+    const put = (markdown: string) => use(call("create_page", { title, markdown, parentId }));
+    script = [put("Dates to come, and who is away on which of them."), put(WRONG), put(RIGHT), use(call("append_to_page", { pageId: shared, markdown: `For all:\n\n${RIGHT}` })), say("Proposed.")];
+    const res = await member.call("POST", "/api/ai/chat", { chatId: chatId(), pageId: null, messages: [{ role: "user", text: "a calendar under my private page" }] }, { [SHOWS_HEADER]: "family" });
+    expect(cardsOf(res).every((c) => c.preview["private"] === true)).toBe(true);
+    expect(resultsSent().at(-1)!.content).toBe(PRIVATE_DATES);
+  });
+
+  it("edge case: once the Private page's calendar is right, a page for others may follow", async () => {
+    const mine = await page(member, "x", { private: true, title });
+    const put = (markdown: string) => use(call("append_to_page", { pageId: mine, markdown }));
+    script = [put(WRONG), put(RIGHT), use(call("create_page", { title: "Team lunch", markdown: "We meet at noon.\n\nBring a friend." })), say("Proposed.")];
+    expect(cardsOf(await ask(member, "fix my calendar, and make a page on the team lunch")).map((c) => c.preview["private"])).toEqual([true, false]);
+  });
+
+  it("edge case: the days of a plan that only look like a month are offered when they come a third time", async () => {
+    const same = () => use(call("create_page", { title, markdown: WRONG }));
+    script = [same(), same(), same(), say("Proposed.")];
+    expect(cardsOf(await ask(member, "a 31-day challenge"))).toHaveLength(1);
+    expect(resultsSent().map((r) => r.content.startsWith(WRONG_DATES))).toEqual([true, true, false]);
+  });
+
+  it("edge case: each month has its own count", async () => {
+    const wrong = (name: string) => use(call("create_page", { title: name, markdown: WRONG.replace("| 29 | 30 | 31 |", "| | | |") }));
+    script = [wrong("January 2027"), wrong("February 2027"), wrong("March 2027"), say("No.")];
+    expect(cardsOf(await ask(member, "three calendars"))).toEqual([]);
+    expect(resultsSent().every((r) => r.content.startsWith(WRONG_DATES))).toBe(true);
+  });
+
+  it("edge case: several in one round are each sent back, and count as once", async () => {
+    const both = () => use(call("create_page", { title, markdown: WRONG }), call("create_page", { title, markdown: `${WRONG}\n\nMore.` }));
+    script = [both(), both(), use(call("create_page", { title, markdown: RIGHT })), say("Proposed.")];
+    expect(cardsOf(await ask(member, "two calendars"))).toHaveLength(1);
+    expect(resultsSent().slice(0, 4).every((r) => r.content.startsWith(WRONG_DATES))).toBe(true);
   });
 });
