@@ -47,6 +47,7 @@ It puts in and takes out no more than 1,000 cells for one change. A new table th
 - When two people add a column in the same place at the same moment, the two can come out the other way round in a row that one of them, or the page service, had just added. What either typed there before seeing the other's is then a column to the side.
 - When someone types in an empty row or column as another deletes it, what was typed goes with it, as with any block.
 - When someone types in a cell of a row or column as another moves it, what was typed is lost, as with any block that is moved: moving is deleting and putting in again.
+- A column that stayed because of another's words counts as new from then on. A row from someone who was away since before other columns came can then have its words a column to the side.
 - When someone undoes deleting a column that stayed because of another's words, their column comes back beside it, and not as one with it.
 - When two people move the same row or column at the same moment, the second's change is refused and offered back as text, as with any block moved twice. In a table of two rows, the words can be there twice instead. Giving the later copy new ids would mend the first, for all blocks, and is work of its own.
 - When each of two people deletes the column the other leaves, the table goes, for both.

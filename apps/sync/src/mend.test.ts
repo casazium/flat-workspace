@@ -241,6 +241,16 @@ describe("positive", () => {
     expect(columns.map((each) => each.length)).toEqual([2 + MAX_GONE]);
   });
 
+  it("doesn't remember a table of very many columns", () => {
+    const on = setup([["x"]]);
+    const { columns } = on.gate as unknown as { columns: Map<string, unknown[]> };
+    const widen = (count: number) => on.gate.check(edit(copyDoc(on.live), (body) => elements(body, "tableRow")[0]!.insert(0, Array.from({ length: count }, () => tableCell("")))));
+    widen(999);
+    expect([...columns.values()].map((each) => each.length)).toEqual([1_000]);
+    widen(1);
+    expect(columns.size).toBe(0);
+  });
+
   it("remembers so many tables, those changed last, and nothing of a refused change", () => {
     const live = jsonToYDoc({ type: "doc", content: Array.from({ length: 205 }, () => json([["x"]])) });
     const gate = new UpdateGate(live);

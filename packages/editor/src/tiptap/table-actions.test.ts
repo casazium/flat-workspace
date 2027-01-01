@@ -67,6 +67,21 @@ describe("positive", () => {
     expect(saved(mounted)).toEqual(after);
   });
 
+  it("is one undo, headers and all, though the first step took longer than changes are joined within", () => {
+    const mounted = on([["a*", "b"], ["c*", "d"]], "a");
+    const { editor } = mounted;
+    undoer(editor).stopCapturing();
+    const slow = () => {
+      editor.off("transaction", slow);
+      undoer(editor).lastChange -= 600;
+    };
+    editor.on("transaction", slow);
+    expect(runTableAction(editor, "column-before")).toBe(true);
+    expect(saved(mounted)).toEqual([["*", "a", "b"], ["*", "c", "d"]]);
+    undoer(editor).undo();
+    expect(saved(mounted)).toEqual([["a*", "b"], ["c*", "d"]]);
+  });
+
   it.each<[TableActionId, string[][]]>([
     ["row-back", [["d", "e", "f"], ["a", "b", "c"], ["g", "h", "i"]]],
     ["row-forward", [["a", "b", "c"], ["g", "h", "i"], ["d", "e", "f"]]],

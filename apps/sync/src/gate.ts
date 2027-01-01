@@ -300,8 +300,9 @@ function checkTable(table: Y.XmlElement): void {
   );
 }
 
-/** How many tables' columns a page's gate remembers, those changed last. */
+/** How many tables' columns a page's gate remembers, those changed last, and of how many columns each at the most. */
 const MAX_TABLES = 200;
+const MAX_COLUMNS = 1_000;
 /** A change with what evens out the tables it left uneven (`update`, if it took any), and those tables' columns after it. */
 type Mend = { changes: Changes; update: Uint8Array | null; columns: Map<string, Columns> };
 
@@ -425,7 +426,7 @@ export class UpdateGate {
     if (mend.update !== null) this.size += growthOfMend(mend.update);
     for (const [table, columns] of mend.columns) {
       this.columns.delete(table);
-      this.columns.set(table, columns);
+      if (columns.length <= MAX_COLUMNS) this.columns.set(table, columns);
     }
     for (const table of this.columns.keys()) {
       if (this.columns.size <= MAX_TABLES) break;

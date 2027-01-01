@@ -1,6 +1,7 @@
 import { Fragment, type Node as PMNode } from "@tiptap/pm/model";
 import { TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import type { Editor } from "@tiptap/core";
+import { yUndoPluginKey } from "@tiptap/y-tiptap";
 import { MAX_FILLED } from "./table-html.ts";
 import { cellAt, cellPos, squared, tablesKey, type Place } from "./tables.ts";
 
@@ -160,6 +161,10 @@ export function applyTableAction(editor: Editor, action: TableActionId, tr: Tran
   if (done.headers.size > 0) {
     editor.view.dispatch(tr.scrollIntoView());
     tr = editor.state.tr;
+    // The next step joins this one for undo, however long this took: a large table on a slow phone can pass the time
+    // that changes are joined within.
+    const undo = (yUndoPluginKey.getState(editor.state) as { undoManager: { lastChange: number } } | undefined)?.undoManager;
+    if (undo !== undefined && undo.lastChange > 0) undo.lastChange = Date.now();
   }
   // The same cells, as they now are.
   const table = tr.doc.nodeAt(at.tablePos)!;
