@@ -171,6 +171,8 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
   - [x] Images, files, page links, link cards and mentions come back when cut or copied and pasted, and a pasted file has a copy of its own on the page, so everyone who can open the page sees it ([decision 0160](decisions/0160-pasted-blocks.md)).
   - [x] Tables stay whole when one with merged cells, lists or pictures is pasted, and when cells are deleted, typed over or copied. Before, rows could differ in width, which the page service refuses ([decision 0204](decisions/0204-tables-stay-whole.md)).
   - [x] Buttons at a page table's edges to add, move and delete rows and columns and to use the first as a header, and a table two people change at once is evened out by the page service rather than refused ([decision 0205](decisions/0205-table-buttons.md)).
+  - [x] How many people one server holds: a load test, run on a private copy ([decision 0206](decisions/0206-what-one-server-holds.md)). About 190 with the app open at once; PowerSync's limit of 200 comes first.
+  - [ ] Confirm it on staging, gently and with its owner's word, and go past that limit before about 150 people are there at once.
   - [x] A database's columns couldn't be made wider: done, see decision 0161 below.
   - [ ] By January's end: compare `admin unused-files` on staging with a few real pages, before the first files can be deleted.
   - [x] Take one realistic database from an old migration to the newest in a test, and replay an older client's uploads.

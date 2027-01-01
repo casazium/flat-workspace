@@ -6,7 +6,7 @@ The copy of the app real teams work in ([decision 0137](../docs/decisions/0137-p
 
 ## Set it up
 
-1. **A server of its own,** added to Coolify. At least 2 vCPU and 6 GB of memory; 8 GB is safer, since Coolify builds the images on it.
+1. **A server of its own,** added to Coolify. At least 2 vCPU and 6 GB of memory; 8 GB is safer, since Coolify builds the images on it. That is good for about 190 people with the app open at the same moment, and a bigger one alone isn't expected to raise it ([decision 0206](../docs/decisions/0206-what-one-server-holds.md)).
 2. **DNS:** point `app.example.com` at it. On Cloudflare, **DNS only**.
 3. **The branch:** make `production` from the commit of `main` that staging runs, and protect it as `main` is ([decision 0106](../docs/decisions/0106-branch-protection-and-ci-on-every-pr.md)): pull requests only, the same required checks, no force-push, no deletion, admins included. Leave "require branches to be up to date" off, as on `main`, or every release shows as behind. Add a ruleset for `production` that allows only **merge commits**.
 4. **The resource:** make it as [coolify/README.md](coolify/README.md) says, with two differences: the branch is `production`, and **automatic deployment is off**.
