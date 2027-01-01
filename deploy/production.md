@@ -33,6 +33,7 @@ The copy of the app real teams work in ([decision 0137](../docs/decisions/0137-p
 | `BACKUP_REPO`, `BACKUP_PASSPHRASE`, `BACKUP_S3_*` | **A bucket, keys and passphrase of its own.** With staging's, the two would write into each other's backups. Run `bucket-check.sh` on it first ([backup.md](backup.md)) |
 | `BACKUP_ALERT_EMAIL` | Set it: when it is empty, nobody is told that backups fail |
 | `MAIL_LIMIT`, `MAIL_LIMIT_RESETS_ON`, `MAIL_HOLD_NOTIFICATIONS`, `MAIL_ALERT_EMAIL` | Production's share of what the email provider allows, and the address you sign in with ([sign-in.md](sign-in.md#email-limits-and-refused-codes)) |
+| `SYNC_LOG_LIMIT_GB` | Empty, which is 16, on a disk of 40 GB or more with room to spare. Otherwise see [When sync has stopped](#when-sync-has-stopped). If Coolify doesn't list it, add it by hand |
 | `SECURITY_CONTACT`, `CONTACT_EMAIL` | The addresses people should write to |
 
 Keep `AI_KEY_KEY`, `SLACK_TOKEN_KEY` and `BACKUP_PASSPHRASE` in a password manager. Without them, the keys, tokens and backups they lock can't be read again.
@@ -98,7 +99,19 @@ They don't see everything: a full disk, or syncing that is behind but still movi
 
 1. **Look at the `powersync` service's log** in Coolify. If it says that it is making a new copy (an initial replication), let it finish. If not, **restart the service.** It goes on from where it stopped, and devices catch up by themselves. It can take a minute or two to start moving.
 2. **Look again** at `/api/health/sync`: it should say `"sync":"moving"` within three minutes.
-3. **If it doesn't,** read the log again, and check that the database's disk isn't full: while PowerSync stands still, Postgres keeps the write-ahead log for it.
+3. **If it doesn't,** read the log again, and check that the database's disk isn't full: while PowerSync stands still, Postgres keeps the write-ahead log for it, up to `SYNC_LOG_LIMIT_GB` (16).
 4. **If it says `unwatched`,** the server has no `POWERSYNC_STORAGE_URL`. Both compose files set it.
+
+**Past that limit** Postgres lets go of the log, so that a full disk doesn't stop the database for everyone ([decision 0203](../docs/decisions/0203-a-limit-on-the-log-kept-for-sync.md)). PowerSync's log then says `PSYNC_S1146` and "was invalidated". Once it runs again it makes a new copy, usually by itself, and each device downloads its data again. Nothing is lost.
+
+- **If `PSYNC_S1146` keeps coming back,** PowerSync lost its place in the middle of a copy, and doesn't start another by itself. Raise the limit first if it is too small for a copy (below). Then run this in the `postgres` container, which lets go of the lost place only. A new copy starts within a minute:
+
+  ```bash
+  psql -U app -d app -c "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE wal_status = 'lost'"
+  ```
+
+- **Before the limit, you are emailed:** that sync stands still and, with `BACKUP_ALERT_EMAIL` set, that the log is over 8 GB (`BACKUP_WAL_ALERT_GB`).
+- **Choose the limit** above that second alert and at no more than half the disk. A new copy writes about 3.4 times the database's size to the same log, so keep the limit at least five times that size: with 16 GB, up to about 3 GB of database. Under what a copy needs, PowerSync never finishes one. A copy of a database over about 2 GB can set off the 8 GB email by itself.
+- **It takes a restart of Postgres** to change, as a deployment does.
 
 A new deployment says `starting` until its first copy is done, for an hour at most, counted from the server's last start. After an email that sync moves again, another stop within six hours is only shown at `/api/health/sync`: have the uptime service ask it.

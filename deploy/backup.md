@@ -66,7 +66,7 @@ The server looks every 15 minutes. It emails when a problem starts, again each d
   - The `postgres` container's log shows pgBackRest's error.
   - Usual causes: the bucket or the key changed, the provider is down, or the passphrase changed. Never change the passphrase: a repository can't be re-encrypted.
   - Postgres keeps the log until archiving works, so the disk fills: fix it within hours.
-- **"The write-ahead log is … over …"** usually follows a failing archive. If it keeps growing and the disk is nearly full, free space on the VM. Don't delete files in `pg_wal`: that breaks the database.
+- **"The write-ahead log is … over …"** usually follows a failing archive. If it keeps growing and the disk is nearly full, free space on the VM. When it is kept for PowerSync, it stops growing at about `SYNC_LOG_LIMIT_GB` ([production.md](production.md), "When sync has stopped"); a failing archive has no such limit. Don't delete files in `pg_wal`: that breaks the database.
 - **"No successful run of …"**: that kind of backup hasn't succeeded in 26 hours (8 days for the weekly check), or since backups began. Pruning is watched too: it's what makes deleted data leave the backups. The email quotes the last failure's output. To run it again by hand:
   - in the `postgres` container: `gosu postgres pg-backups.sh full` (or `diff`);
   - in the `backups` container: `files-backups.sh files`, `dump`, `prune` or `check`.
