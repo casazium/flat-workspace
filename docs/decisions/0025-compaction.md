@@ -34,7 +34,7 @@ Building it turned up how much defragmentation matters. Compaction folds a bucke
 
 - First sync returns to one operation per live row each night. The churn test checks this end to end against the real service with a fresh device. It counts the operations actually sent on the sync stream, before and after, not the checkpoint's `count`. The running service caches that count, so a compaction run in another process leaves it stale. Clients don't depend on it, because compaction doesn't change checksums.
 - Devices holding a defragmented bucket re-download its rows that night. With the threshold, that happens to busy buckets only, about once a night at most.
-- The server reads PowerSync's storage tables as PowerSync 1.29.1 lays them out. The image is pinned by digest, and an upgrade must rerun `compaction.test.ts`.
+- The server reads PowerSync's storage tables as PowerSync lays them out (1.29.1 at first; 1.32.4 lays them out the same, [0200](0200-powersync-1-32-4.md)). The image is pinned by digest, and an upgrade must rerun `compaction.test.ts`.
 - The schedule is by clock (02:30, 03:00, 04:00 UTC). If a deployment changes `COMPACT_HOUR_UTC`, it must move the server's times too; they are constants in `compaction.ts` today.
 - `GET /api/health` is public and shows storage totals. On staging that's acceptable. Before production, decide whether to put it behind the proxy's allowlist.
 - 13 mutations of the module were each caught by its tests.

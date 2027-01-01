@@ -7,7 +7,7 @@ import type pg from "pg";
  * So every minute the server writes a marker to the write-ahead log and looks whether PowerSync has got past the last
  * one. The marker is the message PowerSync writes to keep itself moving on a quiet database: it changes no row, reaches
  * no device, and PowerSync answers it by moving its checkpoint, so a quiet database isn't mistaken for a stopped sync.
- * What is read is the checkpoint devices are given (`powersync.sync_rules.last_checkpoint_lsn`), as PowerSync 1.29.1
+ * What is read is the checkpoint devices are given (`powersync.sync_rules.last_checkpoint_lsn`), as PowerSync 1.32.4
  * keeps it; the image is pinned by digest, and the tests run against it.
  *
  * Sync has stalled when a marker waits and the checkpoint hasn't moved at all for STALLED_AFTER_MS. One that is behind

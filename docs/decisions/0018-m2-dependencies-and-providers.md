@@ -84,12 +84,12 @@ Versions and licenses were checked with `npm view` and Docker Hub on 2026-12-06.
 
 ## The PowerSync service
 
-`journeyapps/powersync-service:1.29.1` (Apache-2.0 since 1.28, decision 0006), pinned by digest in `deploy/staging` and `deploy/coolify`:
+`journeyapps/powersync-service:1.32.4` (Apache-2.0 since 1.28, decision 0006; 1.29.1 until [decision 0200](0200-powersync-1-32-4.md)), pinned by digest in `deploy/staging` and `deploy/coolify`:
 
-- index `sha256:4c6c2c4312e7339206dfbc5cc385ae2a6e29e2908fa0b2a2d669f07f3c959635`;
-- amd64 `sha256:edb36b192fc773805bd1314630e0d2d129a037e13dc22c004c641603e68f8354`.
+- index `sha256:4b6ea04c510abac8fd3854690cfa0445224cc8327afa3328b125e60adfc91a77`;
+- amd64 `sha256:d986274acd8c137a94d66f314747380dcad99a22557b756ddf29917476b142f8`.
 
-It is the newest stable release. 1.30 and 1.31 are only `-dev` and `-next` builds so far. It is the version spike B and M2's PRs 1 and 2 were measured on. An upgrade reruns `spikes/row-sync`'s tests, the browser bench (decision 0017) and the fan-out bench before it is deployed. Its 1,000-bucket and 1,000-parameter-result limits are rechecked then, since a release could change them.
+Spike B and M2's PRs 1 and 2 were measured on 1.29.1. An upgrade reruns `spikes/row-sync`'s tests, the browser bench (decision 0017) and the fan-out bench before it is deployed. Its 1,000-bucket and 1,000-parameter-result limits are rechecked then, since a release could change them.
 
 ## Property testing
 

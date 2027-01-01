@@ -51,23 +51,15 @@ COPY --from=web /app/apps/web/dist /srv
 
 # PowerSync with powersync/ baked in. powersync.sh encodes POWERSYNC_TOKEN_SECRET as PowerSync's key, then runs the service, or
 # with "nightly-compact" the nightly compaction (decisions 0024 and 0025).
-FROM journeyapps/powersync-service:1.29.1@sha256:4c6c2c4312e7339206dfbc5cc385ae2a6e29e2908fa0b2a2d669f07f3c959635 AS powersync
+FROM journeyapps/powersync-service:1.32.4@sha256:4b6ea04c510abac8fd3854690cfa0445224cc8327afa3328b125e60adfc91a77 AS powersync
 COPY powersync /config
 COPY deploy/staging/powersync.sh /usr/local/bin/powersync.sh
 USER root
 RUN apk upgrade --no-cache && mkdir -p /var/lib/compact && chmod 1777 /var/lib/compact
-# PowerSync's sync WebSocket runs on ws 8.22, which can be made to buffer pongs until it runs out of memory
-# (CVE-2026-140009, fixed in ws 8.23.0); no PowerSync release has the fix yet. Put ws 8.23.4 in its place, checked
-# against the registry's checksum (decision 0102). The build fails if the image no longer has ws 8.22.0 where it was,
-# so a newer PowerSync is looked at, not patched blind. Take this out once PowerSync ships ws 8.23 or later.
-RUN set -eu; ws=/app/node_modules/.pnpm/ws@8.22.0/node_modules/ws; \
-    test "$(node -p "require('$ws/package.json').version")" = 8.22.0; \
-    wget -q -O /tmp/ws.tgz https://registry.npmjs.org/ws/-/ws-8.23.4.tgz; \
-    echo "7c2bc15bde74b023d0771b7d867c4cbc135f12ea155feca85f8ec07c557596b3641f65156b9d5e93d338e0c6cd62a27cc8be9a901dc935dcd26068de0efdc333  /tmp/ws.tgz" | sha512sum -c -s; \
-    rm -rf "$ws"; mkdir "$ws"; tar -xzf /tmp/ws.tgz -C "$ws" --strip-components=1; rm /tmp/ws.tgz; \
-    chown -R root:root "$ws"; \
-    cd /app/packages/rsocket-router; \
-    node -e "const ws = require('ws'); if (typeof ws.WebSocketServer !== 'function' || require('ws/package.json').version !== '8.23.4') process.exit(1)"
+# PowerSync's sync WebSocket answers anyone, signed in or not, so the ws under it matters (decisions 0102 and 0200). The build
+# fails if the package that uses it would load one older than 8.23.4, the first without a known denial of service.
+# PowerSync's Rust add-on goes: it works only with MongoDB storage, and we neither store there nor load it (decision 0200).
+RUN rm -rf /app/rust && cd /app/packages/rsocket-router && node -e "const [a, b, c] = require('ws/package.json').version.split('.').map(Number); if (!(a > 8 || (a === 8 && (b > 23 || (b === 23 && c >= 4))))) { console.error('ws ' + [a, b, c].join('.') + ' is older than 8.23.4 (decision 0200)'); process.exit(1); }"
 USER web
 ENV POWERSYNC_CONFIG_PATH=/config/service.yaml
 ENTRYPOINT ["/usr/local/bin/powersync.sh"]

@@ -67,6 +67,7 @@ function DatabaseChoices({ database, choice, onChange }: { database: PreviewData
         </fieldset>
       ) : null}
       {fixed ? <p className="note">Imported before: it stays {asPages ? "pages" : "a database"}, and the columns it had read as they did then.</p> : null}
+      {database.kept === true ? <p className="note">Filled in with what was chosen the last time this export was imported. Change what you like.</p> : null}
       {asPages ? null : folder || fixed ? (
         <p className="note">Row titles: {folder ? "the pages' titles" : "as before"}.</p>
       ) : (

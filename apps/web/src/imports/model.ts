@@ -81,10 +81,12 @@ export const needsLook = (column: PreviewColumn): boolean => column.confidence !
 
 /**
  * Whether a table has something to decide: a folder that could be a database or pages, or a column to look at. The
- * column its row titles come from is read as text either way.
+ * column its row titles come from is read as text either way. One filled in with earlier choices is always shown, so
+ * nothing is chosen for a member unseen (decision 0199).
  */
 export function toDecide(d: PreviewDatabase): boolean {
   if (d.refused !== null) return false;
+  if (d.kept === true) return true;
   if (d.folder === true && d.fixed !== true) return true;
   if (d.choice.as === "pages") return false;
   return d.columns.some((c) => c.written === undefined && needsLook(c) && (d.folder === true || c.index !== d.choice.title));
