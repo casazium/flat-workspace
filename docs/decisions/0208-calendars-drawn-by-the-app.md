@@ -26,6 +26,7 @@ The server runs its TypeScript in Node as it is, and the tests read it with anot
 ## What it doesn't do
 
 - The holidays of other countries, and days that aren't federal holidays, such as Valentine's Day, come from the model, with dates it may have wrong.
+- The weekdays are in English unless the model gives the language: asked in Spanish, the small one sometimes leaves it out.
 - A model may still draw a table itself. Then 0207 checks it.
 - The calendar is a table on a page. It doesn't show a database's rows, and nothing on it reminds anyone.
 - Connected tools (MCP) don't have it. Their models are larger, and write pages as they like.
