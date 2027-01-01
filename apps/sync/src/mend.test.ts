@@ -76,6 +76,11 @@ describe("positive", () => {
     expect(atOnce(setup(AB), first, second)).toEqual(after);
   });
 
+  it("puts the cell where the column went, though the same change added a row too", () => {
+    const both = (doc: Y.Doc) => (addColumn(0, "n")(doc), addRow(0, ["1", "2", "3"])(doc));
+    expect(atOnce(setup(AB), addRow(3, ["x", "y"]), both)).toEqual([["1", "2", "3"], ["n", "a", "b"], ["n", "c", "d"], ["n", "e", "f"], ["", "x", "y"]]);
+  });
+
   it("gives each cell it adds an id of its own, and lets its text be typed in and commented on", () => {
     const on = setup(AB);
     atOnce(on, (doc) => (addRow(1, ["x", "y"])(doc), addRow(1, ["z", "w"])(doc)), addColumn(2));
@@ -156,6 +161,25 @@ describe("negative", () => {
     expect(new Set(grid(on.live).map((row) => row.length))).toEqual(new Set([MAX_MENDED / 50 + 1]));
   });
 
+  it("knows the ids it gave, and refuses a block that takes one; and counts all a change's tables together", () => {
+    const on = setup(AB);
+    atOnce(on, addRow(1, ["x", "y"]), addColumn(2));
+    const made = ids(on.live).find((id) => id?.startsWith("b_"))!;
+    refused(on, edit(copyDoc(on.live), (body) => {
+      const p = new Y.XmlElement("paragraph");
+      p.setAttribute("id", made);
+      body.insert(0, [p]);
+    }), /duplicate block id/);
+
+    const live = jsonToYDoc({ type: "doc", content: [1, 2].map(() => json(Array.from({ length: 51 }, () => ["x"]))) });
+    const gate = new UpdateGate(live);
+    gates.push(gate);
+    const widen = (cells: number) => edit(copyDoc(live), (body) => elements(body, "table").forEach((t) => (t.get(0) as Y.XmlElement).insert(0, Array.from({ length: cells }, () => tableCell("w")))));
+    refused({ ...on, live, gate }, widen(60), /same width/);
+    gate.check(widen(50));
+    fullCheck(live);
+  });
+
   it("counts what it adds towards the page's size", () => {
     const rows = Array.from({ length: 201 }, () => ["x"]);
     const size = Y.encodeStateAsUpdate(setup(rows).live).length;
@@ -219,6 +243,8 @@ describe("edge cases", () => {
       body.delete(0, 1);
     }));
     expect(elements(on.live.getXmlFragment(BODY), "table")).toHaveLength(0);
+    // Nothing was made for it: only the page's first author and the person are in it.
+    expect(on.live.store.clients.size).toBe(2);
     const again = setup(AB);
     const bad = edit(copyDoc(again.live), (body) => {
       elements(body, "tableRow")[0]!.insert(0, [tableCell("w")]);
@@ -258,6 +284,8 @@ describe("edge cases", () => {
         if (r.chance(0.5)) {
           for (const update of person.out.splice(0)) on.gate.check(update);
           fullCheck(on.live);
+          // What the gate takes the page's size to be is never less than it is.
+          expect((on.gate as unknown as { size: number }).size).toBeGreaterThanOrEqual(Y.encodeStateAsUpdate(on.live).length);
           for (; person.seen < on.sent.length; person.seen++) Y.applyUpdate(doc, on.sent[person.seen]!);
         }
       }

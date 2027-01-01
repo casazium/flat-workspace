@@ -233,6 +233,10 @@ describe("negative", () => {
     expect(runTableAction(editor, "row-delete")).toBe(true);
     expect(editor.state.doc.child(1).childCount).toBe(MAX_FILLED / wide - 1);
     expect(runTableAction(editor, "row-after")).toBe(true);
+    // One larger still, as from an import, can be changed but not grown.
+    const larger = on(Array.from({ length: 101 }, (_, r) => Array.from({ length: wide }, (_, c) => (r + c === 0 ? "only" : ""))), "only").editor;
+    expect(runTableAction(larger, "column-forward")).toBe(true);
+    expect(runTableAction(larger, "column-after")).toBe(false);
   }, 60_000);
 });
 
@@ -262,6 +266,17 @@ describe("edge cases", () => {
     expect(grid(editor.state.doc.child(0).child(0).child(1))).toEqual(ABC.slice(0, 2));
   });
 
+  it("makes the only row a header and takes that back, and a row below it an ordinary one", () => {
+    const mounted = on([["a", "b"]], "a");
+    runTableAction(mounted.editor, "row-header");
+    expect(saved(mounted)).toEqual([["a*", "b*"]]);
+    runTableAction(mounted.editor, "row-after");
+    expect(saved(mounted)).toEqual([["a*", "b*"], ["", ""]]);
+    runTableAction(mounted.editor, "row-delete");
+    runTableAction(mounted.editor, "row-header");
+    expect(saved(mounted)).toEqual([["a", "b"]]);
+  });
+
   it("does nothing with the table itself selected", () => {
     const { editor } = on(ABC, "a");
     editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, editor.state.doc.firstChild!.nodeSize)));
@@ -289,6 +304,10 @@ describe("edge cases", () => {
       ((other.getXmlFragment(BODY).get(1) as Y.XmlElement).get(1) as Y.XmlElement).delete(0, 2);
       Y.applyUpdate(ydoc, Y.encodeStateAsUpdate(other), "remote");
       expect(editor.state.doc.child(1).child(1).childCount).toBe(1);
+      // By the table's width, not the short row's.
+      cursorIn(editor, "f");
+      expect(labels(editor, "column")).toContain("Move right");
+      cursorIn(editor, "c");
       expect(runTableAction(editor, action), action).toBe(true);
       const rows = saved(mounted)!;
       expect(new Set(rows.map((r) => r.length)).size, action).toBe(1);

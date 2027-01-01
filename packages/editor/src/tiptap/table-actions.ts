@@ -69,8 +69,7 @@ function write(tr: Transaction, at: Place, grid: Grid, row: number, column: numb
   // Cells go out on purpose: `repaired` is not to put them back.
   tr.replaceWith(before, before + gone, Fragment.from(rows.slice(start, rows.length - end))).setMeta(tablesKey, true);
   const cell = cellPos(tr.doc, { ...at, row, column });
-  const last = cell + tr.doc.nodeAt(cell)!.nodeSize - 1;
-  return tr.setSelection(offset === null ? TextSelection.near(tr.doc.resolve(cell + 2)) : TextSelection.near(tr.doc.resolve(Math.min(cell + offset, last))));
+  return tr.setSelection(offset === null ? TextSelection.near(tr.doc.resolve(cell + 2)) : TextSelection.near(tr.doc.resolve(cell + offset)));
 }
 
 /** Takes the whole table out, leaving an empty line. */
