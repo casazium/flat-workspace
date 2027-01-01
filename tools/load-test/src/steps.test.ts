@@ -1,11 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Answer, Ask } from "./crowd.ts";
-import { nothing } from "./numbers.ts";
-import { sizesFrom, steps, table, type StepsOptions, type Thread } from "./steps.ts";
+import { LIMITS, nothing } from "./numbers.ts";
+import { CAREFUL_WAIT_MS, LEAVE_MS, LOOK_MS, sizesFrom, steps, Stopped, table, type StepsOptions, type Thread } from "./steps.ts";
 import type { Team } from "./teams.ts";
 
 const teams = Array.from({ length: 10 }, (_, i) => ({ workspaceId: `w${i}`, people: [1, 2, 3, 4, 5] }) as unknown as Team);
 const many = (ms: number) => Array.from({ length: 30 }, () => ms);
+
+const QUIET = { late: 0, of: 0, kinds: {} };
 
 /** A thread whose people save in `savedMs(people)`, and of whom `here(people)` are there. */
 function thread(savedMs: (people: number) => number, here = (people: number) => people): { thread: Thread; asked: Ask[] } {
@@ -16,12 +18,12 @@ function thread(savedMs: (people: number) => number, here = (people: number) => 
     thread: async (ask): Promise<Answer | null> => {
       asked.push(ask);
       if (ask.ask === "add") people += ask.teams.length * 5;
-      return ask.ask === "stop" ? { measured: { ...nothing(), times: { saved: many(savedMs(people)) } }, here: here(people), errors: ["oops"] } : null;
+      return ask.ask === "stop" ? { measured: { ...nothing(), times: { saved: many(savedMs(people)) } }, here: here(people), errors: ["oops"], lately: QUIET } : null;
     },
   };
 }
 const options = (threads: Thread[], sizes: number[], more: Partial<StepsOptions> = {}): StepsOptions => ({
-  teams, sizes, threads, arriveMs: 1, settleMs: 1, measureMs: 1, wait: async () => {}, watch: () => async () => null, tell: () => {}, ...more,
+  teams, sizes, threads, arriveMs: 1, settleMs: 1, measureMs: 1, careful: false, wait: async () => {}, watch: () => async () => null, tell: () => {}, ...more,
 });
 
 describe("positive", () => {
@@ -42,7 +44,67 @@ describe("positive", () => {
   it("reads growing sizes", () => expect(sizesFrom("1,5,10", 10)).toEqual([1, 5, 10]));
 });
 
+/** A thread that says, look after look, how much was late; the last one stays. */
+function looking(...says: Array<[late: number, of: number]>): { thread: Thread; asked: string[] } {
+  const asked: string[] = [];
+  const { thread: rest } = thread(() => 1);
+  return {
+    asked,
+    thread: async (ask) => {
+      asked.push(ask.ask);
+      if (ask.ask !== "look") return rest(ask);
+      const [late, of] = says.length > 1 ? says.shift()! : says[0]!;
+      return { measured: nothing(), here: 0, errors: late > 0 ? ["took over 30000 ms"] : [], lately: { late, of, kinds: {} } };
+    },
+  };
+}
+
 describe("negative", () => {
+  it("a careful run sends everyone away while people are still arriving, if it slows down", async () => {
+    const t = looking([0, 20], [6, 30]);
+    const waited: number[] = [];
+    const run = steps(options([t.thread], [2, 4], { careful: true, arriveMs: 60_000, wait: async (ms) => void waited.push(ms) }));
+    await expect(run).rejects.toThrow(new Stopped("stopped with 2 teams: 6 of the last 30 things were late or failed (took over 30000 ms)"));
+    expect(waited).toEqual([LOOK_MS, LOOK_MS]);
+    expect(t.asked).toEqual(["add", "look", "look", "leave"]);
+  });
+  it("a careful run stops when one kind of thing goes wrong, however well the rest goes", async () => {
+    const says = (late: number, of: number): Thread => async (ask) =>
+      ask.ask === "look" || ask.ask === "stop" ? { measured: nothing(), here: 5, errors: [], lately: { late, of: 500, kinds: { cellSeen: { late: 0, of: 480 }, open: { late, of } } } } : null;
+    await expect(steps(options([says(2, 6), says(2, 6)], [1], { careful: true }))).rejects.toThrow("stopped with 1 teams: open: 4 of the last 12 were late or failed");
+    expect(await steps(options([says(1, 1), says(1, 1)], [1], { careful: true }))).toHaveLength(1);
+    expect(await steps(options([says(3, 12)], [1], { careful: true }))).toHaveLength(1);
+  });
+  it("stops watching the server when it stops early, or the program would never end", async () => {
+    let watching = 0;
+    const watch = () => (watching++, async () => (watching--, null));
+    await expect(steps(options([looking([0, 9], [9, 9]).thread], [1], { careful: true, watch }))).rejects.toThrow(Stopped);
+    expect(watching).toBe(0);
+  });
+  it("doesn't wait for a thread that won't leave", async () => {
+    vi.useFakeTimers();
+    try {
+      const good = thread(() => 1).thread;
+      const run = steps(options([(ask) => (ask.ask === "leave" ? new Promise(() => {}) : good(ask))], [1]));
+      await vi.advanceTimersByTimeAsync(LEAVE_MS);
+      expect(await run).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("a careful run waits only briefly at a step's end, when nobody looks", async () => {
+    for (const careful of [true, false]) {
+      const t = thread(() => 1);
+      await steps(options([t.thread], [1], { careful }));
+      expect(t.asked.find((a) => a.ask === "stop")).toEqual(careful ? { ask: "stop", waitMs: CAREFUL_WAIT_MS } : { ask: "stop" });
+    }
+    for (const limit of Object.values(LIMITS)) expect(limit).toBeLessThanOrEqual(CAREFUL_WAIT_MS);
+  });
+  it("a careful run adds up what its threads say, and stops while measuring too", async () => {
+    const [a, b] = [looking([0, 9], [3, 9]), looking([0, 9], [2, 9])];
+    await expect(steps(options([a.thread, b.thread], [2], { careful: true }))).rejects.toThrow("5 of the last 18");
+    expect(a.asked).toEqual(["add", "look", "start", "look", "leave"]);
+  });
   it("stops after the first step that is too much", async () => {
     const t = thread((people) => people * 100);
     const done = await steps(options([t.thread], [1, 3, 5]));
@@ -54,7 +116,7 @@ describe("negative", () => {
     expect(step!.verdict).toEqual({ result: "too much", why: ["only 8 of 10 people have the app open"] });
   });
   it("shows failures in the table, also of something that never worked", async () => {
-    const t: Thread = async (ask) => (ask.ask === "stop" ? { measured: { ...nothing(), times: { saved: many(3) }, failed: { saved: 1, cell: 4 } }, here: 5, errors: [] } : null);
+    const t: Thread = async (ask) => (ask.ask === "stop" ? { measured: { ...nothing(), times: { saved: many(3) }, failed: { saved: 1, cell: 4 } }, here: 5, errors: [], lately: QUIET } : null);
     const done = await steps(options([t], [1]));
     expect(done[0]!.verdict.why).toEqual(["saved: 1 of 31 failed", "cell: 4 of 4 failed"].slice(1));
     expect(table(done)).toContain("| 3 (30, 1 failed) | – | – (0, 4 failed) |");
@@ -65,7 +127,7 @@ describe("negative", () => {
     const bad: Thread = async (ask) => {
       if (ask.ask === "add" && ++adds === 2) throw new Error("gone");
       if (ask.ask === "leave") throw new Error("gone");
-      return ask.ask === "stop" ? { measured: nothing(), here: 0, errors: [] } : null;
+      return ask.ask === "stop" ? { measured: nothing(), here: 0, errors: [], lately: QUIET } : null;
     };
     const kept: number[] = [];
     await expect(steps(options([good.thread, bad], [1, 3], { tell: (_, done) => kept.push(done.length) }))).rejects.toThrow("gone");
@@ -82,6 +144,18 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("a careful run puts up with a tenth being late, or with four things", async () => {
+    for (const says of [[4, 4], [5, 50], [0, 0]] as Array<[number, number]>) expect(await steps(options([looking(says).thread], [1], { careful: true }))).toHaveLength(1);
+    await expect(steps(options([looking([5, 49]).thread], [1], { careful: true }))).rejects.toThrow(Stopped);
+  });
+  it("waits as long as told, looking or not, and looks only when careful", async () => {
+    for (const careful of [true, false]) {
+      let waited = 0;
+      const t = looking([0, 1]);
+      await steps(options([t.thread], [1], { careful, arriveMs: 5_000, settleMs: 0, measureMs: 3_000, wait: async (ms) => void (waited += ms) }));
+      expect([waited, t.asked.filter((x) => x === "look").length]).toEqual([8_000, careful ? 5 : 0]);
+    }
+  });
   it("has nothing to share with a thread too many", async () => {
     const [a, b] = [thread(() => 1), thread(() => 1)];
     expect((await steps(options([a.thread, b.thread], [1])))[0]!.people).toBe(5);

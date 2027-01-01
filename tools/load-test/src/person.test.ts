@@ -98,6 +98,7 @@ describe("positive", () => {
     await ask({ ask: "add", teams: [team], overMs: 20 });
     await until(() => crowd.here === 3, "all three");
     await until(() => room !== null && site.requests.filter((r) => r.path === "/api/sync/upload").length > 3, "some work");
+    expect((await ask({ ask: "look" }))!.lately.of).toBeGreaterThan(3);
     const said = (await ask({ ask: "stop" }))!;
     expect(said.measured.times.cell!.length).toBeGreaterThan(0);
     expect(said.errors).toEqual([]);
@@ -121,6 +122,40 @@ describe("negative", () => {
     stop.abort();
     await life;
     expect((await recorder.stop()).failed.start).toBeGreaterThan(0);
+  });
+  it("a crowd on a server that refuses work says so within seconds", async () => {
+    const crowd = new Crowd({ site: site.url, seed: 1, restMs: [1, 10], keyMs: 0, giveUpMs: 5_000 });
+    crowd.add([team], 0);
+    await until(() => crowd.here === 3, "all three");
+    for (const path of ["/api/sync/upload", "/api/search"]) site.broken.set(path, 503);
+    await until(() => crowd.recorder.lately().late >= 5, "the trouble to show", 4_000);
+    await crowd.stop();
+  });
+  it("leaves a server that hangs at once, and asks it for nothing more", async () => {
+    const crowd = new Crowd({ site: site.url, seed: 1, restMs: [1, 10], keyMs: 0, giveUpMs: 30_000 });
+    crowd.add([team], 0);
+    await until(() => crowd.here === 3, "all three");
+    for (const path of ["/", "/api/account", "/api/sync/upload", "/api/search", "/api/session/token", "/api/powersync/token"]) site.hung.add(path);
+    const before = site.requests.length;
+    await until(() => site.requests.slice(before).filter((r) => site.hung.has(r.path)).length >= 2, "people waiting on it");
+    const began = performance.now();
+    await crowd.stop();
+    expect(performance.now() - began).toBeLessThan(1_000);
+    const then = site.requests.length;
+    site.hung.clear();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(site.requests.length).toBe(then);
+  });
+  it("gives up opening the app halfway when it's told to leave", async () => {
+    const leaving = new AbortController();
+    site.hung.add("/api/account");
+    const p = person(0, { leaving: leaving.signal });
+    const life = p.live(leaving.signal);
+    await until(() => site.requests.some((r) => r.path === "/api/account"), "the request");
+    leaving.abort();
+    await life;
+    expect(site.requests.map((r) => r.path)).toEqual(["/", "/api/account"]);
+    expect((await recorder.stop()).failed).toEqual({});
   });
   it("counts rows that never come, without being there", async () => {
     site.broken.set("/powersync/sync/stream", 429);
@@ -226,5 +261,6 @@ describe("edge cases", () => {
     expect(await within(Promise.resolve(1), 10)).toBe(1);
     await expect(within(Promise.reject(new Error("mine")), 10)).rejects.toThrow("mine");
     await expect(within(new Promise(() => {}), 1)).rejects.toThrow(/over 1 ms/);
+    await expect(within(new Promise(() => {}), 60_000, AbortSignal.abort())).rejects.toThrow("left");
   });
 });

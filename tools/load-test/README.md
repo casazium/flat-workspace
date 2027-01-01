@@ -42,4 +42,35 @@ The simulated people take processors too. If the run says that *this program* ra
 
 ## On a real server
 
-Only on staging, never production, at a time its people have agreed to, and well below the limit found at home. `make` and `remove` run in the server's container, and refuse unless `--site` is that server's own `PUBLIC_URL`. They only touch workspaces and accounts that carry the load test's mark. Run `remove` afterwards: until then the made-up workspaces count in the server's totals and go into its backups.
+Only on staging, never production, at a time its people have agreed to, and well below the limit found at home: 10 teams, in steps of 3, 6 and 10. Pick an hour away from the nightly jobs (01:00 to 04:00 UTC), or the made-up teams go into a backup.
+
+1. **Deploy staging,** so that its server has this tool. In `docker ps` on the server, find the name of its `server` container.
+2. **Look at it at rest:** the four addresses in [production.md](../../deploy/production.md#watch-it-from-outside) answer 200, and the server's processor and memory use are ordinary. If not, stop here.
+3. **Make the teams,** from your own computer. The file goes straight there and holds sign-ins, which are like passwords: don't open it on a shared screen or send it to anyone. `user@server` and `server-name` are yours to fill in:
+
+   ```bash
+   (umask 077; ssh user@server "docker exec server-name node tools/load-test/src/bin.ts make --site https://staging.example.com --teams 10" > ~/load-teams.json)
+   ```
+
+4. **Run it,** from your own computer, with the server's processor and memory in view. It takes about three minutes:
+
+   ```bash
+   node tools/load-test/src/bin.ts run --site https://staging.example.com --teams-file ~/load-teams.json --sizes 3,6,10 --arrive 15 --settle 10 --measure 30 --careful yes
+   ```
+
+5. **Remove the teams,** whatever happened, and the file with them:
+
+   ```bash
+   ssh user@server "docker exec server-name node tools/load-test/src/bin.ts remove --site https://staging.example.com"
+   ```
+
+   ```bash
+   rm ~/load-teams.json
+   ```
+
+   It says how many workspaces and accounts went: 10 and 50.
+6. **Look again** as in step 2.
+
+`--careful yes` makes the run watch itself. Every two seconds it looks at what was late or failed: five things and more than a tenth in the last ten seconds, or three of one kind and more than a quarter in the last thirty. Then it sends everyone away, which takes a few seconds, and says why. A pause of two or three seconds on the server can be enough. Ctrl+C ends a run at once too.
+
+`make` and `remove` refuse unless `--site` is that server's own `PUBLIC_URL`, and only touch workspaces and accounts that carry the load test's mark. Made-up people are signed in for 12 hours, and nothing emails them.

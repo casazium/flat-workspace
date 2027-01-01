@@ -5,6 +5,7 @@ import { newPool } from "@workspace/db";
 import { testDatabase } from "@workspace/db/testing";
 import { afterAll, describe, expect, it } from "vitest";
 import { read, run, siteOf, type World } from "./command.ts";
+import type { Ask } from "./crowd.ts";
 import { nothing } from "./numbers.ts";
 import { workers } from "./threads.ts";
 import type { Team } from "./teams.ts";
@@ -22,7 +23,7 @@ function world(change: Partial<World> = {}): World & { said: string[]; told: str
     pool: () => newPool(db.url, 1),
     say: (l) => said.push(l),
     tell: (l) => told.push(l),
-    threads: () => ({ threads: [async (ask) => (ask.ask === "stop" ? { measured: nothing(), here: 5, errors: [] } : null)], end: async () => {} }),
+    threads: () => ({ threads: [async (ask) => (ask.ask === "stop" ? { measured: nothing(), here: 5, errors: [], lately: { late: 0, of: 0, kinds: {} } } : null)], end: async () => {} }),
     watch: () => () => async () => null,
     wait: async () => {},
     ...change,
@@ -62,7 +63,7 @@ describe("positive", () => {
     const { threads, end } = workers(2, site.url);
     for (const thread of threads) expect(await thread({ ask: "add", teams: [], overMs: 1 })).toBeNull();
     const said = await threads[0]!({ ask: "stop" });
-    expect(said).toEqual({ measured: nothing(), here: 0, errors: [] });
+    expect(said).toEqual({ measured: nothing(), here: 0, errors: [], lately: { late: 0, of: 0, kinds: {} } });
     expect(await threads[0]!({ ask: "leave" })).toBeNull();
     await end();
     await site.stop();
@@ -70,6 +71,31 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("ends a careful run early with what it has, and says why", async () => {
+    let ended = false;
+    let looks = 0;
+    const out = join(folder, "early.json");
+    writeFileSync(out, "an older run");
+    const thread = async (ask: Ask) => (ask.ask === "look" ? { measured: nothing(), here: 0, errors: [], lately: { late: ++looks > 1 ? 9 : 0, of: 9, kinds: {} } } : null);
+    const w = world({ threads: () => ({ threads: [thread], end: async () => void (ended = true) }) });
+    expect(await run(["run", "--site", SITE, "--teams-file", file, "--sizes", "1", "--careful", "yes", "--out", out], w)).toBe(1);
+    expect(w.told).toEqual(["stopped with 1 teams: 9 of the last 9 things were late or failed"]);
+    expect(w.said).toEqual([]);
+    expect(readFileSync(out, "utf8")).toBe("[]\n");
+    expect(ended).toBe(true);
+  });
+  it("keeps the steps before the one a careful run stopped in", async () => {
+    const two = join(folder, "two.json");
+    writeFileSync(two, JSON.stringify(Array(2).fill({ people: [1, 2, 3, 4, 5] })));
+    let adds = 0;
+    const thread = async (ask: Ask) => {
+      if (ask.ask === "add") adds++;
+      return ask.ask === "look" || ask.ask === "stop" ? { measured: nothing(), here: 5, errors: [], lately: { late: adds > 1 ? 9 : 0, of: 9, kinds: {} } } : null;
+    };
+    const w = world({ threads: () => ({ threads: [thread], end: async () => {} }) });
+    expect(await run(["run", "--site", SITE, "--teams-file", two, "--sizes", "1,2", "--careful", "yes"], w)).toBe(1);
+    expect(w.said[0]!.split("\n")).toHaveLength(3);
+  });
   it.each([
     [[], /load-test make/],
     [["break"], /load-test make/],
@@ -86,6 +112,7 @@ describe("negative", () => {
     [["run", "--site", SITE, "--teams-file", file, "--sizes", "2"], /there are 1 teams/],
     [["run", "--site", SITE, "--teams-file", file, "--sizes", "1", "--measure", "long"], /number of seconds/],
     [["run", "--site", SITE, "--teams-file", file, "--sizes", "1", "--threads", "0"], /whole number/],
+    [["run", "--site", SITE, "--teams-file", file, "--sizes", "1", "--careful", "maybe"], /yes or no/],
   ] as Array<[string[], RegExp]>)("refuses %j, touching nothing", async (args, why) => {
     const w = world();
     expect(await run(args, w)).toBe(2);

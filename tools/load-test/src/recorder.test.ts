@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Crowd, lates } from "./crowd.ts";
 import { nothing } from "./numbers.ts";
-import { Recorder } from "./recorder.ts";
+import { KIND_MS, LATELY_MS, Recorder } from "./recorder.ts";
 
 let r: Recorder;
 beforeEach(() => {
@@ -29,6 +29,25 @@ describe("positive", () => {
     slow.done();
     expect((await stopped).times).toEqual({ saved: [9_010] });
   });
+  it("says how much was late or failed, also before measuring starts", () => {
+    r.begin("cell").done(10);
+    r.begin("cell").done(1_001);
+    r.begin("open").fail("x");
+    for (let i = 0; i < 7; i++) r.note("rows refused (429)", "a");
+    expect(r.lately()).toEqual({ late: 3, of: 4, kinds: { cell: { late: 1, of: 2 }, open: { late: 1, of: 1 } } });
+    r.note("rows dropped", "b");
+    expect(r.lately().late).toBe(4);
+  });
+  it("counts what is stuck as soon as it is over its limit, once", () => {
+    const a = r.begin("saved");
+    vi.advanceTimersByTime(1_000);
+    expect(r.lately()).toEqual({ late: 0, of: 0, kinds: {} });
+    vi.advanceTimersByTime(1);
+    const stuck = { late: 1, of: 1, kinds: { saved: { late: 1, of: 1 } } };
+    expect(r.lately()).toEqual(stuck);
+    a.done();
+    expect(r.lately()).toEqual(stuck);
+  });
 });
 
 describe("negative", () => {
@@ -36,7 +55,7 @@ describe("negative", () => {
     r.start();
     r.begin("cell").fail("refused");
     r.begin("cell").fail("refused");
-    r.note("rows dropped");
+    r.note("rows dropped", "a");
     vi.advanceTimersByTime(1);
     expect(await r.stop()).toEqual({ ...nothing(), failed: { cell: 2 }, notes: { "cell: refused": 2, "rows dropped": 1 } });
   });
@@ -53,9 +72,21 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("lately forgets after ten seconds, and a kind after thirty, and leaves out what was given up", () => {
+    r.begin("cell").fail("x");
+    r.begin("cell").cancel();
+    r.note("x", "a");
+    const kinds = { cell: { late: 1, of: 1 } };
+    vi.advanceTimersByTime(LATELY_MS - 1);
+    expect(r.lately()).toEqual({ late: 2, of: 2, kinds });
+    vi.advanceTimersByTime(1);
+    expect(r.lately()).toEqual({ late: 0, of: 0, kinds });
+    vi.advanceTimersByTime(KIND_MS - LATELY_MS);
+    expect(r.lately()).toEqual({ late: 0, of: 0, kinds: {} });
+  });
   it("leaves out what began before measuring, or after it stopped", async () => {
     const early = r.begin("open");
-    r.note("early");
+    r.note("early", "a");
     r.lag(500);
     vi.advanceTimersByTime(1);
     r.start();
@@ -65,7 +96,7 @@ describe("edge cases", () => {
     const stopped = r.stop(1_000);
     r.begin("open").done();
     r.begin("open").fail("x");
-    r.note("late");
+    r.note("late", "a");
     r.lag(500);
     going.cancel();
     expect(await stopped).toEqual(nothing());

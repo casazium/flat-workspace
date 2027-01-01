@@ -1,6 +1,7 @@
 import type { Answer, Ask } from "./crowd.ts";
 import { merge } from "./crowd.ts";
 import { LIMITS, percentile, TIMED, verdict, type Measured, type Timed, type Verdict } from "./numbers.ts";
+import type { Lately, Share } from "./recorder.ts";
 import type { Team } from "./teams.ts";
 import type { Usage } from "./usage.ts";
 
@@ -16,12 +17,37 @@ export type StepsOptions = {
   arriveMs: number;
   settleMs: number;
   measureMs: number;
+  /** For a server people use: looks every few seconds, and sends everyone away as soon as it slows down. */
+  careful: boolean;
   wait: (ms: number) => Promise<void>;
   /** Starts watching the server's processor and memory; what it returns stops and answers. */
   watch: () => () => Promise<Usage | null>;
   /** After each step, with all so far, so that nothing measured is lost if a later one breaks. */
   tell: (line: string, done: readonly Step[]) => void;
 };
+
+/** How often a careful run looks at how things go. */
+export const LOOK_MS = 2_000;
+/** It stops when this many things were late or failed in the last ten seconds, and they are over this share of all. */
+export const LATE = { atLeast: 5, share: 0.1 };
+/** Or this many of one kind in the last thirty: what people do most would otherwise hide that, say, no page opens. */
+export const LATE_KIND = { atLeast: 3, share: 0.25 };
+/** How long it waits at a step's end for what is still going, as nobody looks meanwhile. No limit is longer. */
+export const CAREFUL_WAIT_MS = 5_000;
+/** How long everyone has to leave by themselves. After that the program ends, and they with it. */
+export const LEAVE_MS = 3_000;
+/** What is wrong, if anything is. */
+function trouble(lately: Lately): string | null {
+  const over = (share: Share, { atLeast, share: most }: typeof LATE) => share.late >= atLeast && share.late > share.of * most;
+  if (over(lately, LATE)) return `${lately.late} of the last ${lately.of} things were late or failed`;
+  for (const what of TIMED) {
+    const share = lately.kinds[what];
+    if (share !== undefined && over(share, LATE_KIND)) return `${what}: ${share.late} of the last ${share.of} were late or failed`;
+  }
+  return null;
+}
+/** A careful run that ended before its time. What was measured until then has been told. */
+export class Stopped extends Error {}
 
 /** "10,20,40": growing, and no more than there are teams. */
 export function sizesFrom(text: string, most: number): number[] {
@@ -33,23 +59,38 @@ export function sizesFrom(text: string, most: number): number[] {
 
 /**
  * Adds teams step by step and measures each. Stops after the first step that is too much: what is past it says little,
- * and a struggling server shouldn't be pushed further.
+ * and a struggling server shouldn't be pushed further. A careful run also stops in the middle of one, throwing `Stopped`.
  */
-export async function steps({ teams, sizes, threads, arriveMs, settleMs, measureMs, wait, watch, tell }: StepsOptions): Promise<Step[]> {
+export async function steps({ teams, sizes, threads, arriveMs, settleMs, measureMs, careful, wait, watch, tell }: StepsOptions): Promise<Step[]> {
   const done: Step[] = [];
   let there = 0;
+  const pause = async (ms: number) => {
+    if (!careful) return wait(ms);
+    for (let left = ms; left > 0; left -= LOOK_MS) {
+      await wait(Math.min(left, LOOK_MS));
+      const { lately, errors } = merge((await Promise.all(threads.map((thread) => thread({ ask: "look" })))).filter((a) => a !== null));
+      const wrong = trouble(lately);
+      if (wrong !== null) throw new Stopped(`stopped with ${there} teams: ${wrong}${errors.length === 0 ? "" : ` (${errors.join("; ")})`}`);
+    }
+  };
   try {
     for (const size of sizes) {
       const shares = threads.map((): Team[] => []);
       for (let i = there; i < size; i++) shares[i % threads.length]!.push(teams[i]!);
       await Promise.all(threads.map((thread, i) => thread({ ask: "add", teams: shares[i]!, overMs: arriveMs })));
       there = size;
-      await wait(arriveMs + settleMs);
+      await pause(arriveMs + settleMs);
       const stopWatching = watch();
-      await Promise.all(threads.map((thread) => thread({ ask: "start" })));
-      await wait(measureMs);
-      const answers = await Promise.all(threads.map((thread) => thread({ ask: "stop" })));
-      const usage = await stopWatching();
+      let usage: Usage | null = null;
+      let answers: Array<Answer | null>;
+      try {
+        await Promise.all(threads.map((thread) => thread({ ask: "start" })));
+        await pause(measureMs);
+        answers = await Promise.all(threads.map((thread) => thread(careful ? { ask: "stop", waitMs: CAREFUL_WAIT_MS } : { ask: "stop" })));
+      } finally {
+        // Also when it stops early: the watcher would keep the program going for ever.
+        usage = await stopWatching();
+      }
       const { measured, here, errors } = merge(answers.filter((a) => a !== null));
       const people = teams.slice(0, size).reduce((sum, t) => sum + t.people.length, 0);
       const times = Object.fromEntries(
@@ -71,7 +112,9 @@ export async function steps({ teams, sizes, threads, arriveMs, settleMs, measure
     }
   } finally {
     // A thread that broke can't answer; the others still leave.
-    await Promise.allSettled(threads.map((thread) => thread({ ask: "leave" })));
+    let timer: ReturnType<typeof setTimeout>;
+    const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, LEAVE_MS)));
+    await Promise.race([Promise.allSettled(threads.map((thread) => thread({ ask: "leave" }))), late]).finally(() => clearTimeout(timer));
   }
   return done;
 }

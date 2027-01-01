@@ -1,6 +1,6 @@
-import { randomFrom, together, type Measured } from "./numbers.ts";
+import { nothing, randomFrom, TIMED, together, type Measured } from "./numbers.ts";
 import { GIVE_UP_MS, Person, Room, type PersonOptions } from "./person.ts";
-import { Recorder } from "./recorder.ts";
+import { Recorder, type Lately, type Share } from "./recorder.ts";
 import type { Team } from "./teams.ts";
 
 /** One thread's share of the people. It also watches how late its own timers run, which says whether its times can be believed. */
@@ -67,24 +67,35 @@ export class Crowd {
 }
 
 /** What the main program asks of a thread, and what it says back. */
-export type Ask = { ask: "add"; teams: Team[]; overMs: number } | { ask: "start" } | { ask: "stop" } | { ask: "leave" };
-export type Answer = { measured: Measured; here: number; errors: string[] };
+export type Ask = { ask: "add"; teams: Team[]; overMs: number } | { ask: "start" } | { ask: "look" } | { ask: "stop"; waitMs?: number } | { ask: "leave" };
+export type Answer = { measured: Measured; here: number; errors: string[]; lately: Lately };
 
 export function answerer(crowd: Crowd): (ask: Ask) => Promise<Answer | null> {
   return async (ask) => {
     if (ask.ask === "add") crowd.add(ask.teams, ask.overMs);
     else if (ask.ask === "start") crowd.recorder.start();
+    else if (ask.ask === "look") return { measured: nothing(), here: crowd.here, errors: crowd.errors, lately: crowd.recorder.lately() };
     else if (ask.ask === "stop") {
       const here = crowd.here;
-      return { measured: await crowd.recorder.stop(crowd.giveUpMs), here, errors: crowd.errors };
+      return { measured: await crowd.recorder.stop(ask.waitMs ?? crowd.giveUpMs), here, errors: crowd.errors, lately: crowd.recorder.lately() };
     }
     else await crowd.stop();
     return null;
   };
 }
 
+const sum = (shares: readonly Share[]): Share => ({ late: shares.reduce((n, s) => n + s.late, 0), of: shares.reduce((n, s) => n + s.of, 0) });
 export const merge = (answers: readonly Answer[]): Answer => ({
   measured: together(answers.map((a) => a.measured)),
   here: answers.reduce((sum, a) => sum + a.here, 0),
   errors: [...new Set(answers.flatMap((a) => a.errors))],
+  lately: {
+    ...sum(answers.map((a) => a.lately)),
+    kinds: Object.fromEntries(
+      TIMED.flatMap((what) => {
+        const shares = answers.flatMap((a) => a.lately.kinds[what] ?? []);
+        return shares.length === 0 ? [] : [[what, sum(shares)]];
+      }),
+    ),
+  },
 });
