@@ -12,6 +12,7 @@ import { RefStore } from "./refs.ts";
 import { linkCardView, mentionView, pageLinkView, WorkspaceRefs } from "./refviews.ts";
 import { MarkdownShortcuts } from "./shortcuts.ts";
 import { SlashCommands } from "./slash.ts";
+import { Tables } from "./tables.ts";
 
 /**
  * `partial`: render long pages partially (step 9; docs/design/partial-mounting.md). Off by default here; `apps/web` turns
@@ -61,6 +62,7 @@ export function editingExtensions({ refs = new RefStore(), openPage = () => {}, 
   return [
     ...partialMount,
     SlashCommands.configure({ uploads: attachments.upload !== undefined, ai }),
+    Tables,
     Attachments.configure({ source: attachments, views: partial === false }),
     LinkPreviews.configure({ title: linkTitle }),
     Mentions.configure({ refs, now, onInsert: onMention }),

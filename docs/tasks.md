@@ -169,7 +169,7 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
     - [x] First, files outlive their page ([decision 0159](decisions/0159-files-outlive-their-page.md)): a picture two pages use stays on one when the other goes to the trash or is deleted.
     - [x] Then the Trash screen's Delete for good and Empty trash.
   - [x] Images, files, page links, link cards and mentions come back when cut or copied and pasted, and a pasted file has a copy of its own on the page, so everyone who can open the page sees it ([decision 0160](decisions/0160-pasted-blocks.md)).
-  - [ ] A pasted table with merged cells can have rows of different widths, which the page service refuses. So can one with an image, a list or a line across the page in a cell, which splits the table. Found while building the item above.
+  - [x] Tables stay whole when one with merged cells, lists or pictures is pasted, and when cells are deleted, typed over or copied. Before, rows could differ in width, which the page service refuses ([decision 0204](decisions/0204-tables-stay-whole.md)).
   - [x] A database's columns couldn't be made wider: done, see decision 0161 below.
   - [ ] By January's end: compare `admin unused-files` on staging with a few real pages, before the first files can be deleted.
   - [x] Take one realistic database from an old migration to the newest in a test, and replay an older client's uploads.
