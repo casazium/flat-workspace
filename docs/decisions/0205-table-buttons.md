@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-31
-- Follows: [0204](0204-tables-stay-whole.md), [0076](0076-phones.md), [0007](0007-hocuspocus-page-bodies.md)
+- Follows: [0204](0204-tables-stay-whole.md), [0076](0076-phones.md), [0007](0007-page-bodies.md)
 - Evidence: `packages/editor/src/tiptap/table-actions.test.ts`, `apps/web/src/workspace/TableControls.test.tsx`, `apps/sync/src/mend.test.ts` and `apps/web/e2e/table-buttons.spec.ts`
 
 ## Context
