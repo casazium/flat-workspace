@@ -41,7 +41,7 @@ export function sketchTables(tr: Y.Transaction): Sketch[] {
     const marks: Mark[] = [];
     for (let item = row._start; item !== null; item = item.right) {
       if (!item.deleted) marks.push(was(item.id) ? "kept" : "new");
-      else if (was(item.id) && item.content instanceof Y.ContentType && Y.isDeleted(tr.deleteSet, item.id)) marks.push("gone");
+      else if (was(item.id) && Y.isDeleted(tr.deleteSet, item.id)) marks.push("gone");
     }
     return marks;
   };
@@ -60,9 +60,9 @@ export function sketchTables(tr: Y.Transaction): Sketch[] {
   return sketches;
 }
 
-/** Only paragraphs, with nothing in them. A cell without one is wrong in itself, and not to be tidied away. */
+/** Only paragraphs, with nothing in them. */
 const isBlank = (cell: Y.XmlElement): boolean =>
-  cell.length > 0 && cell.toArray().every((p) => isElement(p, "paragraph") && p.toArray().every((text) => text instanceof Y.XmlText && text.length === 0));
+  cell.toArray().every((p) => isElement(p, "paragraph") && p.toArray().every((text) => text instanceof Y.XmlText && text.length === 0));
 const isHeader = (cell: Y.XmlElement): boolean => (cell.getAttribute("header") as unknown) === true;
 const setHeader = (cell: Y.XmlElement, header: boolean): void => cell.setAttribute("header", header as unknown as string);
 
@@ -84,7 +84,10 @@ function emptyCell(header: boolean, align: string | undefined): Y.XmlElement {
  */
 type Slot = { old: number | null; gone: boolean; when: number };
 
-/** What the change did to most of the rows it widened or narrowed; that they're as they were, when it did so to none. */
+/**
+ * What the change did to most of the rows it widened or narrowed; that they're as they were, when it did so to none. An
+ * editor can write the same new column differently in a row, such as one whose cells are alike.
+ */
 function usualMarks(rows: readonly Row[]): Mark[] | null {
   const seen = new Map<string, { marks: Mark[]; count: number }>();
   for (const { marks } of rows) {

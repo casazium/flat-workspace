@@ -100,7 +100,7 @@ describe("positive", () => {
   it("makes the cells it adds to a header row headers, and the others not", () => {
     const on = setup(AB, { header: true });
     atOnce(on, addRow(0, ["h", "i"], true), addColumn(2));
-    expect(headers(on.live).map((row) => row[2])).toEqual([true, false, false, false]);
+    expect(headers(on.live)).toEqual([[true, true, true], [true, true, false], [false, false, false], [false, false, false]]);
   });
 
   it("goes by what the change did and not by what most rows have, so nothing written moves to another column", () => {
@@ -126,10 +126,34 @@ describe("positive", () => {
     step(addColumn(2, "2"));
     on.gate.check(edit(far, () => addRow(3, ["x", "y"])(far)));
     expect(grid(on.live)).toEqual([["1", "a", "2", "b"], ["1", "c", "2", "d"], ["1", "e", "2", "f"], ["", "x", "", "y"]]);
-    step(removeColumn(1));
-    on.gate.check(edit(far, () => addRow(4, ["", "z"])(far)));
-    // "x" keeps its column, which went from the rest; the empty cell beside "z" is in it.
-    expect(grid(on.live)).toEqual([["1", "2", "b"], ["1", "2", "d"], ["1", "2", "f"], ["", "", "y"], ["", "", "z"]]);
+  });
+
+  it("places the row of someone who hasn't seen two columns go, and keeps the one with words in it", () => {
+    const go = (texts: string[]) => {
+      const on = setup([["a", "b", "c", "d"], ["e", "f", "g", "h"]]);
+      const far = copyDoc(on.live);
+      for (const at of [2, 0]) {
+        const doc = copyDoc(on.live);
+        on.gate.check(edit(doc, () => removeColumn(at)(doc)));
+      }
+      expect(grid(on.live)).toEqual([["b", "d"], ["f", "h"]]);
+      on.gate.check(edit(far, () => addRow(2, texts)(far)));
+      fullCheck(on.live);
+      return grid(on.live);
+    };
+    expect(go(["", "x", "", "y"])).toEqual([["b", "d"], ["f", "h"], ["x", "y"]]);
+    expect(go(["w", "x", "", "y"])).toEqual([["", "b", "d"], ["", "f", "h"], ["w", "x", "y"]]);
+    expect(go(["", "x", "w", "y"])).toEqual([["b", "", "d"], ["f", "", "h"], ["x", "w", "y"]]);
+  });
+
+  it("goes by what was done to most rows, and by nothing put in and taken out again in between", () => {
+    const uneven = (doc: Y.Doc) => rowsOf(doc).forEach((row, r) => row.insert(r === 0 ? 1 : 0, [tableCell("n")]));
+    expect(atOnce(setup(AB), addRow(3, ["x", "y"]), uneven)).toEqual([["a", "n", "b"], ["n", "c", "d"], ["n", "e", "f"], ["", "x", "y"]]);
+    const on = setup(AB);
+    const [one, two] = on.people;
+    on.gate.check(edit(one, () => addRow(3, ["x", "y"])(one)));
+    on.gate.check(Y.mergeUpdates([addColumn(0), removeColumn(0), addColumn(2)].map((change) => edit(two, () => change(two)))));
+    expect(grid(on.live)).toEqual([["a", "b", ""], ["c", "d", ""], ["e", "f", ""], ["x", "y", ""]]);
   });
 
   it("keeps a header column one, and a column's alignment, in the cells it adds", () => {
@@ -332,30 +356,34 @@ describe("edge cases", () => {
     for (let seed = 1; seed <= 12; seed++) {
       const r = rand(seed);
       // The first row names the columns, and what is typed says which it was typed in.
-      const on = setup([["A", "B"], ["", ""]]);
-      const people = [0, 1, 2].map(() => ({ doc: copyDoc(on.live), seen: 0, out: [] as Uint8Array[], added: false }));
-      const send = (person: (typeof people)[number]) => person.out.splice(0).forEach((update) => on.gate.check(update));
+      // Columns only come, or only go: a row by someone who has missed one of each looks whole (decision 0205).
+      const grows = seed % 2 === 0;
+      const on = setup(grows ? [["A", "B"], ["", ""]] : [[..."ABCDEFGHIJKLMN"], Array.from({ length: 14 }, () => "")]);
+      const people = [0, 1, 2].map(() => ({ doc: copyDoc(on.live), seen: 0, out: [] as Uint8Array[], turn: false }));
+      const send = (person: (typeof people)[number]) => {
+        person.out.splice(0).forEach((update) => on.gate.check(update));
+        person.turn = false;
+      };
       const read = (person: (typeof people)[number]) => {
         for (; person.seen < on.sent.length; person.seen++) Y.applyUpdate(person.doc, on.sent[person.seen]!);
-        person.added = false;
       };
       for (let i = 0; i < 100; i++) {
         const person = r.pick(people);
         const { doc } = person;
         send(person);
-        // Which of the two columns a row lacks can't be told when its author has only the later one (decision 0205).
-        if (r.chance(0.4) || person.added) read(person);
+        // One person's at a time: which of two changes a row's author had seen can't be told (decision 0205).
+        const change = r.pick(["row", "column", "type", "type", "type", grows ? "row" : "remove column"]);
+        const turn = change === (grows ? "column" : "remove column") && people.every((other) => !other.turn);
+        if (r.chance(0.4) || turn) read(person);
         const cells = grid(doc);
         if (cells.some((row) => row.length !== cells[0]!.length)) read(person);
         const [height, width] = [cells.length, cells[0]!.length];
         const [row, column] = [1 + Math.floor(r.int(height - 1)), Math.floor(r.int(width))];
-        const change = r.pick(["row", "column", "type", "type", "type", "remove column"]);
+        person.turn = turn;
         person.out.push(edit(doc, () => {
           if (change === "row" || height === 1) addRow(1 + Math.floor(r.int(height)), Array.from({ length: width }, () => ""))(doc);
-          else if (change === "column") {
-            person.added = true;
-            rowsOf(doc).forEach((element, at) => element.insert(column, [tableCell(at === 0 ? `K${i}` : "")]));
-          } else if (change === "remove column" && width > 1 && cells.slice(1).every((each) => each[column] === "")) removeColumn(column)(doc);
+          else if (turn && grows) rowsOf(doc).forEach((element, at) => element.insert(column, [tableCell(at === 0 ? `K${i}` : "")]));
+          else if (turn && width > 1 && cells.slice(1).every((each) => each[column] === "")) removeColumn(column)(doc);
           else if (cells[0]![column] !== "") ((rowsOf(doc)[row]!.get(column) as Y.XmlElement).get(0) as Y.XmlElement).push([new Y.XmlText(`${cells[0]![column]!};`)]);
         }));
       }

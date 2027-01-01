@@ -41,7 +41,8 @@ It puts in and takes out no more than 1,000 cells for one change. A new table th
 
 ## Consequences
 
-- A new row can't be placed for certain when its author has one new column and not another, or after the page was closed and opened again at the service. Its words can then be a column to the side. A row added with a connection is empty when it arrives, so this takes a row written without one.
+- A new row can't be placed for certain when its author has seen one column come or go and not another that did at the same time, when they haven't seen one come and another go (the row then has as many cells as the rest), or after the page was closed and opened again at the service. Its words can then be a column to the side. A row added with a connection is empty when it arrives, so this takes a row written without one.
+- When two people add a column in the same place at the same moment, the two can come out the other way round in a row that one of them, or the page service, had just added. What either typed there before seeing the other's is then a column to the side.
 - When someone types in an empty row or column as another deletes it, what was typed goes with it, as with any block.
 - When two people move the same row or column at the same moment, the second's change is refused and offered back as text, as with any block moved twice. In a table of two rows, the words can be there twice instead. Giving the later copy new ids would mend the first, for all blocks, and is work of its own.
 - When each of two people deletes the column the other leaves, the table goes, for both.
