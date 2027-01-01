@@ -1,0 +1,21 @@
+{
+  "name": "@tools/load-test",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run --coverage --no-file-parallelism --test-timeout=20000",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@workspace/db": "workspace:*",
+    "@workspace/schema": "workspace:*",
+    "@workspace/sync": "workspace:*",
+    "pg": "^8.23.1",
+    "yjs": "^13.6.33"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1",
+    "@workspace/tokens": "workspace:*"
+  }
+}
