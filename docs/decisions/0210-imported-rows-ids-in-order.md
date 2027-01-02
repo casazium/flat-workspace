@@ -24,7 +24,7 @@ The ids make the difference. A device keeps its rows in SQLite, whose indexes ar
 
 ## Result
 
-`pnpm --filter @workspace/web bench:import`, seven new devices each:
+`BENCH_RUNS=8 pnpm --filter @workspace/web bench:import` (the first run isn't counted), seven new devices each:
 
 | A new device opening the 10,000-row database | Before | After |
 | --- | --- | --- |

@@ -13,8 +13,8 @@ import { attachmentIdFor, BATCH_OPS, BATCH_PAGES, pageIdFor, propertyIdFor, rowI
 /**
  * Importing a whole-workspace export (docs/design/workspace-export.md, "Importing it back"; decision 0119). The archive
  * was read and checked when the job was read (`readWorkspaceExport`); this plans what the job writes, as `planImport`
- * does for other formats: pure and deterministic, every id the archive's hashed with the job's, so a job that stops
- * and resumes writes exactly what it would have.
+ * does for other formats: pure and deterministic, every id made from the job's and the archive's (a row's from its
+ * database and its place there), so a job that stops and resumes writes exactly what it would have.
  *
  * - **Pages** first, parents before children, each with its body, its files and its comments, so a page never exists
  *   without them. Pages the exporter had in their Private section go into the importer's, whatever the destination.

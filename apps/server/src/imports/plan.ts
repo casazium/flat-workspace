@@ -145,7 +145,8 @@ export const pageIdFor = (jobId: string, id: string): string => `p${hashed(jobId
 /**
  * A table's row: the table's part, then the row's place in it, so a device that stores them in order adds to the end of
  * its indexes instead of writing all over them (decision 0210). The end is hashed, so no id gives away the next row's.
- * Nothing else in a plan names these rows: one made by an older server and resumed by this one still fits together.
+ * Nothing else in a CSV's plan names its rows. In an export of ours everything does, so a job that says `rowsInOrder`
+ * (`ours.ts`) counts on this exact form: a new one needs a new choice, or imports under way stop (decision 0211).
  */
 export const rowIdFor = (jobId: string, databaseId: string, place: number): string =>
   `p${hashed(jobId, `rows:${databaseId}`, 8)}${String(place).padStart(6, "0")}${hashed(jobId, `row:${databaseId}:${place}`, 8)}`;

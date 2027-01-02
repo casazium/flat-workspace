@@ -21,7 +21,7 @@ Pages, databases and everything else keep their ids.
 
 ## Result
 
-`pnpm --filter @workspace/web bench:import`, a workspace with a 10,000-row database whose ids are in no order, exported and imported into another; seven new devices each, medians:
+`BENCH_RUNS=8 pnpm --filter @workspace/web bench:import` (the first run isn't counted), a workspace with a 10,000-row database whose ids are in no order, exported and imported into another; seven new devices each, medians:
 
 | A new device opening the database | Before | After |
 | --- | --- | --- |
@@ -32,5 +32,5 @@ The import takes as long as it did.
 ## Consequences
 
 - Workspaces imported before this keep their rows' ids, and their first sync.
-- Putting an older server back while an export is being imported can stop that import: the older one doesn't know `rowsInOrder`, and would name rows by ids they don't have. The server refuses those and the import fails, keeping what was written; starting it again makes a new copy.
+- Putting an older server back while an export is being imported can stop that import: the older one doesn't know `rowsInOrder`, and would name rows by ids they don't have. The server refuses cells and links for those and the import fails, keeping what was written; starting it again makes a new copy. If only the views were left to write, it finishes, and filters that name a row no longer match it: the rows a filter names aren't checked.
 - As in 0210, a row's id shows its place in the import. Who may read a row doesn't depend on its id.
