@@ -168,10 +168,15 @@ describe("a calendar drawn again", () => {
       const month = `2027-${String(m).padStart(2, "0")}`;
       expect(draw({ month }, page("Plan", ...draw({ month, language, title: "x" }).markdown.split("\n\n"))).instead, `${language} ${month}`).not.toBeNull();
     }
-    const started = performance.now();
-    draw({}, page("Plan", ...Array(300).fill("| Name | Age |\n| --- | --- |\n| Ann | 3 |")));
-    draw({}, on(`12<br>${".".repeat(50_000)}x`));
-    expect(performance.now() - started).toBeLessThan(700);
+    // The fastest of five: a busy machine can hold up one try, and work that grew too much is slow in all of them.
+    let fastest = Infinity;
+    for (let tries = 0; tries < 5 && fastest >= 700; tries++) {
+      const started = performance.now();
+      draw({}, page("Plan", ...Array(300).fill("| Name | Age |\n| --- | --- |\n| Ann | 3 |")));
+      draw({}, on(`12<br>${".".repeat(50_000)}x`));
+      fastest = Math.min(fastest, performance.now() - started);
+    }
+    expect(fastest).toBeLessThan(700);
   });
 
   it("edge case: several months aren't added beside one that is there, and another year's stays", () => {
