@@ -12,7 +12,8 @@ export default defineConfig({
   testMatch: "*.bench.ts",
   workers: 1,
   timeout: 30 * 60_000,
-  use: { ...config.use, trace: "off" },
+  // A button that has moved fails in a minute, rather than waiting out the whole run.
+  use: { ...config.use, trace: "off", actionTimeout: 60_000 },
   projects: [
     { name: "chromium", use: { browserName: "chromium" } },
     { name: "chromium-4x", use: { browserName: "chromium" } },

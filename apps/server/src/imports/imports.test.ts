@@ -6,7 +6,7 @@ import { inlineHost } from "@workspace/import/testing/host";
 import { writeZip } from "@workspace/import/testing/zip";
 import { DEV_SECRET } from "@workspace/tokens";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -15,7 +15,7 @@ import { DiskFiles } from "../attachments/files.ts";
 import { createInvite, ensureWorkspace } from "../invites.ts";
 import { memoryTransport } from "../mail.ts";
 import { loadJob, MAX_PIECE_BYTES, saveDraft } from "./jobs.ts";
-import { planImport } from "./plan.ts";
+import { BATCH_OPS, pageIdFor, planImport, rowIdFor } from "./plan.ts";
 import { RawFiles } from "./raw.ts";
 import { ImportRunner, LEASE_S, SERVER_PROBLEM, sweepImports } from "./runner.ts";
 import { SCANNER_GAVE_UP, SCANNER_WAIT_MS, writeJob } from "./write.ts";
@@ -490,6 +490,68 @@ describe("negative", () => {
     const problem = state === "done" ? null : expect.stringMatching(/^You can no longer add pages where this import was going\. \d of 3 parts were written and are kept\.$/);
     expect(await loadJob(pool, id)).toMatchObject({ state, problem });
     expect((await pagesOf(w.id)).map((p) => p.title).sort()).toEqual(left);
+  });
+
+  it("finishes a table whose first rows an older server wrote, with ids made the way it did, and updates both kinds later", async () => {
+    const w = await workspace(manual);
+    const count = BATCH_OPS;
+    const csv = (value: (n: number) => number): Upload[] => [{ path: "t.csv", bytes: `Name,N\n${Array.from({ length: count }, (_, n) => `r${n},${value(n)}`).join("\n")}\n` }];
+    const key = { sourceKey: "older server" };
+    const { id } = await ready(w.member, csv((n) => n), key);
+    await w.member.call("POST", `/api/imports/${id}/start`, {});
+    const rows = async () =>
+      (
+        await pool.query<{ id: string; title: string; cells: Record<string, unknown> }>(
+          "SELECT p.id, p.title, v.cells FROM app.page p JOIN app.row_values v ON v.id = p.id WHERE p.workspace_id = $1 ORDER BY p.sort_key COLLATE \"C\"",
+          [w.id],
+        )
+      ).rows;
+    let batches = 0;
+    await writeJob({ pool, raw, files, quotaBytes: QUOTA, stopping: () => batches++ >= 2 }, (await loadJob(pool, id))!);
+    const early = await rows();
+    expect(early).toHaveLength(BATCH_OPS / 2);
+    // What the older server would have left: the same rows under ids that were hashes alone.
+    for (const row of early) {
+      const old = pageIdFor(id, `older:${row.id}`);
+      await pool.query("INSERT INTO app.page SELECT (jsonb_populate_record(p, jsonb_build_object('id', $2::text))).* FROM app.page p WHERE id = $1", [row.id, old]);
+      await pool.query("INSERT INTO app.row_values SELECT (jsonb_populate_record(v, jsonb_build_object('id', $2::text))).* FROM app.row_values v WHERE id = $1", [row.id, old]);
+      await pool.query("UPDATE app.import_row SET page_id = $2 WHERE page_id = $1", [row.id, old]);
+      await pool.query("DELETE FROM app.page WHERE id = $1", [row.id]);
+    }
+    await runner.kick();
+    expect(await loadJob(pool, id)).toMatchObject({ state: "done" });
+    const all = await rows();
+    expect(all.map((r) => r.title)).toEqual(Array.from({ length: count }, (_, n) => `r${n}`));
+    expect(all.map((r) => Object.values(r.cells))).toEqual(Array.from({ length: count }, (_, n) => [n]));
+    // The same export again with every number changed: each row is found again and changed, and none is made.
+    const next = await ready(w.member, csv((n) => n + 1), key);
+    await w.member.call("POST", `/api/imports/${next.id}/start`, {});
+    await runner.kick();
+    expect(await loadJob(pool, next.id)).toMatchObject({ state: "done" });
+    const after = await rows();
+    expect(after.map((r) => r.id)).toEqual(all.map((r) => r.id));
+    expect(after.map((r) => Object.values(r.cells))).toEqual(Array.from({ length: count }, (_, n) => [n + 1]));
+  });
+
+  it.each([
+    ["another workspace", "other", 1, 0],
+    ["this workspace, in the first rows", "own", 1, 0],
+    ["this workspace, in later rows", "own", BATCH_OPS / 2, BATCH_OPS / 2],
+  ])("never writes over a page that has a row's id already: %s", async (_where, whose, place, kept) => {
+    const other = await workspace(manual);
+    const w = await workspace(manual);
+    const holder = whose === "other" ? other.id : w.id;
+    const { id } = await ready(w.member, [{ path: "t.csv", bytes: `Name,N\n${Array.from({ length: BATCH_OPS / 2 + 1 }, (_, n) => `r${n},${n}`).join("\n")}\n` }]);
+    const bundle = JSON.parse(await readFile(join(raw.root, id, "bundle.json"), "utf8")) as { databases: Array<{ id: string }> };
+    const taken = rowIdFor(id, bundle.databases[0]!.id, place);
+    await pool.query("INSERT INTO app.page (id, workspace_id, parent_id, scope, kind, title, sort_key) VALUES ($1, $2, NULL, 'workspace', 'page', 'Theirs', 'a0')", [taken, holder]);
+    await w.member.call("POST", `/api/imports/${id}/start`, {});
+    await runner.kick();
+    expect((await loadJob(pool, id))!.state).toBe("failed");
+    expect((await pagesOf(holder)).filter((p) => p.id === taken).map((p) => [p.title, p.kind])).toEqual([["Theirs", "page"]]);
+    expect((await pool.query("SELECT 1 FROM app.row_values WHERE id = $1", [taken])).rowCount).toBe(0);
+    // The rows written before it are kept; of the batch it was in, none.
+    expect((await pagesOf(w.id)).filter((p) => p.kind === "row")).toHaveLength(kept);
   });
 
   it("doesn't let a server with an old view of the job write a batch again, or skip the next", async () => {

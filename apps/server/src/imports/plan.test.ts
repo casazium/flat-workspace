@@ -1,9 +1,9 @@
-import { importWith, type ImportBundle, type InputFile, type ProseMirrorJson } from "@workspace/import";
+import { folderDatabases, importWith, type ImportBundle, type InputFile, type ProseMirrorJson } from "@workspace/import";
 import { inlineHost } from "@workspace/import/testing/host";
 import { Property, View } from "@workspace/schema";
 import { describe, expect, it } from "vitest";
 import { MAX_ROWS } from "../upload/databases.ts";
-import { attachmentIdFor, BATCH_OPS, BATCH_PAGES, canonicalJson, defaultChoice, frontMatterTable, pageIdFor, planImport, propertyIdFor, remapDoc, type Choices, type Plan } from "./plan.ts";
+import { attachmentIdFor, BATCH_OPS, BATCH_PAGES, canonicalJson, defaultChoice, frontMatterTable, pageIdFor, planImport, propertyIdFor, remapDoc, rowIdFor, type Choices, type Plan } from "./plan.ts";
 
 /** The import planner (M4 PR 2; decision 0061): ids, links, bodies, databases and batches from a bundle, deterministically. */
 
@@ -51,6 +51,18 @@ describe("positive", () => {
     const links = nodes(a.doc).filter((n) => n.type === "pageLink" || n.type === "mention");
     expect(links.length).toBe(2);
     for (const link of links) expect(link.attrs!["pageId"] ?? link.attrs!["targetId"]).toBe(b.id);
+  });
+
+  it("links to a folder's rows by the ids they're written with", async () => {
+    const row = (name: string, to: string) => file(`People/${name}.md`, `---\nrole: x\nage: 3\n---\n# ${name}\n\n[${to}](${to}.md)`);
+    const bundle = await bundleOf(row("Ada", "Ben"), row("Ben", "Cy"), row("Cy", "Ada"), file("top.md", "[Ada](People/Ada.md)"));
+    const folder = folderDatabases(bundle)[0]!;
+    const plan = planImport("j1", bundle, choose(bundle, { databases: { [folder.id]: { ...defaultChoice(folder), as: "database" } } }));
+    const rows = pageOps(plan).filter((o) => o.data["kind"] === "row").map((o) => o.id);
+    expect(rows).toHaveLength(3);
+    const linked = bodies(plan).flatMap((b) => nodes(b.doc)).filter((n) => n.type === "pageLink" || n.type === "mention").map((n) => (n.attrs!["pageId"] ?? n.attrs!["targetId"]) as string);
+    expect(linked).toHaveLength(4);
+    for (const id of linked) expect(rows).toContain(id);
   });
 
   it("stores each image with the first page that uses it, under the job's own id", async () => {
@@ -111,6 +123,20 @@ describe("positive", () => {
       .filter((o) => o.table === "row_values")
       .map((o) => Object.values(o.data["cells"] as object));
     expect(cells).toEqual([[1234.5, "2024-12-25"], ["2024-02-01"]]);
+  });
+
+  it("gives a table's rows ids that sort as the rows do, whatever batch they're in, and the same for a row's page and its cells", async () => {
+    const names = Array.from({ length: BATCH_OPS + 1 }, (_, i) => `r${i}`);
+    const bundle = await bundleOf(file("t.csv", `n,v\n${names.map((n, i) => `${n},${i}`).join("\n")}\n`));
+    const plan = planImport("j1", bundle, choose(bundle));
+    const rows = pageOps(plan).filter((o) => o.data["kind"] === "row");
+    expect(rows.map((o) => o.data["title"])).toEqual(names);
+    expect(plan.batches.filter((b) => b.rows > 0).length).toBeGreaterThan(2);
+    const ids = rows.map((o) => o.id);
+    expect([...ids].sort()).toEqual(ids);
+    expect(new Set(ids).size).toBe(names.length);
+    expect(ops(plan).filter((o) => o.table === "row_values").map((o) => o.id)).toEqual(ids);
+    expect(plan.batches.flatMap((b) => b.rowRecords).map((r) => r.pageId)).toEqual(ids);
   });
 
   it("lists the pages and databases it puts straight under the destination, for the result's links", async () => {
@@ -210,6 +236,36 @@ describe("edge cases", () => {
     expect(propertyIdFor("j1", "x")).toMatch(/^p_[A-Za-z0-9_-]{22}$/);
     // The same operation hashes the same: a resent batch is a retry the ledger recognizes.
     expect(ops(one).map((o) => o.hash)).toEqual(ops(planImport("j1", bundle, choose(bundle))).map((o) => o.hash));
+  });
+
+  it("makes a row's id as long as a page's, in order up to the most rows a table holds and past it", () => {
+    const places = [0, 1, 9, 10, 99, 100, 9_999, 10_000, 49_999, 50_000, 999_999];
+    const ids = places.map((n) => rowIdFor("j1", "d", n));
+    for (const id of ids) expect(id).toMatch(/^p[A-Za-z0-9_-]{22}$/);
+    expect([...ids].sort()).toEqual(ids);
+    expect(pageIdFor("j1", "x")).toHaveLength(ids[0]!.length);
+    // Past six digits they're longer, and still each its own.
+    expect(rowIdFor("j1", "d", 1_000_000)).toMatch(/^p[A-Za-z0-9_-]{23}$/);
+  });
+
+  it("gives two tables of an import, and two imports of a table, rows of their own, even when the rows are the same", async () => {
+    const bundle = await bundleOf(file("a.csv", "n\nx\nx\n"), file("b.csv", "n\nx\nx\n"));
+    const rowIds = (job: string) => pageOps(planImport(job, bundle, choose(bundle))).filter((o) => o.data["kind"] === "row").map((o) => o.id);
+    const all = [...rowIds("j1"), ...rowIds("j2")];
+    expect(all).toHaveLength(8);
+    expect(new Set(all).size).toBe(8);
+    // Each table of each import has a beginning of its own, so its rows are kept together.
+    expect(new Set(all.map((id) => id.slice(0, 9))).size).toBe(4);
+  });
+
+  it("doesn't let one row's id give away the next one's", () => {
+    const [a, b] = [rowIdFor("j1", "d", 0), rowIdFor("j1", "d", 1)];
+    expect(a.slice(0, 9)).toBe(b.slice(0, 9));
+    expect(a.slice(15)).not.toBe(b.slice(15));
+    expect(rowIdFor("j1", "d", 0)).toBe(a);
+    // Nor does the same place in another table, or another import.
+    const ends = [a, rowIdFor("j1", "e", 0), rowIdFor("j2", "d", 0)].map((id) => id.slice(15));
+    expect(new Set(ends).size).toBe(3);
   });
 
   it("plans nothing for an empty bundle", () => {
