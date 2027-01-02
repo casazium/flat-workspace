@@ -142,6 +142,13 @@ export type Plan = {
 const hashed = (jobId: string, id: string, length: number): string => createHash("sha256").update(`${jobId}\u0000${id}`).digest("base64url").slice(0, length);
 /** Ids in the workspace for the importer's ids: pages and rows like the app's own, properties as the schema requires. */
 export const pageIdFor = (jobId: string, id: string): string => `p${hashed(jobId, id, 22)}`;
+/**
+ * A table's row: the table's part, then the row's place in it, so a device that stores them in order adds to the end of
+ * its indexes instead of writing all over them (decision 0210). The end is hashed, so no id gives away the next row's.
+ * Nothing else in a plan names these rows: one made by an older server and resumed by this one still fits together.
+ */
+export const rowIdFor = (jobId: string, databaseId: string, place: number): string =>
+  `p${hashed(jobId, `rows:${databaseId}`, 8)}${String(place).padStart(6, "0")}${hashed(jobId, `row:${databaseId}:${place}`, 8)}`;
 export const propertyIdFor = (jobId: string, id: string): string => `p_${hashed(jobId, id, 22)}`;
 export const attachmentIdFor = (jobId: string, id: string): string => `a_${hashed(jobId, id, 24)}`;
 const viewIdFor = (jobId: string, id: string): string => `v${hashed(jobId, `${id}:table`, 22)}`;
@@ -613,7 +620,7 @@ export function planImport(jobId: string, bundle: ImportBundle, choices: Choices
         }
         const title = cut(titles[r]!, MAX_TITLE);
         if (was === undefined) {
-          const rowId = folder ? idFor(source.id) : pageIdFor(jobId, source.id);
+          const rowId = folder ? idFor(source.id) : rowIdFor(jobId, database.id, r);
           created.push(pageRow(rowId, id, title, keyUnder(id), "row"));
           values.push(op("row_values", rowId, { database_id: id, cells }, `row.${rowId}`));
           if (page !== null) {
