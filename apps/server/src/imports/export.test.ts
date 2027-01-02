@@ -19,7 +19,7 @@ import { buildArchive } from "../exports/archive.ts";
 import { takeSnapshot } from "../exports/snapshot.ts";
 import { createInvite, ensureWorkspace } from "../invites.ts";
 import { memoryTransport } from "../mail.ts";
-import { authorLine, withAuthor } from "./ours.ts";
+import { authorLine, newIdFor, withAuthor } from "./ours.ts";
 import { loadJob } from "./jobs.ts";
 import { RawFiles } from "./raw.ts";
 import { writeJob } from "./write.ts";
@@ -374,6 +374,37 @@ describe("edge cases", () => {
     const long = (await pool.query<{ anchor_start: string; anchor_end: string }>("SELECT t.anchor_start, t.anchor_end FROM app.comment_thread t WHERE t.page_id = $1 AND t.quote = 'ol'", [q1.id])).rows;
     expect(long).toHaveLength(1);
     expect(rangesOf(await ydocOf(q1.id), [{ start: long[0]!.anchor_start, end: long[0]!.anchor_end }])).toEqual([{ blockId: "b_p1", start: 1, end: 3 }]);
+  });
+
+  it.each([
+    ["this server", false],
+    ["an older server, which gave rows ids in no order", true],
+  ])("finishes an import that %s started, stopped after its pages were written: every row with its own cells and links", async (_who, older) => {
+    const w = await workspace(() => manual);
+    const { id } = await readied(w.member, asFolder(GOLDEN));
+    expect((await w.member.call("POST", `/api/imports/${id}/start`, {})).statusCode).toBe(200);
+    if (older) await pool.query("UPDATE app.import_job SET choices = choices #- '{ours,rowsInOrder}' WHERE id = $1", [id]);
+    let batches = 0;
+    await writeJob({ pool, raw, files: files_(), quotaBytes: QUOTA, stopping: () => batches++ >= 1 }, (await loadJob(pool, id))!);
+    const rows = async () => (await pagesOf(w.id)).filter((p) => p.kind === "row").map((p) => p.id).sort();
+    const early = await rows();
+    expect(early).toHaveLength(5);
+    expect((await pool.query("SELECT 1 FROM app.row_values WHERE workspace_id = $1", [w.id])).rowCount).toBe(0);
+    const hashedIds = ["pr_1", "pr_2", "rw_1", "rw_2", "rw_3"].map((r) => newIdFor(id)("page", r)).sort();
+    if (older) expect(early).toEqual(hashedIds);
+    else expect(early.some((r) => hashedIds.includes(r))).toBe(false);
+    await runner.kick();
+    expect(await loadJob(pool, id)).toMatchObject({ state: "done", problem: null });
+    expect(await rows()).toEqual(early);
+    // As it was in the workspace it came from: nothing lost, and every cell and link on the row it was on.
+    const back = await exportFromPostgres(w.id, w.member);
+    expect(lost(compareExports(GOLDEN_READ, back, { comment: asImported, person: () => null }))).toEqual({ comment: 1, thread: 1 });
+    const links = (r: ReadWorkspace) => {
+      const title = new Map(r.pages.map((p) => [p.id, p.title]));
+      return r.databases.flatMap((d) => d.edges.map((e) => [title.get(e.fromRow), title.get(e.toRow)].join(" > "))).sort();
+    };
+    expect(links(back)).toEqual(links(GOLDEN_READ));
+    expect(links(back)).toHaveLength(3);
   });
 
   it("treats someone removed from the workspace as anyone else: their name, not a person, so the import isn't refused", async () => {

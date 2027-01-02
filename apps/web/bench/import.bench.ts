@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import pg from "pg";
-import { editor, newPage, newWorkspace, signIn } from "../e2e/helpers.ts";
-import { hasRead, openImport, pickZip, startImport } from "../e2e/imports.ts";
+import { editor, newPage, newWorkspace, openScreen, signIn } from "../e2e/helpers.ts";
+import { hasRead, importZip, openImport, pickZip, startImport } from "../e2e/imports.ts";
 import { E2E_DATABASE_URL, E2E_STORAGE } from "../e2e/stack.ts";
 import { benchExport, FOLDERS, IMAGES, PAGES, ROWS, STATUSES } from "./import-export.ts";
 
@@ -92,8 +93,10 @@ async function firstSync(browser: Browser, state: Awaited<ReturnType<BrowserCont
 /**
  * The same pages and rows the export makes, written straight to Postgres, for the first-sync comparison: 1,011 pages,
  * and a database whose 10,000 rows have the import's five columns besides the name, with the same values.
+ * `scattered` gives the rows ids in no order, as rows people add have.
  */
-async function seedLike(workspaceId: string): Promise<string> {
+async function seedLike(workspaceId: string, scattered = false): Promise<string> {
+  const rowId = scattered ? "'p' || left(md5($2 || n), 22)" : "$2 || '_' || n";
   const database = `pb_${workspaceId}_ledger`;
   const id = (name: string) => `p_bench_${name}_${randomBytes(9).toString("hex")}`;
   const p = { amount: id("amount"), when: id("when"), status: id("status"), done: id("done"), link: id("link") };
@@ -123,12 +126,12 @@ async function seedLike(workspaceId: string): Promise<string> {
   ]);
   await sql(
     `INSERT INTO app.page (id, workspace_id, parent_id, scope, kind, title, sort_key)
-     SELECT $2 || '_' || n, $1, $2, 'workspace', 'row', 'Entry ' || lpad(n::text, 5, '0'), 'a' || lpad(n::text, 5, '0') FROM generate_series(1, $3::int) n`,
+     SELECT ${rowId}, $1, $2, 'workspace', 'row', 'Entry ' || lpad(n::text, 5, '0'), 'a' || lpad(n::text, 5, '0') FROM generate_series(1, $3::int) n`,
     [workspaceId, database, ROWS],
   );
   await sql(
     `INSERT INTO app.row_values (id, database_id, workspace_id, scope, cells)
-     SELECT $2 || '_' || n, $2, $1, 'workspace', jsonb_build_object(
+     SELECT ${rowId}, $2, $1, 'workspace', jsonb_build_object(
        $4::text, (n * 7919) % $3::int,
        $5::text, '2026-' || lpad((n % 12 + 1)::text, 2, '0') || '-' || lpad((n % 28 + 1)::text, 2, '0'),
        $6::text, 'o_' || lower(($9::text[])[n % 5 + 1]),
@@ -227,4 +230,38 @@ test("an export of 1,000 pages, 200 images and a 10,000-row CSV imports in under
   expect(percentile(during, 95)).toBeLessThan(3_000);
   // The import leaves little churn for a new device: close to one operation per row.
   expect(importedOps.operations / importedOps.liveRows).toBeLessThan(1.5);
+});
+
+test("a workspace of ours with a 10,000-row database, exported and imported into another", async ({ browser }, info) => {
+  test.skip(info.project.name !== "chromium", "the import's work is the server's; one browser is enough");
+  const from = newWorkspace(false, "From", "owner");
+  await seedLike(from.workspaceId, true);
+  const olive = await signIn(browser, from.invite, "Olive");
+  await openScreen(olive.page, "Export");
+  await olive.page.getByRole("button", { name: "Export workspace" }).click();
+  const link = olive.page.getByRole("link", { name: /^Download \(/ });
+  await expect(link).toBeVisible({ timeout: 60_000 });
+  const [download] = await Promise.all([olive.page.waitForEvent("download"), link.click()]);
+  const zip = await readFile(await download.path());
+  await olive.context.close();
+
+  const to = newWorkspace(false, "To", "owner");
+  const nina = await signIn(browser, to.invite, "Nina");
+  const started = Date.now();
+  await importZip(nina.page, zip, "ours.zip");
+  const total = Date.now() - started;
+  await nina.context.close();
+  const [{ id: imported } = { id: "" }] = await sql<{ id: string }>("SELECT id FROM app.page WHERE workspace_id = $1 AND kind = 'database'", [to.workspaceId]);
+  const eve = await signIn(browser, to.invite, "Eve");
+  const state = await eve.context.storageState();
+  await eve.context.close();
+  const times: number[] = [];
+  for (let i = 0; i < FRESH; i++) times.push(await firstSync(browser, state, imported, ROWS));
+  const lines = [
+    `An export of ours with a ${ROWS}-row database (${(zip.length / 1e6).toFixed(1)} MB):`,
+    `  imported into another workspace, upload to result: ${total} ms`,
+    `  a new device opening the database, first sync included (first run not counted): ${summary(times.slice(1))}`,
+  ];
+  console.log(lines.join("\n"));
+  await info.attach("import-ours-bench.txt", { body: lines.join("\n"), contentType: "text/plain" });
 });

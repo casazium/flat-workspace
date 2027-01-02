@@ -36,5 +36,5 @@ The import takes as long as it did. The bench had stopped working when the impor
 ## Consequences
 
 - Databases imported before this keep their ids, and their first sync.
-- Rows from our own workspace exports still get hashed ids: relations between rows name them, so changing those needs care for imports under way. They would gain as much.
+- Rows from our own workspace exports still got hashed ids here: relations between rows name them, so changing those needed care for imports under way. [0211](0211-our-exports-rows-in-order.md) does it.
 - Rows people add one by one, or paste, have random ids, as before.

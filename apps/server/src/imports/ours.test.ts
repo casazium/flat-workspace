@@ -361,3 +361,105 @@ describe("edge cases", () => {
     expect(late("thread", "a") < late("thread", "b")).toBe(true);
   });
 });
+
+/** The same choices, saved by a server that gives rows ids in their order (decision 0211). */
+const inOrder = (over: Partial<Choices["destination"]> = {}): Choices => {
+  const c = choices(over);
+  return { ...c, ours: { ...c.ours!, rowsInOrder: true } };
+};
+const JOB = "j_test_0000000000000000";
+const rowPage = (rowId: string, databaseId: string, sortKey: string) => ({ ...read.pages.find((p) => p.id === "rw_3")!, id: rowId, parentId: databaseId, sortKey, title: rowId });
+/** A plan's rows by the name they had in the archive, as they're written: their pages, then their cells. */
+const rowsWritten = (plan: Plan, databaseId?: string) => {
+  const pages = pageOps(plan).filter((o) => o.data["kind"] === "row" && (databaseId === undefined || o.data["parent_id"] === id("page", databaseId)));
+  const ids = new Set(pages.map((o) => o.id));
+  return { ids: pages.map((o) => o.id), titles: pages.map((o) => o.data["title"]), cells: opsOf(plan).filter((o) => o.table === "row_values" && ids.has(o.id)).map((o) => o.id) };
+};
+
+describe("positive", () => {
+  it("gives each database's rows ids in the order the app shows them, writing pages and cells in it, across batches", () => {
+    // Ids in the archive run the other way from the rows' order, as they might from people adding rows.
+    const count = BATCH_OPS + 20;
+    const names = Array.from({ length: count }, (_, n) => `rw_x${String(count - n).padStart(4, "0")}`);
+    const tasks = database("db_tasks");
+    const more = changed({
+      pages: [...read.pages, ...names.map((n, i) => rowPage(n, "db_tasks", `b${String(i).padStart(4, "0")}`))].sort((a, b) => (a.id < b.id ? -1 : 1)),
+      databases: read.databases.map((d) => (d === tasks ? { ...d, rows: [...d.rows, ...names.map((n, i) => ({ id: n, cells: { [pid("number")]: i }, unconverted: {} }))].sort((a, b) => (a.id < b.id ? -1 : 1)) } : d)),
+    });
+    const plan = planExport(JOB, more, inOrder());
+    const rows = rowsWritten(plan, "db_tasks");
+    expect(rows.titles).toEqual(["Fix the login", "Write docs", "", ...names]);
+    expect([...rows.ids].sort()).toEqual(rows.ids);
+    expect(rows.cells).toEqual(rows.ids);
+    for (const rowId of rows.ids) expect(rowId).toMatch(/^p[A-Za-z0-9_-]{22}$/);
+    // The cells written with an id are that row's own.
+    const numbers = opsOf(plan).filter((o) => o.table === "row_values" && rows.ids.slice(3).includes(o.id)).map((o) => (o.data["cells"] as Record<string, unknown>)[id("property", pid("number"))]);
+    expect(numbers).toEqual(names.map((_, i) => i));
+  });
+
+  it("plans the same but for the rows' ids: every link, edge, filter, body and comment names the row it did", () => {
+    // A link and a filter to a row, and a comment on one, besides the golden workspace's edges.
+    const tasks = database("db_tasks");
+    const thread: ExportThread = { ...read.threads.get("pg_q1")![1]!, id: "th_row", blockId: "b_r1" };
+    const full = changed({
+      bodies: new Map([...read.bodies, ["pg_q1", { type: "doc", content: [{ type: "pageLink", attrs: { id: "b_l", pageId: "rw_2" } }, ...(read.bodies.get("pg_q1") as { content: unknown[] }).content] }]]),
+      databases: read.databases.map((d) => (d === tasks ? { ...d, views: d.views.map((v, i) => (i === 0 ? { ...v, view: { ...v.view, filters: [{ propertyId: pid("rel"), operator: "contains" as const, value: ["pr_2"] }] } } : v)) } : d)),
+      threads: new Map([...read.threads, ["rw_1", [thread]]]),
+    });
+    const before = planExport(JOB, full, choices());
+    const after = planExport(JOB, full, inOrder());
+    const were = rowsWritten(before).ids;
+    const are = rowsWritten(after).ids;
+    expect(are).toHaveLength(5);
+    expect(are.some((r) => were.includes(r))).toBe(false);
+    // Hashes follow from the ids, and so differ.
+    let text = JSON.stringify({ ...after, batches: after.batches.map((b) => ({ ...b, ops: b.ops.map(({ hash: _, ...o }) => o) })) });
+    const named = are.map((r) => text.split(r).length - 1);
+    for (const [i, r] of are.entries()) text = text.replaceAll(r, were[i]!);
+    expect(JSON.parse(text)).toEqual(JSON.parse(JSON.stringify({ ...before, batches: before.batches.map((b) => ({ ...b, ops: b.ops.map(({ hash: _, ...o }) => o) })) })));
+    // Each is named by more than its own page and cells (two ids and two operations'), so there was something to get wrong.
+    expect(named.filter((n) => n > 4).length).toBeGreaterThanOrEqual(4);
+  });
+});
+
+describe("negative", () => {
+  it("plans a job an older server started as it did, so what it wrote is still named", () => {
+    const plan = planExport(JOB, read, choices());
+    expect([...rowsWritten(plan).ids].sort()).toEqual(["pr_1", "pr_2", "rw_1", "rw_2", "rw_3"].map((r) => id("page", r)).sort());
+  });
+
+  it("leaves the ids of pages and databases as they were, and gives no row of another job's, or of another database", () => {
+    const plan = planExport(JOB, read, inOrder());
+    const others = pageOps(plan).filter((o) => o.data["kind"] !== "row").map((o) => o.id);
+    expect(others).toEqual(pageOps(planExport(JOB, read, choices())).filter((o) => o.data["kind"] !== "row").map((o) => o.id));
+    const mine = rowsWritten(plan).ids;
+    const theirs = rowsWritten(planExport("j_other_000000000000000", read, inOrder())).ids;
+    expect(new Set([...mine, ...theirs]).size).toBe(10);
+    expect(new Set([...mine, ...theirs].map((r) => r.slice(0, 9))).size).toBe(4);
+    expect(new Set([...mine, ...theirs].map((r) => r.slice(15))).size).toBe(10);
+  });
+});
+
+describe("edge cases", () => {
+  it("orders rows that share a sort key by the ids they had, whatever order the archive lists them in", () => {
+    const names = ["rw_c", "rw_a", "rw_b"];
+    const tasks = database("db_tasks");
+    const more = changed({
+      pages: [...names.map((n) => rowPage(n, "db_tasks", "b0")), ...read.pages],
+      databases: read.databases.map((d) => (d === tasks ? { ...d, rows: [...names.map((n) => ({ id: n, cells: {}, unconverted: {} })), ...d.rows] } : d)),
+    });
+    const rows = rowsWritten(planExport(JOB, more, inOrder()), "db_tasks");
+    expect(rows.titles).toEqual(["Fix the login", "Write docs", "", "rw_a", "rw_b", "rw_c"]);
+    expect(rows.cells).toEqual(rows.ids);
+  });
+
+  it("plans a database with no rows, and one with a single row", () => {
+    const without = (gone: readonly string[]) =>
+      changed({ pages: read.pages.filter((p) => !gone.includes(p.id)), databases: read.databases.map((d) => ({ ...d, rows: d.rows.filter((r) => !gone.includes(r.id)), edges: d.edges.filter((e) => !gone.includes(e.fromRow) && !gone.includes(e.toRow)) })) });
+    const plan = planExport(JOB, without(["pr_1", "pr_2", "rw_1", "rw_3"]), inOrder());
+    expect(rowsWritten(plan, "db_projects")).toEqual({ ids: [], titles: [], cells: [] });
+    const one = rowsWritten(plan, "db_tasks");
+    expect(one.titles).toEqual(["Write docs"]);
+    expect(one.cells).toEqual(one.ids);
+  });
+});
