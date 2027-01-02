@@ -8,13 +8,13 @@ import { keyAfter } from "@workspace/schema/order";
 import { createHash } from "node:crypto";
 import { MAX_COMMENTS_PER_THREAD, MAX_THREADS_PER_PAGE } from "../upload/comments.ts";
 import { hashOp, type Op, type Table } from "../upload/parse.ts";
-import { attachmentIdFor, BATCH_OPS, BATCH_PAGES, pageIdFor, propertyIdFor, type Batch, type Choices, type Left, type Made, type Plan, type ThreadWrite } from "./plan.ts";
+import { attachmentIdFor, BATCH_OPS, BATCH_PAGES, pageIdFor, propertyIdFor, rowIdFor, type Batch, type Choices, type Left, type Made, type Plan, type ThreadWrite } from "./plan.ts";
 
 /**
  * Importing a whole-workspace export (docs/design/workspace-export.md, "Importing it back"; decision 0119). The archive
  * was read and checked when the job was read (`readWorkspaceExport`); this plans what the job writes, as `planImport`
- * does for other formats: pure and deterministic, every id the archive's hashed with the job's, so a job that stops
- * and resumes writes exactly what it would have.
+ * does for other formats: pure and deterministic, every id made from the job's and the archive's (a row's from its
+ * database and its place there), so a job that stops and resumes writes exactly what it would have.
  *
  * - **Pages** first, parents before children, each with its body, its files and its comments, so a page never exists
  *   without them. Pages the exporter had in their Private section go into the importer's, whatever the destination.
@@ -25,8 +25,12 @@ import { attachmentIdFor, BATCH_OPS, BATCH_PAGES, pageIdFor, propertyIdFor, type
  *   anchors are encoded against the body the batch stores, so they're made when the batch is written.
  */
 
-/** What the start route fixes for an export: who of its people the destination has, and where Private pages go. */
-export type OursChoices = { people: string[]; privateAfterKey: string | null };
+/**
+ * What the start route fixes for an export: who of its people the destination has, where Private pages go, and whether
+ * its rows get ids in their order (decision 0211). A job an older server started doesn't say so, and keeps the ids it
+ * began with: its later batches name rows its earlier ones wrote.
+ */
+export type OursChoices = { people: string[]; privateAfterKey: string | null; rowsInOrder?: true };
 
 const hashed = (jobId: string, id: string, length: number): string => createHash("sha256").update(`${jobId}\u0000${id}`).digest("base64url").slice(0, length);
 
@@ -36,14 +40,19 @@ const hashed = (jobId: string, id: string, length: number): string => createHash
  * A page's threads, and a thread's comments, are written in one transaction, so they share a time, and the app shows
  * them by time and then id. Their ids are the job's, then their place in `order` (oldest first), so they're shown in
  * the order they were written. One that `order` doesn't have comes after every one it has.
+ *
+ * A row in `rows` gets an id that sorts as its database's rows do, as an imported table's rows do (decisions 0210 and
+ * 0211): a new device takes them in much faster.
  */
-export function newIdFor(jobId: string, order: ReadonlyMap<string, number> = new Map()): (kind: IdKind, id: string) => string {
+export function newIdFor(jobId: string, order: ReadonlyMap<string, number> = new Map(), rows: ReadonlyMap<string, RowPlace> = new Map()): (kind: IdKind, id: string) => string {
   const ranked = (prefix: string, kind: IdKind, id: string) => `${prefix}${hashed(jobId, `ours:${kind}`, 12)}${String(order.get(`${kind}:${id}`) ?? 9_999_999_999).padStart(10, "0")}${hashed(jobId, `ours:${kind}:${id}`, 10)}`;
   return (kind, id) => {
     const key = `ours:${kind}:${id}`;
     switch (kind) {
-      case "page":
-        return pageIdFor(jobId, key);
+      case "page": {
+        const row = rows.get(id);
+        return row === undefined ? pageIdFor(jobId, key) : rowIdFor(jobId, `ours:${row.databaseId}`, row.place);
+      }
       case "property":
         return propertyIdFor(jobId, key);
       case "attachment":
@@ -58,6 +67,25 @@ export function newIdFor(jobId: string, order: ReadonlyMap<string, number> = new
         return ranked("c", kind, id);
     }
   };
+}
+
+/** Siblings by their sort key, and then by id, as the app shows them. */
+const bySortKey = (a: ExportPage, b: ExportPage): number => (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+/** A row's database in the archive, and its place among that database's rows. */
+type RowPlace = { readonly databaseId: string; readonly place: number };
+
+/** Each database's rows, in the order the app shows them, by their ids in the archive. */
+function rowPlaces(pages: readonly ExportPage[]): Map<string, RowPlace> {
+  const places = new Map<string, RowPlace>();
+  const next = new Map<string, number>();
+  for (const row of pages.filter((p) => p.kind === "row" && p.parentId !== null).sort(bySortKey)) {
+    const databaseId = row.parentId!;
+    const place = next.get(databaseId) ?? 0;
+    next.set(databaseId, place + 1);
+    places.set(row.id, { databaseId, place });
+  }
+  return places;
 }
 
 /** Threads or comments by when they were written, and then by id. */
@@ -131,8 +159,7 @@ function parentsFirst(pages: readonly ExportPage[]): ExportPage[] {
     const parent = p.parentId !== null && ids.has(p.parentId) ? p.parentId : null;
     byParent.set(parent, [...(byParent.get(parent) ?? []), p]);
   }
-  const order = (a: ExportPage, b: ExportPage) => (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-  for (const list of byParent.values()) list.sort(order);
+  for (const list of byParent.values()) list.sort(bySortKey);
   const out: ExportPage[] = [];
   const stack = [...(byParent.get(null) ?? [])].reverse();
   while (stack.length > 0) {
@@ -156,7 +183,7 @@ function noteText(n: ReadNote): Left {
 
 /** What a job importing an export writes. */
 export function planExport(jobId: string, read: ReadWorkspace, choices: Choices): Plan {
-  const ours = choices.ours ?? { people: [], privateAfterKey: null };
+  const ours: OursChoices = choices.ours ?? { people: [], privateAfterKey: null };
   const people = new Set(ours.people);
   // Threads and comments in the order they were written: each page's threads, and each thread's comments, oldest first.
   const order = new Map<string, number>();
@@ -166,7 +193,7 @@ export function planExport(jobId: string, read: ReadWorkspace, choices: Choices)
       for (const c of oldestFirst(t.comments)) order.set(`comment:${c.id}`, order.size);
     }
   }
-  const mapped = remapWorkspace(read, { newId: newIdFor(jobId, order), person: (id) => (people.has(id) ? id : null) });
+  const mapped = remapWorkspace(read, { newId: newIdFor(jobId, order, ours.rowsInOrder === true ? rowPlaces(read.pages) : undefined), person: (id) => (people.has(id) ? id : null) });
   const { workspaceId, parentId: destination, scope: destinationScope, afterKey } = choices.destination;
   const left: Left[] = mapped.notes.map(noteText);
   const batches: Batch[] = [];
@@ -286,7 +313,9 @@ export function planExport(jobId: string, read: ReadWorkspace, choices: Choices)
     }
   }
   for (const d of databases) {
-    for (const row of d.rows) {
+    // Their cells in the same order: the archive lists them by the ids they had.
+    const rows = ours.rowsInOrder === true ? [...d.rows].sort((a, b) => (a.id < b.id ? -1 : 1)) : d.rows;
+    for (const row of rows) {
       if (!placeOf.has(row.id)) continue;
       const cells = Object.fromEntries(Object.entries(row.cells).filter(([k]) => !droppedProps.has(k)));
       room(1);

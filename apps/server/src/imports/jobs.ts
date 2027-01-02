@@ -506,7 +506,7 @@ export async function oursChoices(pool: pg.Pool, job: Job, userId: string, read:
     `SELECT max(sort_key COLLATE "C") AS key FROM app.page WHERE workspace_id = $1 AND parent_id IS NULL AND scope = 'private' AND owner_id = $2`,
     [job.workspaceId, userId],
   );
-  return { people: members, privateAfterKey: last.rows[0]?.key ?? null };
+  return { people: members, privateAfterKey: last.rows[0]?.key ?? null, rowsInOrder: true };
 }
 
 /** A job as the app shows it: never the raw files' contents, only their names and progress. */
